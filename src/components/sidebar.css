@@ -1,0 +1,1044 @@
+/* Omia 侧栏：暖灰、窄边距、低对比度，强调内容而不是控件。 */
+
+.sidebar.omi-sidebar {
+  width: clamp(180px, var(--sidebar-w, 248px), 380px);
+  flex: 0 1 clamp(180px, var(--sidebar-w, 248px), 380px);
+  min-width: 180px;
+  max-width: 380px;
+  background: var(--omi-bg);
+  border-right: 1px solid var(--omi-border);
+  color: var(--omi-text);
+  /* Alias the global theme contract so light/dark themes stay in sync. */
+  --omi-bg: var(--bg);
+  --omi-panel: var(--bg-raised);
+  --omi-text: var(--text);
+  --omi-muted: var(--text-faint);
+  --omi-accent: var(--accent);
+  --omi-accent-soft: var(--accent-soft);
+  --omi-border: var(--border, color-mix(in srgb, var(--omi-text) 12%, transparent));
+  --omi-hover: var(--bg-hover, color-mix(in srgb, var(--omi-text) 7%, transparent));
+  --omi-active: var(--accent-soft);
+  --omi-danger: var(--danger, var(--omi-accent));
+  --omi-focus: color-mix(in srgb, var(--omi-accent) 58%, transparent);
+  font-size: 12px;
+}
+
+.omi-sidebar button,
+.omi-sidebar input,
+.omi-sidebar select {
+  font: inherit;
+}
+
+.omi-sidebar button {
+  border: 0;
+  cursor: default;
+}
+
+.omi-sidebar-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 11px 12px 7px 14px;
+}
+
+.omi-sidebar-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--omi-text);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.1px;
+}
+
+.omi-sidebar-mark {
+  display: inline-flex;
+  width: 19px;
+  height: 19px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid color-mix(in srgb, var(--omi-text) 36%, transparent);
+  border-radius: 6px;
+  color: var(--omi-muted);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.omi-tab-switch {
+  display: inline-flex;
+  gap: 1px;
+  margin-left: auto;
+  padding: 2px;
+  border: 1px solid var(--omi-border);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--omi-panel) 35%, var(--omi-bg));
+}
+
+.omi-tab-switch button {
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--omi-muted);
+  font-size: 10.5px;
+}
+
+.omi-tab-switch button:hover,
+.omi-tab-switch button.is-active {
+  background: var(--omi-panel);
+  color: var(--omi-text);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--omi-text) 7%, transparent);
+}
+
+.omi-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 29px;
+  margin: 1px 11px 10px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--omi-text) 13%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--omi-panel) 58%, var(--omi-bg));
+  color: var(--omi-muted);
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.omi-search-wrap:focus-within {
+  border-color: var(--omi-focus);
+  background: var(--omi-panel);
+}
+
+.omi-search-icon {
+  width: 14px;
+  color: var(--omi-muted);
+  font-size: 17px;
+  line-height: 1;
+  transform: translateY(-1px);
+}
+
+.omi-search-wrap input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--omi-text);
+  font-size: 11.5px;
+}
+
+.omi-search-wrap input::placeholder {
+  color: var(--omi-muted);
+}
+
+.omi-search-wrap kbd {
+  padding: 1px 3px;
+  border: 1px solid color-mix(in srgb, var(--omi-text) 10%, transparent);
+  border-radius: 3px;
+  color: var(--omi-muted);
+  font-size: 9px;
+  line-height: 1.3;
+}
+
+.omi-search-clear {
+  padding: 0 2px;
+  background: transparent;
+  color: var(--omi-muted);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.omi-search-clear:hover {
+  color: var(--omi-text);
+}
+
+.omi-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 11px 8px;
+  padding: 6px 7px;
+  border: 1px solid color-mix(in srgb, var(--omi-danger) 28%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--omi-danger) 9%, transparent);
+  color: var(--omi-danger);
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+.omi-error span {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.omi-error button {
+  padding: 0 2px;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.omi-sidebar-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 8px 14px;
+  scrollbar-width: thin;
+}
+
+.omi-home-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 0 0 5px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--omi-text);
+  text-align: left;
+}
+
+.omi-home-row:hover {
+  background: var(--omi-hover);
+  color: var(--omi-text);
+}
+
+.omi-home-icon {
+  width: 15px;
+  color: var(--omi-muted);
+  font-size: 15px;
+  text-align: center;
+}
+
+.omi-section {
+  margin: 8px 0 11px;
+}
+
+.omi-section-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 0 7px 2px;
+  color: var(--omi-muted);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.5px;
+}
+
+.omi-section-count {
+  color: var(--omi-muted);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.omi-section-spacer {
+  flex: 1;
+}
+
+.omi-section-action {
+  width: 20px;
+  height: 20px;
+  margin-right: -3px;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--omi-muted);
+  font-size: 15px;
+  line-height: 18px;
+}
+
+.omi-section-action:hover {
+  background: var(--omi-hover);
+  color: var(--omi-text);
+}
+
+.omi-section-action:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.omi-section-action:disabled:hover {
+  background: transparent;
+  color: var(--omi-muted);
+}
+
+.omi-clear-recent-action {
+  width: auto;
+  padding: 2px 5px;
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.omi-recent-clear-confirm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 3px 4px;
+  padding: 5px 6px 5px 8px;
+  border: 1px solid color-mix(in srgb, var(--omi-danger) 25%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--omi-danger) 7%, transparent);
+  color: var(--omi-text);
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+
+.omi-recent-clear-confirm > span:first-child {
+  min-width: 0;
+  flex: 1;
+}
+
+.omi-recent-clear-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 3px;
+}
+
+.omi-recent-clear-actions button {
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--omi-muted);
+  font-size: 10px;
+}
+
+.omi-recent-clear-actions button:hover {
+  background: var(--omi-hover);
+  color: var(--omi-text);
+}
+
+.omi-recent-clear-actions button.is-primary {
+  background: color-mix(in srgb, var(--omi-danger) 13%, transparent);
+  color: var(--omi-danger);
+}
+
+.omi-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.omi-empty-row {
+  padding: 5px 8px 6px 30px;
+  color: var(--omi-muted);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.omi-file-row {
+  display: flex;
+  align-items: center;
+  min-height: 31px;
+  gap: 7px;
+  padding: 4px 5px 4px 7px;
+  border-radius: 6px;
+  color: var(--omi-text);
+  cursor: default;
+  user-select: none;
+  transition: background 90ms ease, color 90ms ease, opacity 90ms ease;
+}
+
+.omi-file-row:hover {
+  background: var(--omi-hover);
+  color: var(--omi-text);
+}
+
+.omi-file-row.is-active {
+  background: var(--omi-active);
+  color: var(--omi-accent);
+}
+
+.omi-file-row.is-dragging {
+  opacity: 0.46;
+}
+
+.omi-file-row.is-indented {
+  padding-left: 20px;
+}
+
+.omi-file-icon {
+  display: inline-flex;
+  width: 25px;
+  height: 20px;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 25px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--omi-muted) 10%, transparent);
+  color: var(--omi-muted);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+
+.omi-file-row.is-active .omi-file-icon {
+  background: color-mix(in srgb, var(--omi-accent) 12%, transparent);
+  color: var(--omi-accent);
+}
+
+.omi-file-main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.omi-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+
+.omi-file-tags {
+  display: flex;
+  min-width: 0;
+  gap: 3px;
+  overflow: hidden;
+  color: var(--omi-muted);
+  font-size: 9px;
+  line-height: 1.15;
+}
+
+.omi-file-tags span {
+  max-width: 60px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.omi-file-actions,
+.omi-folder-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  opacity: 0;
+  transition: opacity 90ms ease;
+}
+
+/* 分组操作保留轻微可见度，重命名入口不需要先悬停才能发现。 */
+.omi-folder-actions {
+  opacity: 0.5;
+}
+
+.omi-file-row:hover .omi-file-actions,
+.omi-file-row:focus-within .omi-file-actions,
+.omi-folder-row:hover .omi-folder-actions,
+.omi-folder-row:focus-within .omi-folder-actions {
+  opacity: 1;
+}
+
+.omi-file-action,
+.omi-folder-action {
+  width: 19px;
+  height: 21px;
+  padding: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--omi-muted);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+}
+
+.omi-file-action:hover,
+.omi-folder-action:hover {
+  background: color-mix(in srgb, var(--omi-text) 8%, transparent);
+  color: var(--omi-text);
+}
+
+.omi-file-action.is-on,
+.omi-folder-action.is-on {
+  color: var(--omi-accent);
+  opacity: 1;
+}
+
+.omi-folder-action.is-danger:hover {
+  color: var(--omi-danger);
+}
+
+.omi-folder {
+  border-radius: 7px;
+  transition: background 100ms ease, box-shadow 100ms ease;
+}
+
+.omi-folder.is-drag-over {
+  background: color-mix(in srgb, var(--omi-accent) 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--omi-accent) 32%, transparent);
+}
+
+.omi-folder-row {
+  display: flex;
+  align-items: center;
+  min-height: 31px;
+  gap: 4px;
+  padding: 4px 4px 4px 2px;
+  border-radius: 6px;
+  color: var(--omi-text);
+}
+
+.omi-folder-row:hover {
+  background: var(--omi-hover);
+}
+
+.omi-folder-disclosure {
+  width: 20px;
+  height: 22px;
+  padding: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--omi-muted);
+  font-size: 16px;
+  line-height: 19px;
+  text-align: center;
+}
+
+.omi-folder-disclosure:hover {
+  background: color-mix(in srgb, var(--omi-text) 7%, transparent);
+  color: var(--omi-text);
+}
+
+.omi-folder-name {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: baseline;
+  gap: 5px;
+  padding: 2px 0;
+  overflow: hidden;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.omi-folder-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.omi-folder-name small {
+  flex: 0 0 auto;
+  color: var(--omi-muted);
+  font-size: 8.5px;
+}
+
+.omi-folder-name:hover {
+  color: var(--omi-text);
+}
+
+.omi-folder-count {
+  min-width: 16px;
+  color: var(--omi-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.omi-folder-rename {
+  min-width: 0;
+  flex: 1;
+  height: 22px;
+  padding: 2px 5px;
+  border: 1px solid color-mix(in srgb, var(--omi-accent) 50%, transparent);
+  border-radius: 4px;
+  outline: 0;
+  background: var(--omi-panel);
+  color: var(--omi-text);
+  font-size: 11.5px;
+}
+
+.omi-folder-rename-error {
+  padding: 0 8px 4px 26px;
+  color: var(--omi-danger);
+  font-size: 10px;
+  line-height: 1.25;
+}
+
+.omi-folder-files {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.omi-folder-empty {
+  padding: 3px 8px 5px 26px;
+  color: var(--omi-muted);
+  font-size: 10px;
+}
+
+.omi-new-folder {
+  padding: 2px 4px 5px 26px;
+}
+
+.omi-new-folder input {
+  width: 100%;
+  height: 26px;
+  padding: 3px 7px;
+  border: 1px solid color-mix(in srgb, var(--omi-accent) 45%, transparent);
+  border-radius: 5px;
+  outline: 0;
+  background: var(--omi-panel);
+  color: var(--omi-text);
+  font-size: 11.5px;
+}
+
+.omi-tag-group {
+  margin: 0 0 12px;
+}
+
+.omi-tag-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 23px;
+  padding: 1px 7px 3px;
+  color: var(--omi-muted);
+  font-size: 10px;
+}
+
+.omi-tag-heading > span:last-child {
+  font-size: 9px;
+}
+
+.omi-tag-chip {
+  max-width: 145px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--omi-accent);
+  font-weight: 650;
+}
+
+.omi-tag-file-row {
+  position: relative;
+}
+
+.omi-tag-file-row .omi-file-row {
+  padding-right: 25px;
+}
+
+.omi-tag-remove {
+  position: absolute;
+  top: 8px;
+  right: 5px;
+  width: 18px;
+  height: 19px;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--omi-muted);
+  font-size: 13px;
+  line-height: 17px;
+}
+
+.omi-tag-remove:hover {
+  background: color-mix(in srgb, var(--omi-text) 8%, transparent);
+  color: var(--omi-danger);
+}
+
+.omi-batch-tag {
+  width: calc(100% - 28px);
+  height: 25px;
+  margin: 3px 8px 0 26px;
+  padding: 2px 5px;
+  border: 1px solid var(--omi-border);
+  border-radius: 5px;
+  outline: 0;
+  background: color-mix(in srgb, var(--omi-panel) 50%, var(--omi-bg));
+  color: var(--omi-muted);
+  font-size: 10.5px;
+}
+
+.omi-sidebar-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 43px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--omi-border);
+}
+
+.omi-new-group-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 5px 6px;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--omi-muted);
+  font-size: 11px;
+}
+
+.omi-new-group-button:hover {
+  background: var(--omi-hover);
+  color: var(--omi-text);
+}
+
+.omi-new-group-button > span:first-child {
+  font-size: 15px;
+  line-height: 12px;
+}
+
+.omi-sidebar-version {
+  margin-left: auto;
+  color: var(--omi-muted);
+  font-size: 9.5px;
+}
+
+/* 目录内容：主区也使用同一组低对比度控件。 */
+
+.omi-folder-view {
+  display: flex;
+  flex: 1;
+  min-height: 100%;
+  flex-direction: column;
+  min-width: 0;
+  overflow: auto;
+  background: var(--bg);
+}
+
+.omi-folder-breadcrumb {
+  min-height: 31px;
+  padding: 8px 14px 6px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-faint);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.omi-folder-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.omi-folder-filter {
+  display: flex;
+  min-width: 150px;
+  max-width: 340px;
+  flex: 1;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-raised);
+  color: var(--text-faint);
+}
+
+.omi-folder-filter:focus-within {
+  border-color: var(--accent);
+}
+
+.omi-folder-filter input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.omi-folder-filter button {
+  padding: 0 2px;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 14px;
+}
+
+.omi-folder-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-faint);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.omi-folder-sort select {
+  height: 27px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  outline: 0;
+  background: var(--bg-raised);
+  color: var(--text-dim, var(--text-faint));
+  font-size: 11px;
+}
+
+.omi-layout-switch {
+  display: inline-flex;
+  gap: 1px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-raised);
+}
+
+.omi-layout-switch button {
+  width: 23px;
+  height: 21px;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.omi-layout-switch button:hover,
+.omi-layout-switch button.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.omi-folder-view > .file-grid {
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 10px;
+  padding: 15px;
+}
+
+.omi-folder-view > .file-grid .file-card {
+  min-width: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  cursor: default;
+}
+
+.omi-folder-view > .file-grid .file-card:hover,
+.omi-folder-view > .file-grid .file-card.is-current {
+  background: var(--bg-hover);
+  border-color: var(--border);
+}
+
+.omi-folder-view > .file-grid .file-card.is-current {
+  background: var(--accent-soft);
+}
+
+.omi-folder-view > .file-grid .file-card .ico {
+  flex: 0 0 auto;
+}
+
+.omi-folder-view > .file-grid .file-card .ico.is-dir {
+  background: var(--bg-active, var(--accent-soft));
+  color: var(--text-dim, var(--text-faint));
+}
+
+.file-card-meta {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.omi-folder-view > .file-grid.is-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+}
+
+.omi-folder-view > .file-grid.is-list .file-card {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) minmax(100px, auto);
+  min-height: 39px;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  text-align: left;
+}
+
+.omi-folder-view > .file-grid.is-list .file-card .ico {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  font-size: 9px;
+}
+
+.omi-folder-view > .file-grid.is-list .file-card .fname {
+  max-height: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.omi-folder-view > .file-grid.is-list .file-card-meta {
+  text-align: right;
+}
+
+.omi-folder-empty-view {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-faint);
+}
+
+.omi-folder-empty-view h2 {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+@media (max-width: 700px) {
+  .omi-sidebar {
+    min-width: 180px;
+    width: clamp(180px, var(--sidebar-w, 248px), 380px);
+    flex-basis: clamp(180px, var(--sidebar-w, 248px), 380px);
+  }
+
+  .omi-folder-sort > span {
+    display: none;
+  }
+
+  .omi-folder-view > .file-grid.is-list .file-card {
+    grid-template-columns: 34px minmax(0, 1fr);
+  }
+
+  .omi-folder-view > .file-grid.is-list .file-card-meta {
+    display: none;
+  }
+}
+
+/* ── 继续阅读 ──────────────────────────────────────────────── */
+
+.omi-continue {
+  flex: none;
+  border-bottom: 1px solid var(--border);
+}
+.omi-continue-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px 6px 8px;
+}
+.omi-continue-title {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-dim);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  text-align: left;
+}
+.omi-continue-title:hover { color: var(--text); }
+.omi-continue-caret { font-size: 9px; color: var(--text-faint); }
+.omi-continue-count {
+  padding: 0 5px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--text-faint);
+  background: var(--bg-active);
+  border-radius: 8px;
+}
+.omi-continue-clear {
+  padding: 2px 7px;
+  font-size: 10px;
+  color: var(--text-faint);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.omi-continue-clear:hover { color: var(--danger); border-color: var(--border); }
+
+.omi-continue-list {
+  margin: 0;
+  padding: 0 6px 8px;
+  list-style: none;
+}
+.omi-continue-item {
+  display: flex;
+  align-items: stretch;
+  border-radius: var(--radius-sm);
+}
+.omi-continue-item:hover { background: var(--bg-hover); }
+.omi-continue-item.is-current { background: var(--accent-soft); }
+
+.omi-continue-open {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 5px 4px 5px 6px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+}
+.omi-continue-icon {
+  flex: none;
+  margin-top: 1px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.omi-continue-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.omi-continue-name {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.omi-continue-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+.omi-continue-track {
+  flex: 1;
+  min-width: 20px;
+  height: 2px;
+  background: var(--bg-active);
+  border-radius: 1px;
+  overflow: hidden;
+}
+.omi-continue-track > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 1px;
+}
+.omi-continue-time { flex: none; white-space: nowrap; }
+
+.omi-continue-remove {
+  flex: none;
+  width: 22px;
+  padding: 0;
+  font-size: 13px;
+  color: var(--text-faint);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  opacity: 0;
+}
+.omi-continue-item:hover .omi-continue-remove,
+.omi-continue-remove:focus-visible { opacity: 1; }
+.omi-continue-remove:hover { color: var(--danger); }

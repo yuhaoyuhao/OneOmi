@@ -1,0 +1,86 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "OneOmi",
+  "version": "1.8.5",
+  "identifier": "com.oneomi.app",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "node scripts/prepare-office-runtime.mjs && npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "OneOmi",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 900,
+        "minHeight": 600,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "acceptFirstMouse": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: http://asset.localhost; media-src 'self' data: blob: asset: http://asset.localhost; font-src 'self' data:; connect-src 'self' data: ipc: http://ipc.localhost; frame-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'",
+      "assetProtocol": { "enable": true, "scope": [] }
+    },
+    "macOSPrivateApi": true
+  },
+  "bundle": {
+    "active": true,
+    "externalBin": [
+      "binaries/oneomi-ocr"
+    ],
+    "resources": {
+      "../vendor/embedding/": "embedding/",
+      "../cli/": "cli/",
+      "resources/office/": "office/"
+    },
+    "macOS": {
+      "signingIdentity": "-",
+      "hardenedRuntime": false,
+      "frameworks": [
+        "../vendor/occt/libTKernel.7.9.dylib",
+        "../vendor/occt/libTKMath.7.9.dylib",
+        "../vendor/occt/libTKG2d.7.9.dylib",
+        "../vendor/occt/libTKG3d.7.9.dylib",
+        "../vendor/occt/libTKGeomBase.7.9.dylib",
+        "../vendor/occt/libTKBRep.7.9.dylib",
+        "../vendor/occt/libTKGeomAlgo.7.9.dylib",
+        "../vendor/occt/libTKBO.7.9.dylib",
+        "../vendor/occt/libTKPrim.7.9.dylib",
+        "../vendor/occt/libTKTopAlgo.7.9.dylib",
+        "../vendor/occt/libTKShHealing.7.9.dylib",
+        "../vendor/occt/libTKMesh.7.9.dylib",
+        "../vendor/occt/libTKService.7.9.dylib",
+        "../vendor/occt/libTKHLR.7.9.dylib",
+        "../vendor/occt/libTKDE.7.9.dylib",
+        "../vendor/occt/libTKCDF.7.9.dylib",
+        "../vendor/occt/libTKCAF.7.9.dylib",
+        "../vendor/occt/libTKLCAF.7.9.dylib",
+        "../vendor/occt/libTKVCAF.7.9.dylib",
+        "../vendor/occt/libTKXCAF.7.9.dylib",
+        "../vendor/occt/libTKXSBase.7.9.dylib",
+        "../vendor/occt/libTKDESTEP.7.9.dylib",
+        "../vendor/occt/libTKDEGLTF.7.9.dylib",
+        "../vendor/occt/libTKRWMesh.7.9.dylib",
+        "../vendor/occt/libTKV3d.7.9.dylib"
+      ]
+    },
+    "targets": [
+      "dmg",
+      "app"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/icon.icns"
+    ],
+    "copyright": "OneOomi — 完全免费开源",
+    "category": "Productivity",
+    "shortDescription": "本地文件阅读器与 Agent 工作台",
+    "longDescription": "OneOmi 是一个完全免费的本地文件阅读器，支持常见文档、表格、图片、视频、思维导图及 CAD 预览，并原生提供 Agent 集成通道。无付费墙、无账号、无遥测。"
+  }
+}

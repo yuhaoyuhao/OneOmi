@@ -1,0 +1,31 @@
+# 构建产物
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/binaries/
+
+# 体积大、可再生成的运行时资源（LibreOffice 414MB / embedding 模型 146MB / OCCT 副本）
+src-tauri/resources/
+src-tauri/Frameworks/
+vendor/
+
+# 本地临时与备份
+.scratch/
+tmp/
+backups/
+answer.json
+*.o
+
+# 安装包
+*.dmg
+*.app
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+
+# 依赖 / 测试缓存
+__pycache__/
+*.pyc
+.venv/

@@ -1,0 +1,261 @@
+{
+  "schema": "oneomi-knowledge-release.v1",
+  "version": "1.4.0",
+  "platform": "macOS arm64",
+  "signing": "ad-hoc",
+  "notarized": false,
+  "dmg": {
+    "path": "src-tauri/target/release/bundle/dmg/OneOmi_1.4.0_aarch64.dmg",
+    "bytes": 110814558,
+    "sha256": "952402e4e55a117f48017619ec5a5efb245a0cfdbbe69f8b7952312c9b9c954a",
+    "crcVerified": true
+  },
+  "app": {
+    "path": "src-tauri/target/release/bundle/macos/OneOmi.app",
+    "bytes": 206523594,
+    "entryCount": 39,
+    "dmgContentsIdentical": true,
+    "files": {
+      "Contents/Frameworks/libTKBO.7.9.dylib": {
+        "bytes": 2164976,
+        "sha256": "6be24a4030e40eb616d201a51ecd95218fbe93cf535b3738c64efdd131cb6b1d"
+      },
+      "Contents/Frameworks/libTKBRep.7.9.dylib": {
+        "bytes": 1030704,
+        "sha256": "0403b5ed8ec38009e9b45dc919d2ae20af467447399d8c0a575e093e11e56858"
+      },
+      "Contents/Frameworks/libTKCAF.7.9.dylib": {
+        "bytes": 593056,
+        "sha256": "a0320df0ac274f1b4ad96120f10eb4f14f7b9b853d5b8913ff1654f32791551d"
+      },
+      "Contents/Frameworks/libTKCDF.7.9.dylib": {
+        "bytes": 357776,
+        "sha256": "112549ea4665d96fd6f46db051e93a7d2fc3ad8e107dc1431d1c2fc656e5c453"
+      },
+      "Contents/Frameworks/libTKDE.7.9.dylib": {
+        "bytes": 184400,
+        "sha256": "0682cee3987f8cffa1609468dfe80d59cb19687cbc6b590e9a99aee3b6a424fb"
+      },
+      "Contents/Frameworks/libTKDEGLTF.7.9.dylib": {
+        "bytes": 526352,
+        "sha256": "2bf941305017ca8fbae9627478899524a0c211a3623770ea256272023e5aa7bc"
+      },
+      "Contents/Frameworks/libTKDESTEP.7.9.dylib": {
+        "bytes": 7021824,
+        "sha256": "72192a806e0e8b1ef7ed5ecc9b2ee4840992dd391b5063500d391238d33962cb"
+      },
+      "Contents/Frameworks/libTKG2d.7.9.dylib": {
+        "bytes": 341920,
+        "sha256": "99d92bf43774ecf7d60e61e725b615d696e36d5704809a9a2b1837d0c6a513a8"
+      },
+      "Contents/Frameworks/libTKG3d.7.9.dylib": {
+        "bytes": 941504,
+        "sha256": "615bdcb6f7fd106d9f48121a51f1772312d25367f9f1f7591c832942c6b6aba7"
+      },
+      "Contents/Frameworks/libTKGeomAlgo.7.9.dylib": {
+        "bytes": 4063344,
+        "sha256": "221e70356886e14da3320bc33dcb894794bd157ce0c3e3e109e5fd860ee5c446"
+      },
+      "Contents/Frameworks/libTKGeomBase.7.9.dylib": {
+        "bytes": 4462304,
+        "sha256": "651d0eab7415836223ba5a20a70c856d5c8fdfd95019619f6149de9decb097f8"
+      },
+      "Contents/Frameworks/libTKHLR.7.9.dylib": {
+        "bytes": 973520,
+        "sha256": "7c7ad1d66b93e8c24caaf588a263749097f9a4deeb5dc7072d298a5ec9a3d504"
+      },
+      "Contents/Frameworks/libTKLCAF.7.9.dylib": {
+        "bytes": 839360,
+        "sha256": "af729c8ca7206e26eb0f7d0deecc340f53228d6019373a042d4326f84b8c4a93"
+      },
+      "Contents/Frameworks/libTKMath.7.9.dylib": {
+        "bytes": 1783616,
+        "sha256": "c88b09bd9d72f3efa61db6452fbf05ef6c770a4cc8e70bb6b6531cd52fd7169d"
+      },
+      "Contents/Frameworks/libTKMesh.7.9.dylib": {
+        "bytes": 817968,
+        "sha256": "639622f9544f7f8dca3677524a100873949e0c7ec26372996eb7190b8d1cf490"
+      },
+      "Contents/Frameworks/libTKPrim.7.9.dylib": {
+        "bytes": 370944,
+        "sha256": "a7be420b394c08bda15500cd9ff8c8020e50dc498bc88f1b2fc4f90d71e80874"
+      },
+      "Contents/Frameworks/libTKRWMesh.7.9.dylib": {
+        "bytes": 216352,
+        "sha256": "199eea2ee105cc8595e484064b63e2892b5d303b739889b5af81ec1baeb072ab"
+      },
+      "Contents/Frameworks/libTKService.7.9.dylib": {
+        "bytes": 1058176,
+        "sha256": "b6e6cc248f7fbd56335f60658990ff991c8bf25595fcec9a143c38c05f083946"
+      },
+      "Contents/Frameworks/libTKShHealing.7.9.dylib": {
+        "bytes": 2574448,
+        "sha256": "ae13cf878211209c24e55b64079de1684065685e4218708676f127498d59b718"
+      },
+      "Contents/Frameworks/libTKTopAlgo.7.9.dylib": {
+        "bytes": 2606544,
+        "sha256": "c6edbec19ba807b3448f33d4fcb93ad0a78dc66dc0d3a89eb32ac5cc321c990c"
+      },
+      "Contents/Frameworks/libTKV3d.7.9.dylib": {
+        "bytes": 2660672,
+        "sha256": "b3f81478f686582ca0591ce1ad9dd8bc73e5d671644bccdb880c4cbe9dfbb969"
+      },
+      "Contents/Frameworks/libTKVCAF.7.9.dylib": {
+        "bytes": 290336,
+        "sha256": "5177367f61aaf409a5056aedc1beb4eac0d113a0b5c99b02b3cdd9d4b5496d69"
+      },
+      "Contents/Frameworks/libTKXCAF.7.9.dylib": {
+        "bytes": 879280,
+        "sha256": "26448be4a5bec63551c036c08b8eb4133f7b901e7203921dcb4727ef387ea562"
+      },
+      "Contents/Frameworks/libTKXSBase.7.9.dylib": {
+        "bytes": 1908048,
+        "sha256": "14d2a4d22c381ff321a78c354b9f9d6e510cdf8fe4e50c2b3acb70b679d2f2a8"
+      },
+      "Contents/Frameworks/libTKernel.7.9.dylib": {
+        "bytes": 1734368,
+        "sha256": "865c4c7f77933206cbe31b92e856e03a0a076e04d4fffa3a47084a4ae4538fb7"
+      },
+      "Contents/Info.plist": {
+        "bytes": 1129,
+        "sha256": "3b614e6b47367d0c17f6a626e9a80a02670c2ebf1cd6c65a92cb18f634929020"
+      },
+      "Contents/MacOS/oneomi": {
+        "bytes": 10689952,
+        "sha256": "53ef270380781300307d805b1b21164d6d9068c4b5a7e3944e03eda45e6090ea"
+      },
+      "Contents/MacOS/oneomi-ocr": {
+        "bytes": 167680,
+        "sha256": "34a03d05a7ff8b01fb2d2638166763e28cd484d991317fd5ea47aba300f4f4a4"
+      },
+      "Contents/Resources/embedding/Frameworks/libonnxruntime.1.20.1.dylib": {
+        "bytes": 25477864,
+        "sha256": "530cdb5a0de774677d369a83ec8912b0242e9769acd12d34b61412ee6ae368ae"
+      },
+      "Contents/Resources/embedding/LICENSE-MODEL.txt": {
+        "bytes": 11359,
+        "sha256": "8c6db340475136df3c1201d458fa5755698eace76e510471ecc9d857d6083dac"
+      },
+      "Contents/Resources/embedding/LICENSE-ONNXRUNTIME.txt": {
+        "bytes": 1073,
+        "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+      },
+      "Contents/Resources/embedding/MODEL-PROVENANCE.txt": {
+        "bytes": 604,
+        "sha256": "937e4612947db7d8096a8335008e54a75f9a1e88c3490cf9a2d8b6949cc68112"
+      },
+      "Contents/Resources/embedding/ThirdPartyNotices-ONNXRUNTIME.txt": {
+        "bytes": 338538,
+        "sha256": "cf7342f7ba482ef715ae58f5f497a8d3564fa255164175aea324cd293c5701a0"
+      },
+      "Contents/Resources/embedding/embedding-manifest.json": {
+        "bytes": 366,
+        "sha256": "8fe819fd13f3c69ec526959892aa3cfcdc4cf79123d8299d1b4a0af008dbd917"
+      },
+      "Contents/Resources/embedding/embedding-model.onnx": {
+        "bytes": 118412398,
+        "sha256": "783fea82d71a58179b830a4dbd2d58447e640609e98eedf9ffa12622d375a672"
+      },
+      "Contents/Resources/embedding/embedding-tokenizer.json": {
+        "bytes": 9081518,
+        "sha256": "2c3387be76557bd40970cec13153b3bbf80407865484b209e655e5e4729076b8"
+      },
+      "Contents/Resources/embedding/oneomi-embedding": {
+        "bytes": 142048,
+        "sha256": "3d07e7aa14bcd984b104b92b29d5d45af3f546c4e64ad365ea74ed5681dfe7b6"
+      },
+      "Contents/Resources/icon.icns": {
+        "bytes": 1786283,
+        "sha256": "a767ce3431f90266068bd87dfcbde46b2f5fd817288fb84f829afa0b83d45f21"
+      },
+      "Contents/_CodeSignature/CodeResources": {
+        "bytes": 10990,
+        "sha256": "fde2af2d489cdfcaef21b97ac077dbd08183c332b2b51aec79284f8cbfe1342f"
+      }
+    }
+  },
+  "sourceFiles": {
+    "package-lock.json": "115b20c5c32fda963e957ffaec045d683353ab0a90e2e5b4610757458140c3c2",
+    "package.json": "5d83c6f24902ea11bf505bfdc30631824c3227786002537078a69a8df24d83e0",
+    "scripts/knowledge-checks-test.mjs": "34e295f47c1a67d341f63ea76f9d03102899dd73b02569a0d01dda315e48b6c4",
+    "scripts/knowledge-evaluate.mjs": "ed6528a33b929cad289aa098b893bac1995ef7c39446905b345b8aa27bbfaefb",
+    "scripts/knowledge-extraction-test.mjs": "8792419cf837d012db9a776877606c6c2cf863c6a2e257d16f2a6f0dbac9be6a",
+    "scripts/knowledge-fixtures-test.mjs": "f4886298046dfccc3b9bd911c2f48bb777c535f45a87bd191a6a9f25b79789ce",
+    "scripts/knowledge-storage-cap-test.mjs": "5a5edb00ef24a7355144d6f56d82c8092268a9f2c780f3102d6a0f8f7e91b46f",
+    "scripts/knowledge-stress-test.mjs": "2a27aed0d33bab319f5f6de42364d77c8205c5005e5fd8c949c341b75e16f164",
+    "scripts/knowledge-ui-test.mjs": "faaeade7f483144af3e38e1460a8868d55b7531e963ca04b10d01e7b4c9ca95e",
+    "scripts/knowledge-wire-test.mjs": "a884c16623b072fac512aaeca636715d69cefd128b70fecde40b14f7242cedd6",
+    "src/App.tsx": "d5f97689cd91303b33bdeb6b5e4d18e433df93a12e2be2d269610e4d005b85e0",
+    "src/components/AnnotatedMarkdown.tsx": "41f7c62fb1b2a4acc5196ee0b0cf5ad520c8851378ef410b5e18b71e6346918c",
+    "src/components/ChatPanel.tsx": "9bc3eced43e3367b695787264e3c43ab0cc77ae1be82f624f563cb1a6e92354a",
+    "src/components/KnowledgeCheckPanel.tsx": "bbb48268abc9761e28864661d0668ac6534f12ad03ec87f8e413e0914881437c",
+    "src/components/KnowledgeManager.tsx": "1b590810e20ea087a9e100314e6bdc62a59d7a362f87762738759f97686f9c8f",
+    "src/components/PageNavigation.tsx": "2614b6980eb67aa9cade2c04c451f55c24c66c7eeb92311fce587e2e3d4dde35",
+    "src/components/ReadingAssistant.tsx": "52a598f676b691d1a39756a0436038a20789d4c301906e95821074850c711a04",
+    "src/components/Sidebar.tsx": "c84d269f0442c0b0fb51241512fda80693af0de3aadcbd69fecb6f005aa4177c",
+    "src/components/TextEditor.tsx": "5a6b4686f8442a9fc45e5d67a721d2c04e83ee4834af5da6c3b4d2ec83e6edb9",
+    "src/components/ThoughtCards.tsx": "de0fb5bb04157d5acbd37ded6caec39982cd983ce6ab757f1dc0c339b0150838",
+    "src/components/VersionPanel.tsx": "6bd25960f6f75ae75ec08dd4273b89f88aed552711cb92bd4171f2af1e4a10eb",
+    "src/components/Workspace.tsx": "43457f6ad87009b7104dc71c404bc5a94e049db975bc7e8cfc88d008061033ab",
+    "src/components/annotation.css": "70902dc5fe641cd3dbd6c74f3ce1341500a31f59a7a9b2aa8965ce2ce7994548",
+    "src/components/chat.css": "765d28c9a1f4e2f04ff8104dddabcada9cde464ed75a1ca6983317d5ba0db84f",
+    "src/components/editor.css": "6fd6ebeebb2780ed3f171a523031b3910a223172bed1244f6dfdfc25b4a1869c",
+    "src/components/knowledge.css": "0b3a5f7c75ae644379a48ba4fde9a1c3174ee4ddcfa9e4aa75e1753be44aa8ef",
+    "src/components/reading-assistant.css": "c40dcf736ac2d1deb2c74de8406bd1a7f8bfcd1e3b159db5ef38357af259a2f8",
+    "src/components/sidebar.css": "44abbb5354eea407f6ac2b1d15dedf519f0a924dfba91fa4cb3695d61db13317",
+    "src/components/thought-cards.css": "2578d0916652745189b50aae22281481b4ebbc5211c1c33a5824af475d79b3bf",
+    "src/lib/agentChannel.ts": "617791e77b6f4a783c38488bf24a0b149721331c597005db790279a1a8361992",
+    "src/lib/annotations.ts": "069dcd42f23c8de326248f4e20a8df8292062578876360726df706bf8197c783",
+    "src/lib/api.ts": "230508347ad2354b1baff3f44eb287fdac6424b7f36c0a7e6b1dc69023c726eb",
+    "src/lib/documentExtraction.ts": "3c8f5e327ba42ec52a7d20c7b52e9b85c9d357d4b6a28242640a28e54d940e26",
+    "src/lib/glb.ts": "401f0fd43d0a093910040888d0de99573392ba26c05c22d7a85f13dbc9940431",
+    "src/lib/knowledgeChecks.ts": "8ac346be754db65129979aadccbe50dc91631dacf88c83d8acfaf7136ddb472c",
+    "src/lib/knowledgeDeepJobs.ts": "63da1f9e7a9c83cdb04fb6511666bccb34e2d107571b83c5a0fcc7cf626e8ba8",
+    "src/lib/knowledgeService.ts": "93427492869bebf2aeb3f8a2339744a12f259faffae13ccbfa4c13477d2834c5",
+    "src/lib/knowledgeTypes.ts": "8347b7f0b4f47aaf7d08358597b6df238254dc4a3f0c36d4a8e0905945e19dc9",
+    "src/lib/markdown.ts": "be55d3659284a91033b7d5c3b3b613753129233768bf1ee322fa1d0bdebc3dac",
+    "src/lib/pdfTypes.ts": "851be2e99aeb4b787544c9d4e4c68684bb6140f0127a978b3aa79b667983364e",
+    "src/lib/readingAi.ts": "4692e82b1b90712042dfb4d783267824fd51c6e8f01d6ba8ffd8d67b396dc43a",
+    "src/lib/readingAiTypes.ts": "f0cbfab27a2eeb14b2e78141d9255745416fe3b61b208c6c09ad9b7446f422c9",
+    "src/lib/types.ts": "3518d5f49df4947bae273e46ad3c4444046350049bf67ddbc894d37b42f21391",
+    "src/main.tsx": "56b21f4f64a05ca1c9ab4ce08d7798b96836dd6c24303ae460d5118ef21624d8",
+    "src/styles.css": "629bfc35441805a52e273d86c7615acaf5373209dbf88261c88b8c6ce71388db",
+    "src/viewers/AudioViewer.tsx": "343cb8ed888320226df14e909474f82702ce21efc446e43bc8d6f5d721b8c5fe",
+    "src/viewers/CadViewer.tsx": "90495acb67210699c4a074136288688c42ab59193de01c9c1a75d1c9dc5848c3",
+    "src/viewers/CodeViewer.tsx": "b40d1b58d9edca187b6f3a09f727c26d3deedc1075aea8e2869b54a08475b82f",
+    "src/viewers/DocViewer.tsx": "0d0e672f135ad0874030ff2518e6dd9d89115d5f6d4bd494b1922c130ad5b848",
+    "src/viewers/ImageViewer.tsx": "cc23f71a50f938e9b8d6e6e68ac1f5e7471c48a17035b0a3f8bbdeb839eecc5a",
+    "src/viewers/MiscViewers.tsx": "801e80dc84f3614912c612990406328641a634371decd765eedbb5f9dd2aec48",
+    "src/viewers/ModelViewer.tsx": "cb5c3542b9c28871df4ae7c8a2d97c14259db93e88c2a6ac67597d91fa199949",
+    "src/viewers/PdfViewer.tsx": "f23df76f9e3e875c43bc06a5098de68169d645afa7a24735dcd13d285b8af1cd",
+    "src/viewers/RawViewer.tsx": "fbb5eda790952080288be7bf97058c390bdc740a9a3c728e31b4bff9021e1d04",
+    "src/viewers/fflate-shim.ts": "06b5eae65441a971775aaf0525c5a932b82f48ed042e84f5b4f084c1480d5903",
+    "src/viewers/pdf.css": "2aa41c08e756f3553044de65f548d73d681684a373052c59668f3506265169ce",
+    "src/workspace.css": "aea5089766a6b8492805b106e009ca0d5093446538b3ad467fd7172f896e1a1a",
+    "src-tauri/Cargo.lock": "6ddddab597996837927af43fd1d7cc859b806658dc06db3739ebf94c2519d5b2",
+    "src-tauri/Cargo.toml": "bdeb33fefd852d2b3e255e938b8940ffff1ad3b5cadccc46a288df238c930e8c",
+    "src-tauri/resources/knowledge-check-response.schema.json": "31c496715eed5ab432c1c5195a0f1780f6996d9a33a93400480dad71d07e63f7",
+    "src-tauri/src/agent.rs": "fe1fe05acd75679e1e4b28641f7c8566b8adf837f847c9a5e4c54bbc630e229d",
+    "src-tauri/src/audio.rs": "ef65a400f387662d616a75804115d60ce82b324f85ded0f96bce93b79eb2a189",
+    "src-tauri/src/cad.rs": "70b4401564e0909a9dc3d3e885198280972497e7b5bb25caa954a9d683d1ea37",
+    "src-tauri/src/capture.rs": "8bb4ac1b976709b9a73290de75ef0221700f79011a18a8be3b0e91c55d043a98",
+    "src-tauri/src/commands.rs": "672fa282633613f1e4d039a0b1f3857d1c507458b5c0e96577d84c850121b905",
+    "src-tauri/src/docs.rs": "30ceaa17d2e977959342e68b636ac5023dc321da31cba31b9b416bae64f9a045",
+    "src-tauri/src/embedding.rs": "9b8f6c4b703dafd2359b3efaf0b8cc18c03c8eaf1254f64ad1268cce3776fbb6",
+    "src-tauri/src/fonts.rs": "d5ef5e607caeb6998d10491d834a613fab314d99fa0389f1e80b6e1505142714",
+    "src-tauri/src/htmlinline.rs": "e02cce7b424991b02e9bdb0508e6f41fdcce54e9b5b1e854e8b74bd678938e88",
+    "src-tauri/src/knowledge.rs": "8a859300003539d893ac72646d94573c8b8c7699cabe5b88329865da760e6f67",
+    "src-tauri/src/knowledge_ai.rs": "e9dd90c7aabaa352d2e552e6769cc11ef8d5a7736d65ed959743d20a3cd7b212",
+    "src-tauri/src/lib.rs": "293306a20c5ff38caf07992ed8d053f677b4cc28820a700d3a5d1121928f30f2",
+    "src-tauri/src/main.rs": "5fb23c4bde7df727bcec5e25fb39b0517a0e6efed7dd9c30c6fcf558a8ea65b7",
+    "src-tauri/src/media.rs": "a3ca917ca7744c6e8a5385bb4acb142db9426ccb34dd8adc260c835005ee5e19",
+    "src-tauri/src/menu.rs": "27f4070d271caa2623389b180da09795b7dbb1f0bfbd9f14eb4d581bdaad226a",
+    "src-tauri/src/occt.rs": "914c5302361ee02fd4207c2b16d1a51e26c88f8a643ff12cafab297228d8d1c9",
+    "src-tauri/src/paths.rs": "c92c63e806a94d2e58edbd351e2b8c665975a596d9e53340633e403365823960",
+    "src-tauri/src/pdf_ocr.rs": "6b9bfa6529717e344e12eeb3d5d9e3c59e73025ada3bc96cf4dedb70194140ac",
+    "src-tauri/src/reading_ai.rs": "2558dd9df89a0f0d3d86e59cf80eeda9ef6fcd123b39803a5043b1cbaf021198",
+    "src-tauri/src/store.rs": "ac8758087d828c61ab92334e7ec200a44047831d3407ee720ccd904c7d0e9d6d",
+    "src-tauri/src/versions.rs": "2a7786e07370a8b09a240b3d911527b8af95ad9ab55cc8e02543077ac0eacb2c",
+    "src-tauri/tauri.conf.json": "8d4b90f22fdd356c309f8955ba21d6ae90bacfd7dbeea6a3689b890725877d85"
+  }
+}

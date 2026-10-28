@@ -1,0 +1,1133 @@
+/** OneOmi 主应用。 */
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { confirm, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { isTauri } from "@tauri-apps/api/core";
+import { api, formatSize, store } from "./lib/api";
+import type { DirEntry, FileProbe, SidebarFolder, SidebarState, TagsState, ViewerKind } from "./lib/types";
+import { Sidebar, FolderGrid, attachFolder } from "./components/Sidebar";
+import { isPdfPath, useReadingProgress } from "./lib/readingProgress";
+import { ChatPanel } from "./components/ChatPanel";
+import { VersionPanel } from "./components/VersionPanel";
+import TextEditor from "./components/TextEditor";
+import type { TextEditorHandle } from "./components/TextEditor";
+import { ThoughtCards } from "./components/ThoughtCards";
+import { ReadingAssistant } from "./components/ReadingAssistant";
+import { KnowledgeCheckPanel } from "./components/KnowledgeCheckPanel";
+import { KnowledgeManager } from "./components/KnowledgeManager";
+import { Onboarding } from "./components/Onboarding";
+import { PageNavigation } from "./components/PageNavigation";
+import { sourceFromAnnotation } from "./lib/readingAi";
+import type { ReadingAiLaunch, ReadingSource, ReadingSourceOpenOptions } from "./lib/readingAiTypes";
+import type { Annotation } from "./lib/annotations";
+import { Home, Icon, ResizeHandle, Settings, workspaceStyle } from "./components/Workspace";
+import type { Theme } from "./components/Workspace";
+import { ReaderSettingsPanel } from "./components/ReaderSettingsPanel";
+import { useReaderSettings } from "./lib/readerSettings";
+import { useAgentChannel } from "./lib/agentChannel";
+import type { UiControl } from "./lib/agentChannel";
+import { PdfViewer } from "./viewers/PdfViewer";
+import { OfficeViewer } from "./viewers/OfficeViewer";
+import { EpubViewer } from "./viewers/EpubViewer";
+import { PagedTableViewer } from "./viewers/PagedTableViewer";
+import { LargeTextViewer } from "./viewers/LargeTextViewer";
+import { DocViewer } from "./viewers/DocViewer";
+import { ImageViewer, HeicViewer, MediaViewer } from "./viewers/ImageViewer";
+import { RawViewer } from "./viewers/RawViewer";
+import { CodeViewer } from "./viewers/CodeViewer";
+import { ModelViewer } from "./viewers/ModelViewer";
+import { CadViewer } from "./viewers/CadViewer";
+import { installAgentHost } from "./lib/agentHost";
+import { LeaveGuard } from "./lib/leaveGuard";
+import type { LeaveDecision } from "./lib/leaveGuard";
+import { knowledgeStart, knowledgeStop } from "./lib/knowledgeService";
+import {
+  ArchiveViewer, XmindViewer, PsdViewer, BinaryViewer,
+} from "./viewers/MiscViewers";
+
+const EMPTY_SIDEBAR: SidebarState = { folders: [], recent: [], pinned: [], sorts: {} };
+const EMPTY_TAGS: TagsState = { version: 1, tags: [], files: {} };
+
+function readPreference(key: string, fallback: string): string {
+  try { return localStorage.getItem(`oneomi.${key}`) ?? fallback; } catch { return fallback; }
+}
+
+function writePreference(key: string, value: string) {
+  try { localStorage.setItem(`oneomi.${key}`, value); } catch { /* 受限存储不影响阅读。 */ }
+}
+
+function readTheme(): Theme {
+  const value = readPreference("theme", "system");
+  return value === "light" || value === "dark" ? value : "system";
+}
+
+export default function App() {
+  const [sidebar, setSidebar] = useState<SidebarState>(EMPTY_SIDEBAR);
+  const [tags, setTags] = useState<TagsState>(EMPTY_TAGS);
+
+  const [probe, setProbe] = useState<FileProbe | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageCount, setPageCount] = useState(0);
+  const [contextCommitTick, setContextCommitTick] = useState(0);
+  const contextCommitResolversRef = useRef<Array<() => void>>([]);
+  useLayoutEffect(() => {
+    const resolvers = contextCommitResolversRef.current.splice(0);
+    resolvers.forEach((resolve) => resolve());
+  }, [contextCommitTick]);
+  const waitForContextCommit = useCallback(() => new Promise<void>((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) clearTimeout(timer);
+      resolve();
+    };
+    contextCommitResolversRef.current.push(finish);
+    // Keep a broken/closing WebView from leaving the control channel waiting
+    // forever if React cannot commit another render.
+    timer = setTimeout(finish, 100);
+    setContextCommitTick((value) => value + 1);
+  }), []);
+  const currentPageRef = useRef(page);
+  const currentPageCountRef = useRef(pageCount);
+  currentPageRef.current = page;
+  currentPageCountRef.current = pageCount;
+  const [loading, setLoading] = useState(false);
+  const [viewerErr, setViewerErr] = useState<string | null>(null);
+
+  const [dir, setDir] = useState<{ path: string; entries: DirEntry[]; folderId?: string } | null>(null);
+  const [showChat, setShowChat] = useState(false);
+  const [showSidebar, setShowSidebar] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState(() => Math.max(180, Math.min(380, Number(readPreference("sidebarWidth", "230")) || 230)));
+  const [theme, setTheme] = useState<Theme>(readTheme);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showCards, setShowCards] = useState(false);
+  const [showKnowledge, setShowKnowledge] = useState(false);
+  const [readingAi, setReadingAi] = useState<{ key: number; launch: ReadingAiLaunch } | null>(null);
+  const readingAiOpenRef = useRef(false);
+  readingAiOpenRef.current = readingAi !== null;
+  const [focusSource, setFocusSource] = useState<ReadingSource>();
+  const [focusExpectedHash, setFocusExpectedHash] = useState<string>();
+  const showCardsRef = useRef(false);
+  showCardsRef.current = showCards;
+  const [focusAnnotationId, setFocusAnnotationId] = useState<string>();
+  const [editor, setEditor] = useState<{ path: string | null; key: number } | null>(null);
+  const [editorDirty, setEditorDirty] = useState(false);
+  const guardRef = useRef<LeaveGuard>();
+  if (!guardRef.current) guardRef.current = new LeaveGuard();
+  const guard = guardRef.current;
+  const [dropActive, setDropActive] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [tabs, setTabs] = useState<FileProbe[]>([]);
+  /** 本次打开是否来自「继续阅读」。只有它为 true 时 viewer 才回跳位置。 */
+  const [resumePath, setResumePath] = useState<string | null>(null);
+  const openQueue = useRef<Promise<unknown>>(Promise.resolve());
+  // loadPath 在 openQueue 里排队执行，读的是当时的 records；用 ref 拿最新值，
+  // 免得为了几条进度记录把 loadPath 重新绑成随滚动变化的回调
+  const readingProgress = useReadingProgress();
+  const progressRef = useRef(readingProgress.records);
+  progressRef.current = readingProgress.records;
+  const sidebarQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const navigationRevision = useRef(0);
+  const openPathsRef = useRef<(paths: string[]) => Promise<void>>(async () => {});
+  const newDocRef = useRef<() => void>(() => {});
+  const editorHandleRef = useRef<TextEditorHandle | null>(null);
+  const [agentOnline, setAgentOnline] = useState(false);
+  const [tagFor, setTagFor] = useState<string | null>(null);
+  const [verFor, setVerFor] = useState<string | null>(null);
+  /** 阅读偏好由 App 持有：工具栏上的「Aa 字体与字号」入口与正文渲染共用同一份状态。 */
+  const reader = useReaderSettings();
+  const [readerPanelOpen, setReaderPanelOpen] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [fullscreenHint, setFullscreenHint] = useState(false);
+
+  const viewer3dRef = useRef<any>(null);
+  // 菜单事件监听在 mount 时注册一次，用 ref 转发避免闭包拿到旧 state
+  const pickFileRef = useRef<(() => void) | null>(null);
+  const closeDocRef = useRef<(() => void) | null>(null);
+  const convertRef = useRef<(() => void) | null>(null);
+  const zoomFitRef = useRef<(() => void) | null>(null);
+  const zoomByRef = useRef<((z: number) => void) | null>(null);
+  const shotRef = useRef<(() => void) | null>(null);
+  const rotateRef = useRef<(() => void) | null>(null);
+  const quitRef = useRef<() => void>(() => {});
+  const pageSetterRef = useRef<(p: number) => Promise<boolean>>(async () => false);
+  const zoomRegRef = useRef<Map<string, (z: number) => void>>(new Map());
+  const zoomReg = zoomRegRef;
+
+  const { onDirtyChange, onSavingChange, onAnnotationDraftChange, onAnnotationSavingChange, onCardDraftChange, onCardBusyChange, onReadingDraftChange, onReadingBusyChange } = useMemo(() => ({
+    onDirtyChange: (dirty: boolean) => { guard.report("editor", { dirty }); setEditorDirty(dirty); },
+    onSavingChange: (busy: boolean) => guard.report("editor", { busy }),
+    onAnnotationDraftChange: (dirty: boolean) => guard.report("annotations", { dirty }),
+    onAnnotationSavingChange: (busy: boolean) => guard.report("annotations", { busy }),
+    onCardDraftChange: (dirty: boolean) => guard.report("cards", { dirty }),
+    onCardBusyChange: (busy: boolean) => guard.report("cards", { busy }),
+    onReadingDraftChange: (dirty: boolean) => guard.report("readingAi", { dirty }),
+    onReadingBusyChange: (busy: boolean) => guard.report("readingAi", { busy }),
+  }), [guard]);
+  /** 把 guard 的决定显示出来：notice 或确认框。 */
+  const resolveLeave = useCallback(async (decision: LeaveDecision): Promise<boolean> => {
+    if (decision.kind === "allow") return true;
+    if (decision.kind === "blocked") { setNotice(decision.notice); return false; }
+    return confirm(decision.message, {
+      title: decision.title,
+      ...(decision.dialogKind ? { kind: decision.dialogKind } : {}),
+      okLabel: decision.okLabel,
+      cancelLabel: decision.cancelLabel,
+    });
+  }, []);
+  const canNavigate = useCallback(
+    (includeCards = false) => resolveLeave(guard.evaluate(includeCards ? "app" : "file")),
+    [guard, resolveLeave],
+  );
+  const quitApplication = useCallback(async () => {
+    if (!await canNavigate(true)) return;
+    guard.discardDrafts();
+    await getCurrentWindow().close();
+  }, [canNavigate, guard]);
+
+  const requestPage = useCallback(async (requested: number): Promise<boolean> => {
+    if (!Number.isFinite(requested)) return false;
+    const next = Math.max(1, Math.min(Math.floor(requested), currentPageCountRef.current || Math.floor(requested)));
+    if (next === currentPageRef.current) return true;
+    if (!await canNavigate()) return false;
+    setFocusSource(undefined);
+    setFocusExpectedHash(undefined);
+    setFocusAnnotationId(undefined);
+    setPage(next);
+    return true;
+  }, [canNavigate]);
+  pageSetterRef.current = requestPage;
+
+  /**
+   * 连续滚动导致的页码同步。
+   * 🔴 不能走 requestPage：那条路带「离开当前内容？」确认，而滚动并没有
+   *    离开当前内容 —— PdfViewer 在连续模式下也明确不清草稿。
+   *    走错通道的后果是：用户往下滚一页，被问一次"要离开吗"。
+   */
+  const syncVisiblePage = useCallback((next: number) => {
+    if (!Number.isFinite(next)) return;
+    const clamped = Math.max(1, Math.min(Math.floor(next), currentPageCountRef.current || Math.floor(next)));
+    if (clamped === currentPageRef.current) return;
+    currentPageRef.current = clamped;
+    setPage(clamped);
+  }, []);
+
+  const dismissReadingAi = useCallback(async () => {
+    if (!readingAiOpenRef.current) return true;
+    if (!await resolveLeave(guard.evaluateReadingAiDismiss())) return false;
+    guard.report("readingAi", { dirty: false });
+    return true;
+  }, [guard, resolveLeave]);
+
+  const launchReadingAi = useCallback((launch: ReadingAiLaunch) => {
+    void (async () => {
+      if (!await dismissReadingAi()) return;
+      setShowCards(false);
+      setShowChat(false);
+      setReadingAi({ key: Date.now(), launch });
+    })();
+  }, [dismissReadingAi]);
+
+  const openKnowledge = useCallback(() => {
+    void (async () => {
+      if (!await dismissReadingAi()) return;
+      setShowCards(false);
+      setShowChat(false);
+      setReadingAi(null);
+      setShowKnowledge(true);
+    })();
+  }, [dismissReadingAi]);
+
+  const openCards = useCallback(() => {
+    void (async () => {
+      if (!await dismissReadingAi()) return;
+      setReadingAi(null);
+      setShowCards(true);
+    })();
+  }, [dismissReadingAi]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    writePreference("theme", theme);
+    if (isTauri()) void api.setTheme(theme === "system" ? null : theme === "dark").catch(e => setNotice(String(e)));
+  }, [theme]);
+  useEffect(() => {
+    knowledgeStart();
+    return () => knowledgeStop();
+  }, []);
+  useEffect(() => { writePreference("sidebarWidth", String(sidebarWidth)); }, [sidebarWidth]);
+
+  // 原生菜单在 Rust setup 阶段安装；这里仅更新文档相关的启用状态和标题。
+  useEffect(() => {
+    if (!isTauri()) return;
+    void api.updateMenu(!!probe || !!editor, probe?.name ?? (editor ? "未命名.md" : undefined)).catch(e => setNotice(String(e)));
+  }, [probe, editor]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let dead = false;
+    const disposers: (() => void)[] = [];
+    const register = (dispose: () => void) => { if (dead) dispose(); else disposers.push(dispose); };
+    void getCurrentWindow().onDragDropEvent(event => {
+      setDropActive(event.payload.type === "enter" || event.payload.type === "over");
+      if (event.payload.type === "drop") void openPathsRef.current(event.payload.paths);
+    }).then(register).catch(e => setNotice(String(e)));
+    void getCurrentWindow().onCloseRequested(async event => {
+      if (!guard.anyPending()) return;
+      event.preventDefault();
+      await quitApplication();
+    }).then(register).catch(e => setNotice(String(e)));
+    return () => { dead = true; disposers.forEach(dispose => dispose()); };
+  }, [guard, quitApplication]);
+
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (showCardsRef.current) return;
+      if (event.isComposing || (!event.metaKey && !event.ctrlKey)) return;
+      if (event.key.toLowerCase() === "n") { event.preventDefault(); newDocRef.current(); }
+      if (event.key.toLowerCase() === "b") { event.preventDefault(); setShowSidebar(value => !value); }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+
+  /* ── 全屏 ── */
+
+  // 全屏是"只剩内容"的模式：进去之前先收起阅读设置浮层，
+  // 否则会留下一个看不见也点不到的展开状态，退出全屏后又冒出来。
+  const toggleFullscreen = useCallback(() => {
+    setReaderPanelOpen(false);
+    setFullscreen(value => !value);
+  }, []);
+
+  // 🔴 ESC 的归属必须先分清：全屏时页面上的弹窗（标签、版本历史、灯箱、
+  //    全文检查面板）各自都已经监听 ESC，一次按键应该先关掉最上层的那个，
+  //    而不是顺手把全屏也一起退了。只有场上没有可见弹层时才退出全屏。
+  //    用 getClientRects 判可见而不是"在不在 DOM 里"——全屏下 ChatPanel
+  //    这些组件还在 DOM 中，只是被隐藏了，不该被当成"有弹层"。
+  useEffect(() => {
+    if (!fullscreen) return;
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      const hasOpenLayer = Array.from(
+        document.querySelectorAll<HTMLElement>(".modal-mask, [role='dialog']"),
+      ).some(el => el.getClientRects().length > 0);
+      if (hasOpenLayer) return;
+      setFullscreen(false);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [fullscreen]);
+
+  // 全屏后工具栏是隐藏的，鼠标一动就把「怎么退出」显示出来，静止 2.5 秒后收起。
+  useEffect(() => {
+    if (!fullscreen) { setFullscreenHint(false); return; }
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const move = () => {
+      setFullscreenHint(true);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => setFullscreenHint(false), 2500);
+    };
+    window.addEventListener("mousemove", move);
+    move();
+    return () => {
+      window.removeEventListener("mousemove", move);
+      if (timer) clearTimeout(timer);
+    };
+  }, [fullscreen]);
+
+  /** 阅读设置面板：点外面或按 Esc 收起，和标题栏那个设置弹层是同一套手感。 */
+  useEffect(() => {
+    if (!readerPanelOpen) return;
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape") setReaderPanelOpen(false); };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [readerPanelOpen]);
+
+  // 换文件就收起阅读设置：面板里的字号属于「当前这篇」，留着会误导。
+  useEffect(() => { setReaderPanelOpen(false); }, [probe?.path, dir?.path]);
+
+  /** 应用一份新的侧栏状态：分组改名后，正在打开的分组网格标题要跟着变。 */
+  const applySidebar = useCallback((next: SidebarState) => {
+    setSidebar(next);
+    setDir(current => {
+      if (!current?.folderId) return current;
+      const folder = next.folders.find(item => item.id === current.folderId);
+      return folder ? { ...current, path: folder.name } : null;
+    });
+  }, []);
+
+  /* ── 加载持久化状态 ── */
+  const reloadStore = useCallback(async () => {
+    const [s, t] = await Promise.all([store.readSidebar(), store.readTags()]);
+    applySidebar(s);
+    setTags(t);
+  }, [applySidebar]);
+
+  useEffect(() => { if (isTauri()) void reloadStore().catch(e => setNotice(`读取工作台失败：${String(e)}`)); }, [reloadStore]);
+
+  /* ── 原生菜单事件 ── */
+  useEffect(() => {
+    if (!isTauri()) return;
+    let un: (() => void) | null = null;
+    let dead = false;
+    (async () => {
+      const dispose = await listen<{ action: string }>("menu://action", (e) => {
+        const a = e.payload.action;
+        if (a !== "app.quit" && showCardsRef.current) return;
+        switch (a) {
+          case "file.open": void pickFileRef.current?.(); break;
+          case "file.close": void closeDocRef.current?.(); break;
+          case "file.reveal": if (probe) void api.revealInFinder(probe.path).catch(() => {}); break;
+          case "file.saveas": void convertRef.current?.(); break;
+          case "nav.prev": pageSetterRef.current(currentPageRef.current - 1); break;
+          case "nav.next": pageSetterRef.current(currentPageRef.current + 1); break;
+          case "view.fit": zoomFitRef.current?.(); break;
+          case "view.zoomin": zoomByRef.current?.(1.25); break;
+          case "view.zoomout": zoomByRef.current?.(1 / 1.25); break;
+          case "agent.toggle": setShowChat((v) => !v); break;
+          case "agent.shot": void shotRef.current?.(); break;
+          case "view.rotate": rotateRef.current?.(); break;
+          case "file.recent": setShowSidebar(true); void closeDocRef.current?.(); break;
+          case "agent.say": setShowChat(true); break;
+          case "app.quit": quitRef.current(); break;
+          case "file.new": newDocRef.current(); break;
+          default: break;
+        }
+      });
+      if (!dead) un = dispose; else dispose();
+    })().catch(e => setNotice(String(e)));
+    return () => { dead = true; un?.(); };
+  }, [probe, pageCount]);
+
+  quitRef.current = () => { void quitApplication(); };
+
+  /* ── agent 心跳 ── */
+  useEffect(() => {
+    if (!isTauri()) return;
+    let dead = false;
+    const tick = async () => {
+      const r = await api.agentStatus().catch(() => null);
+      if (!dead && r) setAgentOnline(r.online);
+    };
+    tick();
+    const h = setInterval(tick, 2000);
+    return () => { dead = true; clearInterval(h); };
+  }, []);
+
+  /* ── 打开文件 ── */
+
+  /**
+   * 🔴 侧栏写盘的唯一入口：App 的「记最近 / 挂载文件夹」和 Sidebar 的
+   *    「置顶 / 改名 / 拖入」共用这一条串行队列，且**每次都在队列里重读**。
+   *    两条路径各排各的队时，一次 listDirDeep（最多 4000 个文件）的几秒里，
+   *    用户在侧栏做的任何修改都会被先读后写的老快照整个盖掉。
+   */
+  const commitSidebarAsync = useCallback(async (
+    mutate: (latest: SidebarState) => SidebarState | Promise<SidebarState>,
+  ): Promise<SidebarState> => {
+    const work = sidebarQueue.current.then(async () => {
+      const latest = await store.readSidebar();
+      const next = { ...EMPTY_SIDEBAR, ...latest, ...await mutate(latest) };
+      await store.writeSidebar(next);
+      applySidebar(next);
+      return next;
+    });
+    sidebarQueue.current = work.then(() => undefined, () => undefined);
+    return work;
+  }, [applySidebar]);
+  /** 供 Sidebar 组件调用；失败在这里提示，不打断交互。 */
+  const commitSidebar = useCallback((mutate: (latest: SidebarState) => SidebarState | Promise<SidebarState>) => {
+    void commitSidebarAsync(mutate).catch((reason: unknown) => setNotice(`侧栏写入失败：${String(reason)}`));
+  }, [commitSidebarAsync]);
+
+  /**
+   * 🔴 离开当前文档的统一清理。
+   *    只在 loadPath 里清 3D 引用的话，goHome / newDocument / selectFolderNode
+   *    之后 snapshot 还会对着已经 dispose 的场景要帧；因为 preserveDrawingBuffer，
+   *    拿到的是上一份陈旧画面而不是空白，agent 会照着它给出错误结论。
+   */
+  const leaveDocument = useCallback(() => {
+    viewer3dRef.current = null;
+    zoomRegRef.current.clear();
+  }, []);
+
+  const loadPath = useCallback(async (path: string, options?: { resume?: boolean }) => {
+    if (!await canNavigate()) return false;
+    setFocusAnnotationId(undefined);
+    setFocusSource(undefined);
+    setFocusExpectedHash(undefined);
+    navigationRevision.current++;
+    setEditor(null);
+    onDirtyChange(false);
+    setViewerErr(null);
+    setLoading(true);
+    setProbe(null);
+    setDir(null);
+    setPage(1);
+    setPageCount(0);
+    leaveDocument();
+
+    try {
+      // 目录与文件都先让后端探一次：kind==="folder" 即目录。
+      // 这么做而不是引 fs 插件，是为了让前端拿不到任意文件读写能力。
+      const p = await api.probeFile(path);
+      const isDir = p.kind === "folder";
+
+      if (isDir) {
+        const r = await api.listDir(path);
+        setDir({ path: r.path, entries: r.entries });
+        setProbe(null);
+        // 挂载文件夹 → 记进 sidebar（跨平台的唯一来源）。
+        // 深扫描可能耗时数秒，写盘交给串行队列，不占住本次打开。
+        commitSidebar((latest) => attachFolder(latest, path));
+        return true;
+      }
+
+      setProbe(p);
+      setTabs(old => old.some(tab => tab.path === p.path) ? old : [...old, p]);
+
+      // 记进最近
+      commitSidebar((latest) => ({
+        ...latest,
+        recent: [p.path, ...latest.recent.filter((x) => x !== p.path)].slice(0, 200),
+      }));
+
+      // 记进 tags（没标签的空条目，方便之后整理）
+      try {
+        const t = await store.mutateTags((currentTags) => ({
+          ...currentTags,
+          files: {
+            ...currentTags.files,
+            [p.path]: {
+              name: p.name, size: p.size, mtime: p.mtime,
+              tags: currentTags.files[p.path]?.tags ?? [],
+            },
+          },
+        }));
+        setTags(t);
+      } catch (error) {
+        // A CAS conflict means another process changed tags.json. Keep the
+        // document open and report the conflict instead of overwriting it.
+        setNotice(`标签保存失败：${String(error)}`);
+      }
+
+      // 🔴 从「继续阅读」进来才回跳；普通打开一律从头看 —— 用户主动挑这个
+      //    文件，多半是想从头读，默默跳走反而困惑。Markdown 与 PDF 共用这个
+      //    开关，两条路径的语义必须一致。
+      setResumePath(options?.resume ? p.path : null);
+      if (options?.resume && isPdfPath(p.path)) {
+        const saved = progressRef.current.find((item) => item.path === p.path);
+        if (saved?.page && saved.page > 1) setPage(saved.page);
+      }
+      return true;
+    } catch (e: any) {
+      setViewerErr(String(e?.message ?? e));
+      return false;
+    } finally {
+      setLoading(false);
+    }
+  }, [canNavigate, commitSidebar, leaveDocument, onDirtyChange]);
+
+  const openPath = useCallback((path: string, options?: { resume?: boolean }): Promise<boolean> => {
+    const next = openQueue.current.then(() => loadPath(path, options));
+    openQueue.current = next.catch(() => {});
+    return next;
+  }, [loadPath]);
+
+  const openPaths = useCallback(async (paths: string[]) => {
+    for (const path of paths) if (!await openPath(path)) break;
+  }, [openPath]);
+  openPathsRef.current = openPaths;
+
+  const openAnnotationSource = async (annotation: Annotation): Promise<boolean> => {
+    const opened = await openPath(annotation.path);
+    if (opened) {
+      setFocusAnnotationId(annotation.id);
+      setFocusExpectedHash(undefined);
+      if (annotation.pdf) {
+        setPage(annotation.pdf.page);
+        setFocusSource(sourceFromAnnotation(annotation));
+      }
+      setShowCards(false);
+    }
+    return opened;
+  };
+
+  const openReadingSource = async (source: ReadingSource, options: ReadingSourceOpenOptions = {}): Promise<boolean> => {
+    let versionMatches = true;
+    if (options.focusExpectedHash) {
+      try {
+        const current = await api.knowledgeEnsureDocument(source.path);
+        versionMatches = current.hash === options.focusExpectedHash;
+      } catch (error) {
+        setNotice(`无法核对出处版本：${String(error)}。已打开文件，但不会强行定位。`);
+        versionMatches = false;
+      }
+    }
+    const opened = await openPath(source.path);
+    if (opened) {
+      if (versionMatches) {
+        setFocusSource({ ...source });
+        setFocusExpectedHash(options.focusExpectedHash);
+        if (source.pdf) setPage(source.pdf.page);
+      } else {
+        setFocusSource(undefined);
+        setFocusExpectedHash(undefined);
+        setNotice("当前文件版本已变化；已打开文件，但拒绝按旧证据定位。历史摘录仍保留。 ");
+      }
+      setShowCards(false);
+    }
+    return opened;
+  };
+
+  const goHome = useCallback(async () => {
+    await openQueue.current;
+    if (!await canNavigate()) return;
+    navigationRevision.current++;
+    setEditor(null); onDirtyChange(false); setProbe(null); setDir(null); setViewerErr(null); setFocusSource(undefined); setFocusExpectedHash(undefined); setFocusAnnotationId(undefined); setPage(1); setPageCount(0);
+    leaveDocument();
+  }, [canNavigate, leaveDocument, onDirtyChange]);
+
+  const newDocument = useCallback(async () => {
+    await openQueue.current;
+    if (!await canNavigate()) return;
+    navigationRevision.current++;
+    setProbe(null); setDir(null); setViewerErr(null); setFocusSource(undefined); setFocusExpectedHash(undefined); setFocusAnnotationId(undefined); onDirtyChange(false);
+    setEditor({ path: null, key: Date.now() });
+    leaveDocument();
+  }, [canNavigate, leaveDocument, onDirtyChange]);
+  newDocRef.current = () => { void newDocument(); };
+
+  const closeTab = async (closedPath: string) => {
+    const remaining = tabs.filter(tab => tab.path !== closedPath);
+    if (probe?.path === closedPath || editor?.path === closedPath) {
+      if (!await canNavigate()) return;
+      onDirtyChange(false);
+      if (remaining.length) await openPath(remaining[remaining.length - 1].path);
+      else await goHome();
+    }
+    setTabs(remaining);
+  };
+
+  /* ── agent 通道的宿主端：只注册一次，回调经 ref 转发，不随渲染重建 ── */
+  const agentHostRef = useRef({
+    open: (_path: string): Promise<boolean> => Promise.resolve(false),
+    goto: (_page: number): Promise<void> => Promise.resolve(),
+  });
+  agentHostRef.current = {
+    open: async path => {
+      const ok = await openPath(path);
+      await waitForContextCommit();
+      return ok;
+    },
+    goto: async p => {
+      const ok = await pageSetterRef.current?.(p);
+      if (!ok) throw new Error("跳页未完成或已取消");
+      await waitForContextCommit();
+    },
+  };
+  useEffect(() => installAgentHost({
+    open: path => agentHostRef.current.open(path),
+    goto: page => agentHostRef.current.goto(page),
+  }), []);
+
+  /**
+   * 🔴 agent 的 click/fill 只有在**真的有控件登记**时才可用：
+   *    这份清单为空时 snapshot.controls 恒为 []，agent 看到的界面里
+   *    「一个能按的东西都没有」，click/fill 只会一直失败。
+   *    这里给出三个确实存在、用户也能按的入口：编辑器正文、保存、翻页。
+   *    onAct 走 ref 转发，清单对象每次渲染新建也不会打断控件。
+   */
+  const agentControls: UiControl[] = [
+    {
+      id: "editor.body",
+      role: "textarea",
+      label: "编辑器正文",
+      enabled: !!editor,
+      onAct: (value?: string) => editorHandleRef.current?.fill(value ?? ""),
+    },
+    {
+      id: "editor.save",
+      role: "button",
+      label: "保存当前文档",
+      // 保存按钮必须在 dirty 时可用：dirty 正是 agent fill 后需要保存的状态。
+      // TextEditor.save 自己仍会拦 loading/saving/loadError。
+      enabled: !!editor,
+      onAct: () => editorHandleRef.current?.save(),
+    },
+    {
+      id: "page.prev",
+      role: "button",
+      label: "上一页",
+      enabled: page > 1,
+      onAct: () => requestPage(page - 1),
+    },
+    {
+      id: "page.next",
+      role: "button",
+      label: "下一页",
+      enabled: pageCount > 0 && page < pageCount,
+      onAct: () => requestPage(page + 1),
+    },
+    {
+      id: "page.jump",
+      role: "input",
+      label: "跳转到指定页码",
+      value: String(page),
+      enabled: pageCount > 0,
+      onAct: (value?: string) => requestPage(Number(value)),
+    },
+  ];
+
+  const uiCtx = {
+    path: editor?.path ?? probe?.path ?? dir?.path ?? null,
+    kind: (probe?.kind ?? (dir ? "folder" : null)) as ViewerKind | null,
+    page, pageCount, loading,
+    selection: window.getSelection()?.toString().trim() || null,
+    viewer3d: viewer3dRef.current,
+    controls: agentControls,
+    waitForContextCommit,
+    menus: [
+      { id: "open", label: "打开…", enabled: true },
+      { id: "folder", label: "整理到分组", enabled: true },
+      { id: "reveal", label: "在访达中显示", enabled: !!probe },
+      { id: "external", label: "用默认程序打开", enabled: !!probe },
+    ],
+    setContext: () => {},
+  };
+  const busy = useAgentChannel(uiCtx as any, agentOnline);
+
+  /* ── 选择文件 ── */
+  /** 另存为：调系统保存面板拿路径，再把当前内容写过去。
+   *
+   * 🔴 走原生面板而不是自己画一个输入框：系统面板记得上次目录、
+   *    支持 iCloud 位置、也有"覆盖确认"—— 自己画这些都要重做一遍，
+   *    而且用户按 Cmd+Shift+S 的肌肉记忆会直接对不上。
+   *
+   * 🔴 编辑态必须走编辑器自己的保存流程：缓冲区里可能有没保存的编辑，
+   *    复制磁盘文件会把它们整段丢掉；新建未落盘的文档更是连源路径都没有，
+   *    此时静默 return 等于「按了没反应」。
+   */
+  const saveAs = useCallback(async (src: string | null) => {
+    const editor = editorHandleRef.current;
+    if (editor) {
+      const saved = await editor.saveAs().catch((reason: unknown) => {
+        setNotice(`另存为失败：${String(reason)}`);
+        return null;
+      });
+      if (saved) await api.revealInFinder(saved).catch(() => {});
+      return;
+    }
+    if (!src) {
+      setNotice("当前没有可另存的文档。");
+      return;
+    }
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    const ext = src.split(".").pop() ?? "";
+    const target = await save({
+      title: "另存为",
+      defaultPath: src,
+      filters: [{ name: ext.toUpperCase() || "文件", extensions: [ext] }],
+    });
+    if (!target || typeof target !== "string") return;
+    try {
+      const r = await api.copyFile(src, target);
+      await api.revealInFinder(r.path).catch(() => {});
+    } catch (e: any) {
+      setViewerErr(`另存为失败：${String(e?.message ?? e)}`);
+    }
+  }, []);
+
+  const pickFile = useCallback(async () => {
+    const picked = await openDialog({
+      multiple: true,
+      title: "选择要打开的文件",
+    });
+    if (!picked) return;
+    await openPaths(Array.isArray(picked) ? picked : [picked]);
+  }, [openPaths]);
+
+  pickFileRef.current = () => void pickFile();
+  closeDocRef.current = () => { void goHome(); };
+  convertRef.current = () => { void saveAs(probe?.path ?? null); };
+  shotRef.current = async () => {
+    if (!probe) { setNotice("请先打开文件，再截取当前画面。"); return; }
+    try {
+      const out = await saveDialog({
+        title: "保存当前画面",
+        defaultPath: `${probe.name.replace(/\.[^.]+$/, "")}-截图.png`,
+        filters: [{ name: "PNG 图片", extensions: ["png"] }],
+      });
+      if (!out) return;
+      await api.captureWindow(out);
+      setNotice(`截图已保存：${out}`);
+    } catch (error) {
+      const detail = String(error).replace(/^截图失败[：:]\s*/, "");
+      const permissionHint = /could not create image|permission|denied|权限/i.test(detail)
+        ? "请检查「系统设置 → 隐私与安全性 → 屏幕录制」权限。"
+        : "";
+      setNotice(`截图失败：${detail}${permissionHint ? `。${permissionHint}` : ""}`);
+    }
+  };
+  zoomFitRef.current = () => zoomReg.current.forEach((fn) => fn(1));
+  zoomByRef.current = (z) => zoomReg.current.forEach((fn) => fn(z));
+
+  const openFolder = useCallback(async () => {
+    const picked = await openDialog({ directory: true, title: "选择文件夹" });
+    if (typeof picked === "string") await openPath(picked);
+  }, [openPath]);
+
+  const selectFolderNode = useCallback(async (f: SidebarFolder) => {
+    const work = openQueue.current.then(async () => {
+      if (!await canNavigate()) return;
+      const revision = ++navigationRevision.current;
+      setEditor(null); onDirtyChange(false); setProbe(null); setViewerErr(null); setLoading(true);
+      leaveDocument();
+      try {
+        if (f.linked && f.linkedPath) {
+          const r = await api.listDir(f.linkedPath);
+          if (revision === navigationRevision.current) setDir({ path: r.path, entries: r.entries });
+        } else {
+          const results = await Promise.allSettled((f.files ?? []).map(path => api.probeFile(path)));
+          const entries = results.flatMap((result, i): DirEntry[] => result.status === "fulfilled"
+            ? [{ ...result.value, isDir: result.value.kind === "folder" }]
+            : [{ path: f.files?.[i] ?? "", name: (f.files?.[i] ?? "").split("/").pop() ?? "", size: 0, mtime: 0 }]);
+          if (revision === navigationRevision.current) setDir({ path: f.name, entries, folderId: f.id });
+        }
+      } catch (e) {
+        if (revision === navigationRevision.current) setViewerErr(String(e));
+      } finally {
+        if (revision === navigationRevision.current) setLoading(false);
+      }
+    });
+    openQueue.current = work.catch(() => {});
+    await work.catch(() => {});
+  }, [canNavigate, leaveDocument, onDirtyChange]);
+
+  /* ── 标签弹窗 ── */
+  const applyTag = async (path: string, tag: string) => {
+    try {
+    const t = await store.mutateTags((latestTags) => {
+      const e = latestTags.files[path] ?? { name: path.split("/").pop() ?? "", size: 0, mtime: 0, tags: [] };
+      return {
+        ...latestTags,
+        tags: latestTags.tags.includes(tag) ? latestTags.tags : [...latestTags.tags, tag],
+        files: {
+          ...latestTags.files,
+          [path]: { ...e, tags: e.tags.includes(tag) ? e.tags : [...e.tags, tag] },
+        },
+      };
+    });
+    setTags(t);
+    setTagFor(null);
+    } catch (e) { setNotice(`标签保存失败：${String(e)}`); }
+  };
+
+  const handleSaved = useCallback(async (savedPath: string) => {
+    const revision = navigationRevision.current;
+    setEditor(current => current ? { ...current, path: savedPath } : current);
+    try {
+      const metadata = await api.probeFile(savedPath);
+      if (revision === navigationRevision.current) setProbe(metadata);
+      setTabs(current => current.some(tab => tab.path === savedPath)
+        ? current.map(tab => tab.path === savedPath ? metadata : tab) : [...current, metadata]);
+      await commitSidebarAsync((latest) => ({
+        ...latest,
+        recent: [savedPath, ...latest.recent.filter(path => path !== savedPath)].slice(0, 200),
+      }));
+    } catch (error) { setNotice(`文档已保存，但更新文件列表失败：${String(error)}`); }
+  }, [commitSidebarAsync]);
+
+  const startEditing = async () => {
+    if (!probe || !await canNavigate()) return;
+    navigationRevision.current++;
+    setEditor({ path: probe.path, key: Date.now() });
+  };
+
+  const closeSettings = useCallback(() => setShowSettings(false), []);
+
+  /* ── viewer 分派 ── */
+  const kind = probe?.kind;
+  const path = probe?.path ?? "";
+  const pathExtension = path.split(".").pop()?.toLowerCase() ?? "";
+  const supportsWholeKnowledgeCheck = Boolean(probe && (probe.kind === "pdf" || probe.kind === "markdown" || pathExtension === "txt" || pathExtension === "text"));
+  /** 纯文本类文件才有字号/字体可言：PDF 是位图、图片与三维模型同理。
+   *  入口和「编辑」用同一份判定，避免出现能编辑却调不了字号的分裂。 */
+  const supportsReaderSettings = Boolean(probe && (["markdown", "code", "data", "csv", "html"] as ViewerKind[]).includes(probe.kind));
+  const wholeDocumentSource = (): ReadingSource => ({
+    path,
+    quote: "",
+    start: 0,
+    end: 0,
+    prefix: "",
+    suffix: "",
+    heading: probe?.name ?? "整篇文档",
+  });
+
+  const renderViewer = () => {
+    if (editor) return <TextEditor key={editor.key} path={editor.path} resume={resumePath === editor.path} onSaved={path => { void handleSaved(path); }} onDirtyChange={onDirtyChange} onSavingChange={onSavingChange} onHandle={handle => { editorHandleRef.current = handle; }} />;
+    if (viewerErr) {
+      return <div className="center-msg" role="alert"><Icon name="file" size={32} /><h2>暂时无法打开这个文件</h2><p className="hint">{viewerErr}</p><button className="tb-btn" onClick={() => void pickFile()}>选择其他文件</button></div>;
+    }
+    if (loading) return <div className="center-msg"><span className="spin" />正在打开…</div>;
+    if (!probe && !dir) {
+      return <Home recent={sidebar.recent} onOpen={p => void openPath(p)} onPick={() => void pickFile()} onFolder={() => void openFolder()} onNew={() => void newDocument()}><Onboarding onOpenSample={openPath} /></Home>;
+    }
+    if (dir) {
+      return <FolderGrid dir={dir.path} entries={dir.entries} current={path} onOpen={(p) => void openPath(p)} />;
+    }
+
+    switch (kind) {
+      case "pdf":
+        return (
+          <PdfViewer
+            path={path} page={page}
+            onPageCount={setPageCount}
+            onPageChange={requestPage}
+            onVisiblePageChange={syncVisiblePage}
+            focusAnnotationId={focusAnnotationId}
+            focusSource={focusSource}
+            onReadingAi={launchReadingAi}
+            onOpenCards={openCards}
+            onDraftChange={onAnnotationDraftChange}
+            onSavingChange={onAnnotationSavingChange}
+            registerZoom={(fn) => zoomRegRef.current.set(path, fn)}
+          />
+        );
+      case "docx": case "pptx": case "xlsx": case "legacyoffice":
+        return <OfficeViewer path={path} page={page} onPageCount={setPageCount} onPageChange={requestPage}
+          onVisiblePageChange={syncVisiblePage} focusAnnotationId={focusAnnotationId} focusSource={focusSource}
+          onReadingAi={launchReadingAi} onOpenCards={openCards} onDraftChange={onAnnotationDraftChange}
+          onSavingChange={onAnnotationSavingChange} registerZoom={(fn) => zoomRegRef.current.set(path, fn)} />;
+      case "epub":
+        return <EpubViewer path={path} page={page} onPageCount={setPageCount} onPageChange={requestPage} />;
+      case "csv":
+        return <PagedTableViewer path={path} />;
+      case "markdown": case "html": case "data":
+        if (probe && probe.size > 64 * 1024 * 1024 && kind !== "html") return <LargeTextViewer path={path} />;
+        return <DocViewer path={path} reader={reader} resume={resumePath === path} page={page} onPageCount={setPageCount} focusAnnotationId={focusAnnotationId} focusSource={focusSource} focusExpectedHash={focusExpectedHash} onReadingAi={launchReadingAi} onOpenCards={openCards} onAnnotationDraftChange={onAnnotationDraftChange} onAnnotationSavingChange={onAnnotationSavingChange} />;
+      case "image": case "svg":
+        return <ImageViewer path={path} onZoomRegister={(fn) => zoomRegRef.current.set(path, fn)} />;
+      case "heic":
+        return <HeicViewer path={path} />;
+      case "psd":
+        return <PsdViewer path={path} />;
+      case "video":
+        return <MediaViewer path={path} />;
+      case "raw":
+        return <RawViewer path={path} />;
+      case "model3d":
+        return (
+          <ModelViewer path={path} onReady={(s) => {
+            viewer3dRef.current = s;
+            uiCtx.viewer3d = s;
+          }} />
+        );
+      case "cad":
+        return (
+          <CadViewer path={path} onReady={(s) => {
+            viewer3dRef.current = s;
+            uiCtx.viewer3d = s;
+          }} />
+        );
+      case "archive":
+        return <ArchiveViewer path={path} />;
+      case "xmind":
+        return <XmindViewer path={path} />;
+      case "code":
+        if (probe && probe.size > 64 * 1024 * 1024) return <LargeTextViewer path={path} />;
+        if (pathExtension === "txt" || pathExtension === "text") return <DocViewer path={path} reader={reader} focusAnnotationId={focusAnnotationId} focusSource={focusSource} focusExpectedHash={focusExpectedHash} onReadingAi={launchReadingAi} onOpenCards={openCards} onAnnotationDraftChange={onAnnotationDraftChange} onAnnotationSavingChange={onAnnotationSavingChange} />;
+        return <CodeViewer path={path} />;
+      case "folder":
+        return <div className="center-msg"><h2>文件夹</h2></div>;
+      default:
+        return <BinaryViewer path={path} />;
+    }
+  };
+
+  return (
+    <div className={`app${fullscreen ? " is-fullscreen" : ""}`} style={workspaceStyle(sidebarWidth)}>
+      <div className="titlebar" data-tauri-drag-region>
+        <button className="brand-button" onClick={() => void goHome()} title="回到首页"><img className="brand-icon" src="/oneomi-icon.png" alt="" />One<span>Omi</span></button>
+        <button className="icon-button" aria-label="新建文件" title="新建文件 (⌘N)" onClick={() => void newDocument()}><Icon name="plus" /></button>
+        <button className="icon-button" aria-label={showSidebar ? "收起侧栏" : "展开侧栏"} title="显示 / 隐藏侧栏 (⌘B)" aria-pressed={showSidebar} onClick={() => setShowSidebar(s => !s)}><Icon name="sidebar" /></button>
+        <span className="titlebar-file" title={editor?.path ?? probe?.path ?? dir?.path ?? ""}><Icon name={dir ? "folder" : "file"} size={15} />{probe ? probe.name : editor ? "未命名.md" : dir ? dir.path.split("/").pop() : "Open Anything"}</span>
+        <span className="tb-spacer" data-tauri-drag-region />
+        {editor && <span className="save-indicator"><span className={`dot${editorDirty ? " busy" : ""}`} />{editorDirty ? "未保存" : "无改动"}</span>}
+        <button className="tool-btn" onClick={() => void openFolder()}>文件夹</button>
+        <button className="tool-btn" onClick={() => void pickFile()}>打开</button>
+        <button className="tool-btn" onClick={() => void openKnowledge()}>知识库</button>
+        <button className="tool-btn cards-entry" onClick={openCards}><Icon name="cards" size={16} />思考卡片</button>
+        <button className="icon-button" aria-label="设置" aria-expanded={showSettings} onClick={() => setShowSettings(value => !value)}><Icon name="settings" size={17} /></button>
+      </div>
+
+      {showSettings && <Settings theme={theme} onTheme={setTheme} onClose={closeSettings} onVersions={() => { setVerFor("sidebar.json"); setShowSettings(false); }} />}
+      {showCards && <ThoughtCards onClose={() => setShowCards(false)} onOpenSource={openAnnotationSource} onOpenReadingSource={openReadingSource} onDraftChange={onCardDraftChange} onBusyChange={onCardBusyChange} onReadingAi={launchReadingAi} />}
+      {showKnowledge && <KnowledgeManager onClose={() => setShowKnowledge(false)} />}
+      {notice && <div className="app-notice" role="status">{notice}<button className="tool-btn" aria-label="关闭提示" onClick={() => setNotice(null)}>×</button></div>}
+
+      <div className={`body${readingAi ? " has-reading-ai" : ""}`}>
+        {showSidebar && <><Sidebar
+          sidebar={sidebar}
+          tags={tags}
+          current={probe?.path ?? dir?.path ?? null}
+          onSelectFile={(p) => void openPath(p)}
+          onResumeFile={(p) => void openPath(p, { resume: true })}
+          onSelectFolder={(f) => void selectFolderNode(f)}
+          onChanged={() => void reloadStore()}
+          onTagFile={setTagFor}
+          onHome={() => void goHome()}
+          commitSidebar={commitSidebar}
+        /><ResizeHandle width={sidebarWidth} onChange={setSidebarWidth} /></>}
+
+        <main className="main">
+          {probe?.name === "oneomi-tour.md" && <Onboarding key={`onboarding-${probe.path}`} practice onOpenSample={openPath} />}
+          {tabs.length > 1 && <div className="document-tabs" role="tablist" aria-label="打开的文件">{tabs.map(tab => <div key={tab.path} className={`document-tab${probe?.path === tab.path ? " selected" : ""}`}>
+            <button role="tab" aria-selected={probe?.path === tab.path} title={tab.path} onClick={() => void openPath(tab.path)}><Icon name="file" size={13} />{tab.name}</button>
+            <button className="tab-close" aria-label={`关闭 ${tab.name}`} onClick={() => void closeTab(tab.path)}>×</button>
+          </div>)}</div>}
+          {(probe || dir) && !editor && <div className="toolbar">
+            {probe && (
+              <span className="crumb" title={path}>{path}</span>
+            )}
+            {dir && <span className="crumb" title={dir.path}>{dir.path}</span>}
+            {!probe && !dir && <span className="crumb" />}
+
+            {probe && pageCount > 0 && (
+              <PageNavigation page={page} count={pageCount} onChange={requestPage} />
+            )}
+
+            {probe && (
+              <span style={{ fontSize: 11, color: "var(--text-faint)" }}>
+                {formatSize(probe.size)}
+              </span>
+            )}
+
+            <span style={{ flex: 1 }} />
+
+            {probe && (
+              <>
+                {supportsReaderSettings && <button type="button" className={`tool-btn${readerPanelOpen ? " on" : ""}`}
+                  title="阅读设置：字号、字体与行距" aria-label="阅读设置" aria-expanded={readerPanelOpen}
+                  onClick={() => setReaderPanelOpen(open => !open)}>Aa 字体与字号</button>}
+                {supportsWholeKnowledgeCheck && <button className="tool-btn" onClick={() => launchReadingAi({ source: wholeDocumentSource(), mode: "check", scope: "document" })}>检查整篇</button>}
+                {probe.size <= 64 * 1024 * 1024 && (["markdown", "code", "data", "csv", "html"] satisfies ViewerKind[]).some(kind => kind === probe.kind) && <button className="tool-btn" onClick={() => void startEditing()}>编辑</button>}
+                {(["image", "svg", "pdf", "docx", "pptx", "xlsx", "legacyoffice"] as ViewerKind[]).includes(probe.kind) && <><button className="tool-btn" title="缩小" onClick={() => zoomByRef.current?.(0.8)}>−</button><button className="tool-btn" onClick={() => zoomFitRef.current?.()}>适应</button><button className="tool-btn" title="放大" onClick={() => zoomByRef.current?.(1.25)}>＋</button></>}
+                <button className="tool-btn" onClick={() => api.revealInFinder(path).catch(() => {})}>访达</button>
+                <button className="tool-btn" onClick={() => api.openExternal(path).catch(() => {})}>外部打开</button>
+              </>
+            )}
+            <button className={`tool-btn${fullscreen ? " on" : ""}`} aria-pressed={fullscreen}
+              title={fullscreen ? "退出全屏（Esc）" : "全屏显示（Esc 退出）"}
+              onClick={toggleFullscreen}>全屏</button>
+            <button className="tool-btn" onClick={() => setVerFor("sidebar.json")} title="版本历史">
+              历史
+            </button>
+          </div>}
+
+          {/* 阅读设置面板挂在工具栏下方：入口在工具栏，位置也跟着入口走，
+              不会再出现「按钮在正文里、面板却是另一块区域」的对不上。 */}
+          {readerPanelOpen && supportsReaderSettings && (
+            <div className="reader-settings-popover" role="dialog" aria-label="阅读设置">
+              <ReaderSettingsPanel reader={reader} />
+            </div>
+          )}
+
+          <div className="viewer-stage" key={editor ? "editor" : probe?.path ?? dir?.path ?? "home"}>{renderViewer()}</div>
+        </main>
+
+        {fullscreen && (
+          <div className={`fullscreen-hint${fullscreenHint ? " show" : ""}`}>
+            <button className="tool-btn" onClick={() => setFullscreen(false)}>退出全屏<kbd>Esc</kbd></button>
+          </div>
+        )}
+
+          <ChatPanel
+            visible={showChat && !readingAi}
+            current={editor?.path ?? probe?.path ?? null}
+            page={page}
+            agentOnline={agentOnline}
+            busy={busy}
+            onTagContext={() => {}}
+            onClose={() => setShowChat(false)}
+          />
+        {readingAi && (readingAi.launch.mode === "check"
+          ? <KnowledgeCheckPanel key={readingAi.key} launch={readingAi.launch} onClose={() => setReadingAi(null)} onOpenSource={openReadingSource} onDraftChange={onReadingDraftChange} onBusyChange={onReadingBusyChange} />
+          : <ReadingAssistant key={readingAi.key} launch={readingAi.launch} onClose={() => setReadingAi(null)} onOpenSource={openReadingSource} onDraftChange={onReadingDraftChange} onBusyChange={onReadingBusyChange} onCheckRequested={launchReadingAi} />)}
+        <button className={`agent-fab${showChat ? " active" : ""}`} aria-label="交给 AI" aria-expanded={showChat} onClick={() => setShowChat(value => !value)} title={agentOnline ? "AI 已接入" : "交给 AI"}><Icon name="ear" size={25} /><span className={`dot${busy ? " busy" : agentOnline ? " on" : ""}`} /></button>
+        {dropActive && <div className="drop-overlay"><Icon name="folder" size={42} /><strong>松开即可打开</strong><span>支持文件与文件夹，可一次拖入多个</span></div>}
+      </div>
+
+      {verFor && (
+        <VersionPanel name={verFor} onClose={() => setVerFor(null)} onChanged={() => void reloadStore()} />
+      )}
+
+      {tagFor && (
+        <TagModal
+          path={tagFor}
+          tags={tags.tags}
+          onPick={(t) => void applyTag(tagFor, t)}
+          onClose={() => setTagFor(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+
+function TagModal({
+  path, tags, onPick, onClose,
+}: {
+  path: string; tags: string[]; onPick: (t: string) => void; onClose: () => void;
+}) {
+  const [q, setQ] = useState("");
+  const [newTag, setNewTag] = useState("");
+  const list = tags.filter((t) => t.toLowerCase().includes(q.toLowerCase()));
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div className="modal-mask" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <h3>给文件打标签</h3>
+        <div className="modal-body">
+          <div style={{ fontSize: 12, color: "var(--text-dim)", wordBreak: "break-all" }}>
+            {path}
+          </div>
+          <div className="field">
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜已有标签" autoFocus />
+          </div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", maxHeight: 200, overflowY: "auto" }}>
+            {list.map((t) => (
+              <button key={t} className="tb-btn" onClick={() => onPick(t)}>{t}</button>
+            ))}
+            {list.length === 0 && (
+              <span style={{ fontSize: 12, color: "var(--text-faint)" }}>没有匹配的标签</span>
+            )}
+          </div>
+          <div className="field">
+            <label>新建标签</label>
+            <input
+              value={newTag}
+              onChange={(e) => setNewTag(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && newTag.trim()) onPick(newTag.trim()); }}
+              placeholder="回车确认"
+            />
+          </div>
+        </div>
+        <div className="modal-foot">
+          <button className="tb-btn" onClick={onClose}>取消</button>
+        </div>
+      </div>
+    </div>
+  );
+}

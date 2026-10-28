@@ -1,0 +1,236 @@
+.annotated-markdown-shell {
+  position: relative;
+  min-height: 100%;
+}
+
+.annotated-markdown {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.omi-annotation-highlight {
+  cursor: pointer;
+  border-radius: 2px;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.omi-annotation-highlight:hover,
+.omi-annotation-focus {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+.omi-annotation-yellow {
+  background: color-mix(in srgb, #f4c84a 48%, transparent);
+  text-decoration: underline 2px color-mix(in srgb, #c28b16 72%, transparent);
+  text-decoration-skip-ink: none;
+}
+
+.omi-annotation-underline {
+  text-decoration: underline 2px color-mix(in srgb, var(--accent) 84%, transparent);
+  text-decoration-skip-ink: none;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+.omi-annotation-card {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  text-decoration: underline 2px color-mix(in srgb, var(--accent) 64%, transparent);
+  text-decoration-skip-ink: none;
+}
+
+.omi-annotation-toolbar,
+.omi-annotation-composer {
+  position: fixed;
+  z-index: 50;
+  color: var(--text);
+  background: var(--bg-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  box-shadow: var(--shadow);
+}
+
+.omi-annotation-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  white-space: nowrap;
+}
+
+.omi-annotation-toolbar button,
+.omi-annotation-actions button {
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  border-radius: 6px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+
+.omi-annotation-toolbar button:hover,
+.omi-annotation-actions button:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.omi-annotation-toolbar button:disabled,
+.omi-annotation-actions button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.omi-annotation-toolbar .omi-annotation-dismiss {
+  color: var(--text-faint);
+  font-size: 16px;
+  line-height: 1;
+  padding-inline: 5px;
+}
+
+.omi-annotation-composer {
+  width: min(330px, calc(100vw - 16px));
+  padding: 11px;
+}
+
+.omi-annotation-composer-title {
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.omi-annotation-composer-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.omi-annotation-close {
+  border: 0;
+  padding: 0 2px;
+  color: var(--text-faint);
+  background: transparent;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.omi-annotation-close:hover { color: var(--text); }
+.omi-annotation-close:disabled { opacity: .45; cursor: default; }
+
+.omi-annotation-quote {
+  max-height: 62px;
+  margin-bottom: 8px;
+  overflow: auto;
+  padding: 6px 8px;
+  color: var(--text-dim);
+  background: var(--bg-sunken);
+  border-radius: 5px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.omi-annotation-composer textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  min-height: 58px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 7px 8px;
+  outline: none;
+  color: var(--text);
+  background: var(--bg);
+  line-height: 1.45;
+}
+
+.omi-annotation-composer textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.omi-annotation-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 3px;
+  margin-top: 8px;
+}
+
+.omi-annotation-actions .primary {
+  color: #fff;
+  background: var(--accent);
+}
+
+.omi-annotation-actions .primary:hover {
+  background: color-mix(in srgb, var(--accent) 88%, #000);
+}
+
+.omi-annotation-actions .danger {
+  margin-right: auto;
+  color: var(--danger);
+}
+
+.omi-annotation-actions button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.omi-annotation-error {
+  margin: 8px auto;
+  max-width: 780px;
+  padding: 7px 9px;
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 25%, var(--border));
+  border-radius: 6px;
+  font-size: 11.5px;
+}
+
+.omi-annotation-focus-notice {
+  margin: 8px auto;
+  max-width: 780px;
+  padding: 7px 9px;
+  color: var(--text-dim);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
+  border-radius: 6px;
+  font-size: 11.5px;
+}
+
+.omi-annotation-confirm {
+  margin-top: 8px;
+  padding: 7px 8px;
+  color: var(--text-dim);
+  background: var(--bg-sunken);
+  border-radius: 6px;
+  font-size: 11.5px;
+}
+
+.omi-annotation-confirm > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.omi-annotation-confirm button {
+  border: 0;
+  padding: 4px 6px;
+  border-radius: 4px;
+  color: var(--text-dim);
+  background: transparent;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.omi-annotation-confirm button:hover { background: var(--bg-hover); color: var(--text); }
+.omi-annotation-confirm button.danger { color: var(--danger); }
+
+@keyframes omi-annotation-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
+  50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 10%, transparent); }
+}
+
+.omi-annotation-focus { animation: omi-annotation-pulse 1.3s ease; }
+

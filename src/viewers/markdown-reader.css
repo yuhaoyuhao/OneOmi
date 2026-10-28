@@ -1,0 +1,114 @@
+.markdown-reader-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.markdown-reader .doc-body {
+  font-family: var(--reader-font-family, var(--sans));
+  font-size: var(--reader-font-size, 16px);
+  line-height: var(--reader-line-height, 1.75);
+}
+
+.markdown-reader .doc-body h1 { font-size: 1.9em; }
+.markdown-reader .doc-body h2 { font-size: 1.5em; }
+.markdown-reader .doc-body h3 { font-size: 1.25em; }
+.markdown-reader .doc-body pre { font-size: .9em; }
+.markdown-reader .doc-body pre,
+.markdown-reader .doc-body code { font-family: var(--mono); }
+
+.markdown-reading-status {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 14px;
+  color: var(--text-faint);
+  font-size: 11px;
+}
+.markdown-reading-status > span { flex: none; }
+.markdown-reading-track {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--border);
+}
+.markdown-reading-track > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+/* ── 阅读大纲 ──
+   大纲是**侧栏**而不是浮层：它是正文的一部分，滚动时必须一直在场、可点，
+   所以和滚动容器并排放进同一个 flex 行（.markdown-reader-layout）。
+   这个行容器替掉了原先 .viewer-wrap 在 .viewer-stage 里的位置，
+   flex:1 / min-height:0 与原来一致，正文仍是唯一可滚动的那一层。 */
+.markdown-reader-layout {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.markdown-outline {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 236px;
+  overflow: hidden;
+  border-left: 1px solid var(--border);
+  background: var(--bg-sunken);
+}
+
+/* 🔴 上面把侧栏设成了 flex，会盖掉 [hidden] 自带的 display:none，
+   收起时必须显式补回来，否则「收起」按钮点了没反应。 */
+.markdown-outline[hidden] { display: none; }
+
+.markdown-outline-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 6px 8px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.markdown-outline-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 4px 24px;
+}
+
+.markdown-outline-item {
+  display: block;
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: default;
+}
+.markdown-outline-item:hover { background: var(--bg-hover); color: var(--text); }
+.markdown-outline-item[aria-current="location"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 550;
+}
+
+/* 层级缩进：用 data-level 而不是嵌套 ul，目录树扁平但缩进仍然读得出深浅 */
+.markdown-outline-item[data-level="1"] { font-weight: 600; color: var(--text); }
+.markdown-outline-item[data-level="2"] { padding-left: 18px; }
+.markdown-outline-item[data-level="3"] { padding-left: 28px; }
+.markdown-outline-item[data-level="4"] { padding-left: 38px; }
+.markdown-outline-item[data-level="5"] { padding-left: 48px; }
+.markdown-outline-item[data-level="6"] { padding-left: 58px; }

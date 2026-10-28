@@ -1,0 +1,40 @@
+[package]
+name = "oneomi"
+version = "1.8.5"
+description = "OneOmi —— 本地文件阅读器与 Agent 工作台"
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "oneomi_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["macos-private-api", "protocol-asset"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+parking_lot = "0.12"
+walkdir = "2"
+encoding_rs = "0.8"
+base64 = "0.22"
+urlencoding = "2"
+mime_guess = "2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+libc = "0.2"
+rusqlite = { version = "0.32", features = ["bundled"] }
+sha2 = "0.10"
+tokenizers = { version = "=0.21.4", default-features = false, features = ["fancy-regex"] }
+quick-xml = "0.42"
+sha1 = "0.10.6"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

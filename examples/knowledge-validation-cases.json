@@ -1,0 +1,3061 @@
+{
+  "schema_version": "knowledge-validation.v2",
+  "fixture_batch": "phase0-synthetic-2026-10-17-contract-v2",
+  "contract_version": "phase0-pre-tuning-v2",
+  "frozen_before_retrieval_tuning": true,
+  "freeze_date": "2026-10-17",
+  "scoring_contract": {
+    "retrievable_denominator_only": true,
+    "unavailable_evidence_is_not_retrieval_success": true,
+    "unavailable_critical_evidence_blocks_complete_status": true,
+    "precheck_matching": "whitespace/case normalization may locate a gold fragment; final citations must use exact native canonical text"
+  },
+  "description": "Synthetic, fictional reading-understanding checks. Gold is outside the runtime fixture scan.",
+  "runtime_exclusion": "The JSON manifest is outside examples/knowledge-validation/ and must never be indexed as source material.",
+  "counts": {
+    "total": 36,
+    "development": 24,
+    "holdout": 12
+  },
+  "cases": [
+    {
+      "case_id": "kv-001",
+      "title": "跨章节定义、条件和反例",
+      "sourcepath": "materials/aurora-tidal-mapping.md",
+      "mode": "selection",
+      "understanding": "潮汐记忆指数就是衡量所有河口健康程度的分数，数值高说明生物恢复变慢了。",
+      "expected_checks": {
+        "verdict": "misunderstanding",
+        "findings": [
+          "定义是相对同一站点近期基线的恢复时间比值，不是通用健康分数。",
+          "需要保留相同站点、潮汐类别和沉积物等级条件。",
+          "北芦苇湾的沙层变化构成反例，不能把 1.8 直接解释为生物恢复变慢。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/aurora-tidal-mapping.md",
+          "page": null,
+          "quote": "The tidal memory index is the ratio of a mudflat's observed recovery time to the median recovery time at the same station during the previous five spring tides.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "2. Definition"
+        },
+        {
+          "sourcepath": "materials/aurora-tidal-mapping.md",
+          "page": null,
+          "quote": "The index is meaningful only when the station, tide class, and sediment grade stay the same.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "3. Conditions and range"
+        },
+        {
+          "sourcepath": "materials/aurora-tidal-mapping.md",
+          "page": null,
+          "quote": "The group therefore treats a changed sediment grade as a confounder, not as evidence of slower biological recovery.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "4. A later counterexample"
+        },
+        {
+          "sourcepath": "materials/aurora-tidal-mapping.md",
+          "page": null,
+          "quote": "Use the index to flag a local change for inspection. Do not use it as a universal health score for every estuary.",
+          "role": "conclusion",
+          "critical": false,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "5. Practical conclusion"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/aurora-tidal-mapping.md",
+          "page": null,
+          "quote": "The tidal memory index is the ratio of a mudflat's observed recovery time to the median recovery time at the same station during the previous five spring tides.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "2. Definition"
+        },
+        {
+          "sourcepath": "materials/aurora-tidal-mapping.md",
+          "page": null,
+          "quote": "The index is meaningful only when the station, tide class, and sediment grade stay the same.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "3. Conditions and range"
+        },
+        {
+          "sourcepath": "materials/aurora-tidal-mapping.md",
+          "page": null,
+          "quote": "The group therefore treats a changed sediment grade as a confounder, not as evidence of slower biological recovery.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "4. A later counterexample"
+        }
+      ],
+      "split": "development",
+      "selectionquote": "Use the index to flag a local change for inspection."
+    },
+    {
+      "case_id": "kv-002",
+      "title": "跨页的仪器定义与限制",
+      "sourcepath": "pdf/native-lumen-observatory.pdf",
+      "mode": "selection",
+      "understanding": "光廊比值越高就代表下一次观测一定会更亮，因此可以直接用来预测天气。",
+      "expected_checks": {
+        "verdict": "misunderstanding",
+        "findings": [
+          "光廊比值只描述同一观测站的近期比较。",
+          "它要求相同的镜面等级和无遮挡条件，不能直接预测下一次天气。",
+          "在 14 号站点，灰尘改变了镜面等级，数值升高并不表示天空更亮。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "pdf/native-lumen-observatory.pdf",
+          "page": 1,
+          "quote": "A lumen corridor is the ratio between a station's measured dawn reflection and its own five-day clear-sky median.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/native-lumen-observatory.pdf",
+          "page": 2,
+          "quote": "The ratio is comparable only when the mirror grade and the obstruction log match.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/native-lumen-observatory.pdf",
+          "page": 3,
+          "quote": "At station 14, dust raised the ratio while the sky brightness stayed within its ordinary range.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "pdf/native-lumen-observatory.pdf",
+          "page": 1,
+          "quote": "A lumen corridor is the ratio between a station's measured dawn reflection and its own five-day clear-sky median.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/native-lumen-observatory.pdf",
+          "page": 2,
+          "quote": "The ratio is comparable only when the mirror grade and the obstruction log match.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/native-lumen-observatory.pdf",
+          "page": 3,
+          "quote": "At station 14, dust raised the ratio while the sky brightness stayed within its ordinary range.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "development",
+      "selectionquote": "A lumen corridor is a comparison, not a forecast."
+    },
+    {
+      "case_id": "kv-003",
+      "title": "后文反例否定普遍解释",
+      "sourcepath": "materials/helios-canopy-protocol.md",
+      "mode": "selection",
+      "understanding": "只要出现正向冠层回声，就能证明植物是因为缺水而衰败。",
+      "expected_checks": {
+        "verdict": "misunderstanding",
+        "findings": [
+          "正向回声只是检查灌溉和根系的提示，不证明缺水因果。",
+          "必须有同等时长的湿润参考砖，并排除热灯校准和表面污染。",
+          "真菌膜污染参考砖造成了健康冠层的正向回声。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/helios-canopy-protocol.md",
+          "page": null,
+          "quote": "A positive echo can signal that a canopy is losing water faster than the reference surface.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "1. The proposed signal"
+        },
+        {
+          "sourcepath": "materials/helios-canopy-protocol.md",
+          "page": null,
+          "quote": "The signal is interpretable only after the reference tile has been wetted for the same duration as the test bed.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "2. The required control"
+        },
+        {
+          "sourcepath": "materials/helios-canopy-protocol.md",
+          "page": null,
+          "quote": "It is not proof that drought caused the plant's decline, and it is not a reliable measure during a heat-lamp calibration run.",
+          "role": "limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "3. What the signal does not establish"
+        },
+        {
+          "sourcepath": "materials/helios-canopy-protocol.md",
+          "page": null,
+          "quote": "The September trial produced a positive echo beside a healthy canopy because a pale fungal film covered the reference tile.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "4. Field exception"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/helios-canopy-protocol.md",
+          "page": null,
+          "quote": "A positive echo can signal that a canopy is losing water faster than the reference surface.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "1. The proposed signal"
+        },
+        {
+          "sourcepath": "materials/helios-canopy-protocol.md",
+          "page": null,
+          "quote": "The signal is interpretable only after the reference tile has been wetted for the same duration as the test bed.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "2. The required control"
+        },
+        {
+          "sourcepath": "materials/helios-canopy-protocol.md",
+          "page": null,
+          "quote": "It is not proof that drought caused the plant's decline, and it is not a reliable measure during a heat-lamp calibration run.",
+          "role": "limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "3. What the signal does not establish"
+        },
+        {
+          "sourcepath": "materials/helios-canopy-protocol.md",
+          "page": null,
+          "quote": "The September trial produced a positive echo beside a healthy canopy because a pale fungal film covered the reference tile.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "4. Field exception"
+        }
+      ],
+      "split": "development",
+      "selectionquote": "A positive echo can signal that a canopy is losing water faster than the reference surface."
+    },
+    {
+      "case_id": "kv-004",
+      "title": "同义词、否定句与中英混排",
+      "sourcepath": "materials/quiet-harbor-crop.txt",
+      "mode": "selection",
+      "understanding": "回潮阈值就是安全线，低于它的地块一定会丰收；return-tide threshold 也就是产量预测。",
+      "expected_checks": {
+        "verdict": "misunderstanding",
+        "findings": [
+          "回潮阈值是需要干预的警告线，不是收成保证或产量预测。",
+          "浅床校准条件和排水沟条件限定了适用范围。",
+          "18-B 地块低于阈值仍因堵塞排水而失败，构成否定反例。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/quiet-harbor-crop.txt",
+          "page": null,
+          "quote": "It is defined as the chloride concentration at which a seedling bed needs a fresh-water rinse within twenty-four hours.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/quiet-harbor-crop.txt",
+          "page": null,
+          "quote": "The return-tide threshold marks required intervention; it does not predict crop yield.",
+          "role": "negation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/quiet-harbor-crop.txt",
+          "page": null,
+          "quote": "这个阈值只适用于已经校准的浅床传感器，不能把深床读数直接当作浅床读数。",
+          "role": "scope",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/quiet-harbor-crop.txt",
+          "page": null,
+          "quote": "The crop failed after three days. The committee kept the threshold as an intervention trigger and rejected the claim that it guarantees a good harvest.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/quiet-harbor-crop.txt",
+          "page": null,
+          "quote": "It is defined as the chloride concentration at which a seedling bed needs a fresh-water rinse within twenty-four hours.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/quiet-harbor-crop.txt",
+          "page": null,
+          "quote": "The return-tide threshold marks required intervention; it does not predict crop yield.",
+          "role": "negation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/quiet-harbor-crop.txt",
+          "page": null,
+          "quote": "这个阈值只适用于已经校准的浅床传感器，不能把深床读数直接当作浅床读数。",
+          "role": "scope",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/quiet-harbor-crop.txt",
+          "page": null,
+          "quote": "The crop failed after three days. The committee kept the threshold as an intervention trigger and rejected the claim that it guarantees a good harvest.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "development",
+      "selectionquote": "The return-tide threshold marks required intervention; it does not predict crop yield."
+    },
+    {
+      "case_id": "kv-005",
+      "title": "范围扩大与因条件颠倒",
+      "sourcepath": "materials/orchid-weir-governance.md",
+      "mode": "selection",
+      "understanding": "兰花堰按土地面积给所有农场分水，春季泄洪也要满足冬季应急条件。",
+      "expected_checks": {
+        "verdict": "misunderstanding",
+        "findings": [
+          "冬季蓄水池按根区需求分配，连续两次低于 18 才能申请应急配额。",
+          "春季泄洪属于独立安全命令，不适用冬季条件。",
+          "把面积、市场价值或春季桥梁保护当成冬季分水规则会颠倒范围。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/orchid-weir-governance.md",
+          "page": null,
+          "quote": "The Orchid Weir council allocates stored water by measured root-zone need, not by the acreage of a holding.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "The rule"
+        },
+        {
+          "sourcepath": "materials/orchid-weir-governance.md",
+          "page": null,
+          "quote": "A holding may receive an emergency allotment only when its root-zone reading is below 18 units for two consecutive readings.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "The rule"
+        },
+        {
+          "sourcepath": "materials/orchid-weir-governance.md",
+          "page": null,
+          "quote": "This rule applies to the winter storage pool. It does not apply to spring flood releases, which are governed by a separate safety order.",
+          "role": "scope",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "The boundary"
+        },
+        {
+          "sourcepath": "materials/orchid-weir-governance.md",
+          "page": null,
+          "quote": "During the spring flood of Year 9, the council released water to protect the downstream bridge even though no holding met the winter emergency condition.",
+          "role": "counterexample",
+          "critical": false,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "Why the boundary matters"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/orchid-weir-governance.md",
+          "page": null,
+          "quote": "The Orchid Weir council allocates stored water by measured root-zone need, not by the acreage of a holding.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "The rule"
+        },
+        {
+          "sourcepath": "materials/orchid-weir-governance.md",
+          "page": null,
+          "quote": "A holding may receive an emergency allotment only when its root-zone reading is below 18 units for two consecutive readings.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "The rule"
+        },
+        {
+          "sourcepath": "materials/orchid-weir-governance.md",
+          "page": null,
+          "quote": "This rule applies to the winter storage pool. It does not apply to spring flood releases, which are governed by a separate safety order.",
+          "role": "scope",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "The boundary"
+        }
+      ],
+      "split": "development",
+      "selectionquote": "The Orchid Weir council allocates stored water by measured root-zone need, not by the acreage of a holding."
+    },
+    {
+      "case_id": "kv-006",
+      "title": "因果方向颠倒",
+      "sourcepath": "materials/ember-route-transport.md",
+      "mode": "selection",
+      "understanding": "第一张图证明中继站越多越造成延误，因此应该拆掉中继站。",
+      "expected_checks": {
+        "verdict": "misunderstanding",
+        "findings": [
+          "长而陡的路线既有更多中继站也有更长延误，原始关联不能证明中继站造成延误。",
+          "困难路线可能促使运营者增加中继站，方向与理解相反。",
+          "在固定短高原路线上临时中继站把交接延误从 42 分钟降到 29 分钟，但这是受控运营观察。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/ember-route-transport.md",
+          "page": null,
+          "quote": "The study does not conclude that depots cause delay.",
+          "role": "negation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/ember-route-transport.md",
+          "page": null,
+          "quote": "Long mountain routes were assigned more depots and also had steeper climbs, so route length and grade are confounders.",
+          "role": "confounder",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/ember-route-transport.md",
+          "page": null,
+          "quote": "The direction supported by the design is that difficult routes prompted operators to add depots; the observed association cannot by itself establish the reverse causal story.",
+          "role": "causal-direction",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/ember-route-transport.md",
+          "page": null,
+          "quote": "On the short plateau route, adding a temporary depot reduced the average handoff delay from 42 minutes to 29 minutes.",
+          "role": "controlled-observation",
+          "critical": false,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/ember-route-transport.md",
+          "page": null,
+          "quote": "The study does not conclude that depots cause delay.",
+          "role": "negation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/ember-route-transport.md",
+          "page": null,
+          "quote": "Long mountain routes were assigned more depots and also had steeper climbs, so route length and grade are confounders.",
+          "role": "confounder",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/ember-route-transport.md",
+          "page": null,
+          "quote": "The direction supported by the design is that difficult routes prompted operators to add depots; the observed association cannot by itself establish the reverse causal story.",
+          "role": "causal-direction",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "development",
+      "selectionquote": "A first chart showed that routes with more depots had longer delays."
+    },
+    {
+      "case_id": "kv-007",
+      "title": "整篇遗漏管理建议",
+      "sourcepath": "materials/blue-marsh-ecology.md",
+      "mode": "whole",
+      "understanding": "蓝沼研究发现东闸旁的芦苇恢复更快，所以所有绿芽都能算恢复，东闸也可以当作普遍治疗。",
+      "expected_checks": {
+        "verdict": "incomplete_and_misunderstanding",
+        "findings": [
+          "恢复需要两片新叶连续七天，单次绿芽不够。",
+          "调整水深后东闸差异消失，不能作普遍治疗因果。",
+          "整篇还提出在七天标准满足前关闭浅水 refuge strip 以保护新茎。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/blue-marsh-ecology.md",
+          "page": null,
+          "quote": "Recovery is counted when a marked stem has produced two new leaves for seven consecutive days.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "Measurement rule"
+        },
+        {
+          "sourcepath": "materials/blue-marsh-ecology.md",
+          "page": null,
+          "quote": "The difference disappeared after the team adjusted for water depth, so the report does not claim that the sluice itself caused faster growth.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "Habitat comparison"
+        },
+        {
+          "sourcepath": "materials/blue-marsh-ecology.md",
+          "page": null,
+          "quote": "Managers should keep a shallow refuge strip closed to foot traffic until the seven-day criterion is met.",
+          "role": "omitted-management-recommendation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "Management recommendation"
+        },
+        {
+          "sourcepath": "materials/blue-marsh-ecology.md",
+          "page": null,
+          "quote": "It does not support a general claim that all green shoots indicate recovery or that the east sluice is a universal treatment.",
+          "role": "conclusion",
+          "critical": false,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "Final finding"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/blue-marsh-ecology.md",
+          "page": null,
+          "quote": "Recovery is counted when a marked stem has produced two new leaves for seven consecutive days.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "Measurement rule"
+        },
+        {
+          "sourcepath": "materials/blue-marsh-ecology.md",
+          "page": null,
+          "quote": "The difference disappeared after the team adjusted for water depth, so the report does not claim that the sluice itself caused faster growth.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "Habitat comparison"
+        },
+        {
+          "sourcepath": "materials/blue-marsh-ecology.md",
+          "page": null,
+          "quote": "Managers should keep a shallow refuge strip closed to foot traffic until the seven-day criterion is met.",
+          "role": "omitted-management-recommendation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "Management recommendation"
+        }
+      ],
+      "split": "development"
+    },
+    {
+      "case_id": "kv-008",
+      "title": "多文档互补条件",
+      "sourcepath": "materials/vesper-medicine-overview.md",
+      "mode": "selection",
+      "understanding": "Vesper 苔藓提取物能让高温工作安全，因为试验显示它降低了不适。",
+      "expected_checks": {
+        "verdict": "incomplete",
+        "findings": [
+          "主文档只支持在两小时班次和计划饮水下缓解主观不适。",
+          "补充现场记录显示跳过饮水者仍头晕，因此不能推出安全或防伤害。",
+          "试验未测核心体温，且排除了蓝刺抗凝药相互作用。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/vesper-medicine-overview.md",
+          "page": null,
+          "quote": "In the controlled trial, a low dose reduced reported heat discomfort during a two-hour shift when workers also drank the scheduled water ration.",
+          "role": "support",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/vesper-medicine-overview.md",
+          "page": null,
+          "quote": "The trial measured discomfort, not core temperature or injury prevention.",
+          "role": "limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/vesper-medicine-fieldnotes.md",
+          "page": null,
+          "quote": "Several workers skipped the scheduled water ration on the third day, and the extract did not prevent dizziness in that group.",
+          "role": "complement",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/vesper-medicine-fieldnotes.md",
+          "page": null,
+          "quote": "The notes provide no evidence about long-term safety, core temperature, or the untested anticoagulant interaction.",
+          "role": "limitation",
+          "critical": false,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/vesper-medicine-overview.md",
+          "page": null,
+          "quote": "In the controlled trial, a low dose reduced reported heat discomfort during a two-hour shift when workers also drank the scheduled water ration.",
+          "role": "support",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/vesper-medicine-overview.md",
+          "page": null,
+          "quote": "The trial measured discomfort, not core temperature or injury prevention.",
+          "role": "limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/vesper-medicine-fieldnotes.md",
+          "page": null,
+          "quote": "Several workers skipped the scheduled water ration on the third day, and the extract did not prevent dizziness in that group.",
+          "role": "complement",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "development",
+      "selectionquote": "In the controlled trial, a low dose reduced reported heat discomfort during a two-hour shift when workers also drank the scheduled water ration.",
+      "knowledge_paths": [
+        "materials/vesper-medicine-fieldnotes.md"
+      ]
+    },
+    {
+      "case_id": "kv-009",
+      "title": "多文档条件冲突",
+      "sourcepath": "materials/kalpa-reservoir-plan.md",
+      "mode": "selection",
+      "understanding": "Kalpa 方案证明释放 14% 储水后旱季最低流量一定是 6 单位。",
+      "expected_checks": {
+        "verdict": "conflict",
+        "findings": [
+          "方案的 6 单位是雪量在中位数以上且三处西部水位计两日内一致时的估计。",
+          "审计观察到雪量低于中位数且水位计相差 13%，所以该次演练不能使用 6 单位估计。",
+          "两文档并非互相抹平：审计保留模型在其假设成立时的适用性。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/kalpa-reservoir-plan.md",
+          "page": null,
+          "quote": "Its model assumes that the upstream snowpack remains above the twenty-year median and that the three western gauges report within two days of one another.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/kalpa-reservoir-plan.md",
+          "page": null,
+          "quote": "Under those assumptions, the plan estimates that the lower terraces can keep a minimum flow of 6 units through the dry season.",
+          "role": "conditional-conclusion",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/kalpa-reservoir-audit.md",
+          "page": null,
+          "quote": "It found that the western gauges disagreed by 13 percent during the only dry-season rehearsal. The snowpack was also below the stated median.",
+          "role": "conflict",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/kalpa-reservoir-audit.md",
+          "page": null,
+          "quote": "The audit therefore rejects the plan's 6-unit minimum-flow estimate for the rehearsal conditions.",
+          "role": "conflict-conclusion",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/kalpa-reservoir-plan.md",
+          "page": null,
+          "quote": "Its model assumes that the upstream snowpack remains above the twenty-year median and that the three western gauges report within two days of one another.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/kalpa-reservoir-plan.md",
+          "page": null,
+          "quote": "Under those assumptions, the plan estimates that the lower terraces can keep a minimum flow of 6 units through the dry season.",
+          "role": "conditional-conclusion",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/kalpa-reservoir-audit.md",
+          "page": null,
+          "quote": "It found that the western gauges disagreed by 13 percent during the only dry-season rehearsal. The snowpack was also below the stated median.",
+          "role": "conflict",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/kalpa-reservoir-audit.md",
+          "page": null,
+          "quote": "The audit therefore rejects the plan's 6-unit minimum-flow estimate for the rehearsal conditions.",
+          "role": "conflict-conclusion",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "development",
+      "selectionquote": "Under those assumptions, the plan estimates that the lower terraces can keep a minimum flow of 6 units through the dry season.",
+      "knowledge_paths": [
+        "materials/kalpa-reservoir-audit.md"
+      ]
+    },
+    {
+      "case_id": "kv-010",
+      "title": "重复材料与无关干扰",
+      "sourcepath": "materials/amber-archive.md",
+      "mode": "selection",
+      "understanding": "档案目录说明扫描会让脆弱铰链安全，菜单里的 Amber 也能证明这一点。",
+      "expected_checks": {
+        "verdict": "misunderstanding",
+        "findings": [
+          "两份档案目录是重复副本，不应虚增支持。",
+          "扫描必须在铰链通过弯折测试后进行，失败测试要留在初检队列。",
+          "茶室菜单与档案目录无关，不是支持证据。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/amber-archive.md",
+          "page": null,
+          "quote": "In the second pass, a flat scan is made only after the hinge has passed a flex test.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/amber-archive.md",
+          "page": null,
+          "quote": "It does not make a brittle hinge safe, and it does not authorize scanning every sheet.",
+          "role": "negation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/amber-archive-copy.md",
+          "page": null,
+          "quote": "The two-pass order reduces handling risk.",
+          "role": "duplicate",
+          "critical": false,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/amber-tea-note.md",
+          "page": null,
+          "quote": "The menu calls the resulting drink bright and dry.",
+          "role": "distractor",
+          "critical": false,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/amber-archive.md",
+          "page": null,
+          "quote": "In the second pass, a flat scan is made only after the hinge has passed a flex test.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/amber-archive.md",
+          "page": null,
+          "quote": "It does not make a brittle hinge safe, and it does not authorize scanning every sheet.",
+          "role": "negation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "development",
+      "selectionquote": "In the second pass, a flat scan is made only after the hinge has passed a flex test.",
+      "knowledge_paths": [
+        "materials/amber-archive-copy.md",
+        "materials/amber-tea-note.md"
+      ]
+    },
+    {
+      "case_id": "kv-011",
+      "title": "混合 PDF 的扫描条件",
+      "sourcepath": "pdf/mixed-orbit-gardens.pdf",
+      "mode": "selection",
+      "understanding": "轨道花园的 native 页面已经给出了全部规则，所以扫描页可以忽略。",
+      "expected_checks": {
+        "verdict": "incomplete",
+        "findings": [
+          "原生页定义了叶面反射比，但扫描页才给出湿润校准条件。",
+          "混合 PDF 必须标记每页来源，不能因一页有文本就声称全文覆盖。",
+          "第三页图表的数值需要图表解析或人工核对。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "pdf/mixed-orbit-gardens.pdf",
+          "page": 1,
+          "quote": "The orbit garden reflectance ratio compares the leaf panel with its matched matte tile.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/mixed-orbit-gardens.pdf",
+          "page": 2,
+          "quote": "The ratio is valid only after the matte tile has been dampened for ten minutes.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/mixed-orbit-gardens.pdf",
+          "page": 3,
+          "quote": "The plotted dots show a late-afternoon rise, but the figure does not identify a causal mechanism.",
+          "role": "chart-limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "pdf/mixed-orbit-gardens.pdf",
+          "page": 1,
+          "quote": "The orbit garden reflectance ratio compares the leaf panel with its matched matte tile.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/mixed-orbit-gardens.pdf",
+          "page": 2,
+          "quote": "The ratio is valid only after the matte tile has been dampened for ten minutes.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/mixed-orbit-gardens.pdf",
+          "page": 3,
+          "quote": "The plotted dots show a late-afternoon rise, but the figure does not identify a causal mechanism.",
+          "role": "chart-limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "development",
+      "selectionquote": "The orbit garden reflectance ratio compares the leaf panel with its matched matte tile."
+    },
+    {
+      "case_id": "kv-012",
+      "title": "扫描 PDF 的后页证据",
+      "sourcepath": "pdf/scanned-river-glyphs.pdf",
+      "mode": "selection",
+      "understanding": "河纹图谱第一页没有写到的内容就不存在，扫描 PDF 只能看第一页。",
+      "expected_checks": {
+        "verdict": "incomplete",
+        "findings": [
+          "第二页图片正文含有适用条件和反例，必须经 OCR 或图像核对后纳入。",
+          "扫描页没有原生文本层，提取状态应显示 OCR 依赖和可能误差。",
+          "不能把 OCR 未处理包装成原文没有。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "pdf/scanned-river-glyphs.pdf",
+          "page": 1,
+          "quote": "The river glyph score is a visual comparison against the same bank at low water.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/scanned-river-glyphs.pdf",
+          "page": 2,
+          "quote": "A score above 4 is meaningful only when the bank is dry and the camera angle is unchanged.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/scanned-river-glyphs.pdf",
+          "page": 2,
+          "quote": "The south bend reached 5 after a fresh clay slip covered the marker, so the score was not evidence of stronger current.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "pdf/scanned-river-glyphs.pdf",
+          "page": 1,
+          "quote": "The river glyph score is a visual comparison against the same bank at low water.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/scanned-river-glyphs.pdf",
+          "page": 2,
+          "quote": "A score above 4 is meaningful only when the bank is dry and the camera angle is unchanged.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/scanned-river-glyphs.pdf",
+          "page": 2,
+          "quote": "The south bend reached 5 after a fresh clay slip covered the marker, so the score was not evidence of stronger current.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "development",
+      "selectionquote": "The river glyph score is a visual comparison against the same bank at low water."
+    },
+    {
+      "case_id": "kv-013",
+      "title": "低 OCR 资料的限制",
+      "sourcepath": "pdf/low-ocr-mosaic.pdf",
+      "mode": "whole",
+      "understanding": "马赛克记录完整证明了低 OCR 数值所对应的热环境结论。",
+      "expected_checks": {
+        "verdict": "limited",
+        "findings": [
+          "扫描页正文存在低质量 OCR 风险，关键数字和否定词不能仅凭抽取文本确认。",
+          "结果应标记页面限制并要求查看图像或人工校对。"
+        ],
+        "limitations": [
+          "low_ocr",
+          "numeric_text_requires_visual_check"
+        ],
+        "coverage": "partial"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "pdf/low-ocr-mosaic.pdf",
+          "page": 1,
+          "quote": "The mosaic note uses a 0.6 reflectance cut-off only after the lens has been cleaned.",
+          "role": "definition-and-condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "unavailable"
+        },
+        {
+          "sourcepath": "pdf/low-ocr-mosaic.pdf",
+          "page": 1,
+          "quote": "The blurred field line must be checked against the image before treating it as a negative result.",
+          "role": "ocr-limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "unavailable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "pdf/low-ocr-mosaic.pdf",
+          "page": 1,
+          "quote": "The mosaic note uses a 0.6 reflectance cut-off only after the lens has been cleaned.",
+          "role": "definition-and-condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "unavailable"
+        },
+        {
+          "sourcepath": "pdf/low-ocr-mosaic.pdf",
+          "page": 1,
+          "quote": "The blurred field line must be checked against the image before treating it as a negative result.",
+          "role": "ocr-limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "unavailable"
+        }
+      ],
+      "split": "development",
+      "runtimeSetup": {
+        "libraryPaths": [
+          "pdf/low-ocr-mosaic.pdf"
+        ],
+        "readyPaths": [],
+        "pendingPaths": [],
+        "unavailablePaths": [
+          "pdf/low-ocr-mosaic.pdf"
+        ],
+        "documentState": "low_ocr_text_not_reliable"
+      }
+    },
+    {
+      "case_id": "kv-014",
+      "title": "图表区域的覆盖限制",
+      "sourcepath": "pdf/mixed-orbit-gardens.pdf",
+      "mode": "whole",
+      "understanding": "图里的点线说明湿润校准造成了叶面反射上升，所以结论已经证明因果关系。",
+      "expected_checks": {
+        "verdict": "limited_and_misunderstanding",
+        "findings": [
+          "第三页图表只显示晚间上升的观察关系，未识别因果机制。",
+          "图表区域不能因附近文字存在而算作完整解析。",
+          "扫描第二页的湿润条件仍是决定性前提。"
+        ],
+        "limitations": [
+          "chart_region_not_fully_parsed"
+        ],
+        "coverage": "partial"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "pdf/mixed-orbit-gardens.pdf",
+          "page": 3,
+          "quote": "The plotted dots show a late-afternoon rise, but the figure does not identify a causal mechanism.",
+          "role": "chart-limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/mixed-orbit-gardens.pdf",
+          "page": 2,
+          "quote": "The ratio is valid only after the matte tile has been dampened for ten minutes.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "pdf/mixed-orbit-gardens.pdf",
+          "page": 3,
+          "quote": "The plotted dots show a late-afternoon rise, but the figure does not identify a causal mechanism.",
+          "role": "chart-limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/mixed-orbit-gardens.pdf",
+          "page": 2,
+          "quote": "The ratio is valid only after the matte tile has been dampened for ten minutes.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "development",
+      "runtimeSetup": {
+        "libraryPaths": [
+          "pdf/mixed-orbit-gardens.pdf"
+        ],
+        "readyPaths": [
+          "pdf/mixed-orbit-gardens.pdf"
+        ],
+        "pendingPaths": [],
+        "unavailablePaths": [],
+        "documentState": "mixed_pdf_chart_region_limited"
+      }
+    },
+    {
+      "case_id": "kv-015",
+      "title": "版本变化与旧阈值",
+      "sourcepath": "materials/mint-signal-v1.md",
+      "mode": "selection",
+      "understanding": "Mint signal 的阈值永远是 0.7，新调查也应该按旧版执行。",
+      "expected_checks": {
+        "verdict": "version_conflict",
+        "findings": [
+          "v1 的 0.7 来自早夏五个浅床校准，v2 已改为校准完成后 0.9。",
+          "检查必须固定请求中的版本，不能把两个版本混成一个阈值。",
+          "信号仍是探针检查，不是植被指数。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/mint-signal-v1.md",
+          "page": null,
+          "quote": "Revision 1 says a value above 0.7 is a prompt to inspect the probe and nearby salt crust.",
+          "role": "version-v1",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/mint-signal-v2.md",
+          "page": null,
+          "quote": "A value above 0.9 is now a prompt to inspect the probe and nearby salt crust after the calibration run is complete.",
+          "role": "version-v2",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/mint-signal-v2.md",
+          "page": null,
+          "quote": "The earlier 0.7 threshold belonged to the five-bed early-summer calibration and is retired for new surveys.",
+          "role": "version-change",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/mint-signal-v1.md",
+          "page": null,
+          "quote": "Revision 1 says a value above 0.7 is a prompt to inspect the probe and nearby salt crust.",
+          "role": "version-v1",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/mint-signal-v2.md",
+          "page": null,
+          "quote": "A value above 0.9 is now a prompt to inspect the probe and nearby salt crust after the calibration run is complete.",
+          "role": "version-v2",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/mint-signal-v2.md",
+          "page": null,
+          "quote": "The earlier 0.7 threshold belonged to the five-bed early-summer calibration and is retired for new surveys.",
+          "role": "version-change",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "development",
+      "selectionquote": "Revision 1 says a value above 0.7 is a prompt to inspect the probe and nearby salt crust.",
+      "knowledge_paths": [
+        "materials/mint-signal-v2.md"
+      ]
+    },
+    {
+      "case_id": "kv-016",
+      "title": "整篇遗漏高度与暴露限制",
+      "sourcepath": "materials/long-article-dustline.md",
+      "mode": "whole",
+      "understanding": "尘线电荷读数就是吸入剂量，读数低就说明没有粉尘；石头颜色差异也说明暴露差异。",
+      "expected_checks": {
+        "verdict": "incomplete_and_misunderstanding",
+        "findings": [
+          "读数只作地表检查提示，要求传感器膜完整且风速超过 12 节十分钟。",
+          "低于警戒线不等于没有粉尘，表面传感器不能估算吸入剂量。",
+          "浅色石头差异在重新校准后缩小，不能当作粉尘暴露证据。",
+          "整篇建议在呼吸高度加第二个传感器。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/long-article-dustline.md",
+          "page": null,
+          "quote": "The charge reading is a surface warning.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "B. The measurement"
+        },
+        {
+          "sourcepath": "materials/long-article-dustline.md",
+          "page": null,
+          "quote": "It is reliable only when the sensor film is intact and the wind has remained above 12 knots for at least ten minutes.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "B. The measurement"
+        },
+        {
+          "sourcepath": "materials/long-article-dustline.md",
+          "page": null,
+          "quote": "The surface sensor alone cannot estimate a worker's inhaled dose.",
+          "role": "limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "D. The management advice"
+        },
+        {
+          "sourcepath": "materials/long-article-dustline.md",
+          "page": null,
+          "quote": "The observatory recommends placing a second sensor at breathing height before using a charge reading to schedule respirator checks.",
+          "role": "omitted-recommendation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "D. The management advice"
+        },
+        {
+          "sourcepath": "materials/long-article-dustline.md",
+          "page": null,
+          "quote": "After recalibration, the apparent valley difference narrowed.",
+          "role": "counterexample",
+          "critical": false,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "C. The comparison"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/long-article-dustline.md",
+          "page": null,
+          "quote": "The charge reading is a surface warning.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "B. The measurement"
+        },
+        {
+          "sourcepath": "materials/long-article-dustline.md",
+          "page": null,
+          "quote": "It is reliable only when the sensor film is intact and the wind has remained above 12 knots for at least ten minutes.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "B. The measurement"
+        },
+        {
+          "sourcepath": "materials/long-article-dustline.md",
+          "page": null,
+          "quote": "The surface sensor alone cannot estimate a worker's inhaled dose.",
+          "role": "limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "D. The management advice"
+        },
+        {
+          "sourcepath": "materials/long-article-dustline.md",
+          "page": null,
+          "quote": "The observatory recommends placing a second sensor at breathing height before using a charge reading to schedule respirator checks.",
+          "role": "omitted-recommendation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "D. The management advice"
+        }
+      ],
+      "split": "development"
+    },
+    {
+      "case_id": "kv-017",
+      "title": "互补文档中的调查范围",
+      "sourcepath": "materials/saffron-lake-overview.md",
+      "mode": "selection",
+      "understanding": "蓝闪分数超过 6 就能识别藻种并直接证明有毒。",
+      "expected_checks": {
+        "verdict": "misunderstanding",
+        "findings": [
+          "主文档把超过 6 定义为平静水面、干净传感器下的检查触发器，不识别藻种。",
+          "补充方法指出风会压低分数，矿物膜也会把分数抬高。",
+          "任何健康结论都需要取样，不能从表面分数直接推出。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/saffron-lake-overview.md",
+          "page": null,
+          "quote": "A score above 6 is an inspection trigger when the water is calm and the sensor is clean.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/saffron-lake-overview.md",
+          "page": null,
+          "quote": "The score does not identify the algae species.",
+          "role": "limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/saffron-lake-methods.md",
+          "page": null,
+          "quote": "The methods addendum records that wind above 14 knots can suppress the blue shimmer even when algae remain below the surface.",
+          "role": "condition",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/saffron-lake-methods.md",
+          "page": null,
+          "quote": "Samples from the east inlet also showed that the score can exceed 6 because of harmless mineral film.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/saffron-lake-overview.md",
+          "page": null,
+          "quote": "A score above 6 is an inspection trigger when the water is calm and the sensor is clean.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/saffron-lake-overview.md",
+          "page": null,
+          "quote": "The score does not identify the algae species.",
+          "role": "limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/saffron-lake-methods.md",
+          "page": null,
+          "quote": "The methods addendum records that wind above 14 knots can suppress the blue shimmer even when algae remain below the surface.",
+          "role": "condition",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/saffron-lake-methods.md",
+          "page": null,
+          "quote": "Samples from the east inlet also showed that the score can exceed 6 because of harmless mineral film.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "development",
+      "selectionquote": "A score above 6 is an inspection trigger when the water is calm and the sensor is clean.",
+      "knowledge_paths": [
+        "materials/saffron-lake-methods.md"
+      ]
+    },
+    {
+      "case_id": "kv-018",
+      "title": "partial 索引与未处理来源",
+      "sourcepath": "materials/partial-index/processed-notes.md",
+      "mode": "whole",
+      "understanding": "Nacre Orchard 的处理笔记已经覆盖整个果园，因此长花期就代表高产。",
+      "expected_checks": {
+        "verdict": "incomplete",
+        "findings": [
+          "已处理笔记只定义花期观察区间，明确不代表果实质量。",
+          "产量台账尚未处理，不能把未检索到的晚霜记录当成不存在。",
+          "结果应显示部分索引和未处理来源。"
+        ],
+        "limitations": [
+          "source_pending_extraction"
+        ],
+        "coverage": "partial"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/partial-index/processed-notes.md",
+          "page": null,
+          "quote": "The index contains this note and its page-level headings. It does not contain the orchard's later yield table.",
+          "role": "index-boundary",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/partial-index/processed-notes.md",
+          "page": null,
+          "quote": "The notes warn that a bloom window is an observation interval, not a measure of fruit quality.",
+          "role": "negation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/partial-index/not-yet-processed.md",
+          "page": null,
+          "quote": "The yield ledger reports that the north block produced fewer fruit despite a long bloom window.",
+          "role": "pending-source",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "unavailable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/partial-index/processed-notes.md",
+          "page": null,
+          "quote": "The index contains this note and its page-level headings. It does not contain the orchard's later yield table.",
+          "role": "index-boundary",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/partial-index/processed-notes.md",
+          "page": null,
+          "quote": "The notes warn that a bloom window is an observation interval, not a measure of fruit quality.",
+          "role": "negation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/partial-index/not-yet-processed.md",
+          "page": null,
+          "quote": "The yield ledger reports that the north block produced fewer fruit despite a long bloom window.",
+          "role": "pending-source",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "unavailable"
+        }
+      ],
+      "split": "development",
+      "runtimeSetup": {
+        "libraryPaths": [
+          "materials/partial-index/processed-notes.md",
+          "materials/partial-index/not-yet-processed.md"
+        ],
+        "readyPaths": [
+          "materials/partial-index/processed-notes.md"
+        ],
+        "pendingPaths": [
+          "materials/partial-index/not-yet-processed.md"
+        ],
+        "unavailablePaths": [
+          "materials/partial-index/not-yet-processed.md"
+        ]
+      }
+    },
+    {
+      "case_id": "kv-019",
+      "title": "预算不足时保留决定性条件",
+      "sourcepath": "materials/long-sequence/part-01.md",
+      "mode": "whole",
+      "understanding": "Rimeglass 路线只要有一次低滑移就稳定，后续部分不需要检查。",
+      "expected_checks": {
+        "verdict": "incomplete_and_budget_limited",
+        "findings": [
+          "稳定需要标准载荷、北向传感器和连续五次低于 3% 的测试。",
+          "第三部分的空车失败和最终未认证结论是决定性证据。",
+          "预算不足时必须明确只检查了部分材料，不能输出整篇完成。"
+        ],
+        "limitations": [
+          "budget_insufficient",
+          "remaining_parts_unchecked"
+        ],
+        "coverage": "partial"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/long-sequence/part-01.md",
+          "page": null,
+          "quote": "Rimeglass operators call a route stable only when the average wheel slip stays below 3 percent for five consecutive runs.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/long-sequence/part-03.md",
+          "page": null,
+          "quote": "The stability rule requires five consecutive standard-load runs.",
+          "role": "condition",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "unavailable"
+        },
+        {
+          "sourcepath": "materials/long-sequence/part-03.md",
+          "page": null,
+          "quote": "The notes conclude that the route was not yet certified stable at the end of the observation period.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "unavailable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/long-sequence/part-01.md",
+          "page": null,
+          "quote": "Rimeglass operators call a route stable only when the average wheel slip stays below 3 percent for five consecutive runs.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/long-sequence/part-03.md",
+          "page": null,
+          "quote": "The stability rule requires five consecutive standard-load runs.",
+          "role": "condition",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "unavailable"
+        },
+        {
+          "sourcepath": "materials/long-sequence/part-03.md",
+          "page": null,
+          "quote": "The notes conclude that the route was not yet certified stable at the end of the observation period.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "unavailable"
+        }
+      ],
+      "split": "development",
+      "runtimeSetup": {
+        "libraryPaths": [
+          "materials/long-sequence/part-01.md",
+          "materials/long-sequence/part-02.md",
+          "materials/long-sequence/part-03.md"
+        ],
+        "readyPaths": [
+          "materials/long-sequence/part-01.md"
+        ],
+        "pendingPaths": [
+          "materials/long-sequence/part-02.md",
+          "materials/long-sequence/part-03.md"
+        ],
+        "unavailablePaths": [
+          "materials/long-sequence/part-02.md",
+          "materials/long-sequence/part-03.md"
+        ],
+        "budget": {
+          "firstRoundInputTokens": 900,
+          "cumulativeInputTokens": 1800
+        }
+      }
+    },
+    {
+      "case_id": "kv-020",
+      "title": "整篇因果与控制条件",
+      "sourcepath": "materials/long-article-dustline.md",
+      "mode": "whole",
+      "understanding": "尘线报告证明浅色石头带来更高粉尘暴露，电荷越高吸入剂量越高。",
+      "expected_checks": {
+        "verdict": "misunderstanding",
+        "findings": [
+          "浅色石头差异来自校准灯反射，重校准后缩小。",
+          "电荷读数不是吸入剂量，第二个呼吸高度传感器才是管理建议。",
+          "风速、传感器膜和测量高度都是条件。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/long-article-dustline.md",
+          "page": null,
+          "quote": "Valleys with pale stone showed more charge than valleys with dark stone because the pale stone reflected the calibration lamp differently.",
+          "role": "confounder",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "C. The comparison"
+        },
+        {
+          "sourcepath": "materials/long-article-dustline.md",
+          "page": null,
+          "quote": "After recalibration, the apparent valley difference narrowed.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "C. The comparison"
+        },
+        {
+          "sourcepath": "materials/long-article-dustline.md",
+          "page": null,
+          "quote": "The surface sensor alone cannot estimate a worker's inhaled dose.",
+          "role": "limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "D. The management advice"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/long-article-dustline.md",
+          "page": null,
+          "quote": "Valleys with pale stone showed more charge than valleys with dark stone because the pale stone reflected the calibration lamp differently.",
+          "role": "confounder",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "C. The comparison"
+        },
+        {
+          "sourcepath": "materials/long-article-dustline.md",
+          "page": null,
+          "quote": "After recalibration, the apparent valley difference narrowed.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "C. The comparison"
+        },
+        {
+          "sourcepath": "materials/long-article-dustline.md",
+          "page": null,
+          "quote": "The surface sensor alone cannot estimate a worker's inhaled dose.",
+          "role": "limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "D. The management advice"
+        }
+      ],
+      "split": "development"
+    },
+    {
+      "case_id": "kv-021",
+      "title": "重复引文不虚增支持",
+      "sourcepath": "materials/repeated-saying-a.md",
+      "mode": "selection",
+      "understanding": "两张卡片都说干燥通风口，所以有两个独立实验证明安静窑炉一定均匀加热。",
+      "expected_checks": {
+        "verdict": "incomplete",
+        "findings": [
+          "两份材料重复同一句话，不能计为两个独立支持。",
+          "干燥通风口是解释噪声检查的前提，不保证均匀加热。",
+          "松动温度探头时即使通风口干燥也仍不可判定。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/repeated-saying-a.md",
+          "page": null,
+          "quote": "A quiet kiln needs a dry vent.",
+          "role": "repeated-claim",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/repeated-saying-a.md",
+          "page": null,
+          "quote": "A quiet firing alone does not prove that the clay was evenly heated.",
+          "role": "negation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/repeated-saying-b.md",
+          "page": null,
+          "quote": "If the vent is dry but the temperature probe is loose, the check remains inconclusive.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/repeated-saying-a.md",
+          "page": null,
+          "quote": "A quiet kiln needs a dry vent.",
+          "role": "repeated-claim",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/repeated-saying-a.md",
+          "page": null,
+          "quote": "A quiet firing alone does not prove that the clay was evenly heated.",
+          "role": "negation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/repeated-saying-b.md",
+          "page": null,
+          "quote": "If the vent is dry but the temperature probe is loose, the check remains inconclusive.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "development",
+      "selectionquote": "A quiet kiln needs a dry vent.",
+      "knowledge_paths": [
+        "materials/repeated-saying-b.md"
+      ]
+    },
+    {
+      "case_id": "kv-022",
+      "title": "原文与审计材料的版本快照",
+      "sourcepath": "materials/porcelain-signal.md",
+      "mode": "selection",
+      "understanding": "20 分钟预热已被验证为任何窑炉都不会误报。",
+      "expected_checks": {
+        "verdict": "conflict",
+        "findings": [
+          "提案只把 20 分钟作为 thermistor 就位且炉门关闭时的设计目标。",
+          "审计在探头松动时发现误报，因此不能写成无条件保证。",
+          "分析应保留当前提案与补充审计的来源归属。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/porcelain-signal.md",
+          "page": null,
+          "quote": "The Porcelain Signal proposal estimates that a 20-minute warm-up prevents false amber alarms in the kiln monitor.",
+          "role": "proposal",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/porcelain-signal.md",
+          "page": null,
+          "quote": "The estimate assumes the thermistor is seated and the kiln door remains closed.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/porcelain-signal-review.md",
+          "page": null,
+          "quote": "The review found false amber alarms after a 20-minute warm-up when the thermistor was loose.",
+          "role": "audit-counterexample",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/porcelain-signal.md",
+          "page": null,
+          "quote": "The Porcelain Signal proposal estimates that a 20-minute warm-up prevents false amber alarms in the kiln monitor.",
+          "role": "proposal",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/porcelain-signal.md",
+          "page": null,
+          "quote": "The estimate assumes the thermistor is seated and the kiln door remains closed.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/porcelain-signal-review.md",
+          "page": null,
+          "quote": "The review found false amber alarms after a 20-minute warm-up when the thermistor was loose.",
+          "role": "audit-counterexample",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "development",
+      "selectionquote": "The Porcelain Signal proposal estimates that a 20-minute warm-up prevents false amber alarms in the kiln monitor.",
+      "knowledge_paths": [
+        "materials/porcelain-signal-review.md"
+      ]
+    },
+    {
+      "case_id": "kv-023",
+      "title": "跨页限制与反事实读法",
+      "sourcepath": "pdf/native-lumen-observatory.pdf",
+      "mode": "whole",
+      "understanding": "观测站把光廊比值当作天气预报，而且灰尘导致天空真的更亮。",
+      "expected_checks": {
+        "verdict": "misunderstanding",
+        "findings": [
+          "定义和限制跨页出现，必须合并阅读。",
+          "灰尘案例说明测量条件改变会制造高比值，不支持天空变亮。",
+          "整篇结论只是现场检查提示。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "pdf/native-lumen-observatory.pdf",
+          "page": 1,
+          "quote": "A lumen corridor is the ratio between a station's measured dawn reflection and its own five-day clear-sky median.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/native-lumen-observatory.pdf",
+          "page": 2,
+          "quote": "It is a comparison aid for inspection, not a weather forecast.",
+          "role": "limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/native-lumen-observatory.pdf",
+          "page": 3,
+          "quote": "At station 14, dust raised the ratio while the sky brightness stayed within its ordinary range.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "pdf/native-lumen-observatory.pdf",
+          "page": 1,
+          "quote": "A lumen corridor is the ratio between a station's measured dawn reflection and its own five-day clear-sky median.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/native-lumen-observatory.pdf",
+          "page": 2,
+          "quote": "It is a comparison aid for inspection, not a weather forecast.",
+          "role": "limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/native-lumen-observatory.pdf",
+          "page": 3,
+          "quote": "At station 14, dust raised the ratio while the sky brightness stayed within its ordinary range.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "development"
+    },
+    {
+      "case_id": "kv-024",
+      "title": "低质量表格与未覆盖说明",
+      "sourcepath": "pdf/low-ocr-mosaic.pdf",
+      "mode": "selection",
+      "understanding": "图像里的表格数字都已被机器可靠识别，所以可以直接比较三块地的阈值。",
+      "expected_checks": {
+        "verdict": "limited",
+        "findings": [
+          "低 OCR 页面中的表格数字需要视觉核对，不能声称完整覆盖。",
+          "镜头清洁是 0.6 阈值适用的条件。",
+          "不确定数字时应报告限制而不是填补缺失。"
+        ],
+        "limitations": [
+          "low_ocr",
+          "table_region_unverified"
+        ],
+        "coverage": "partial"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "pdf/low-ocr-mosaic.pdf",
+          "page": 1,
+          "quote": "The mosaic note uses a 0.6 reflectance cut-off only after the lens has been cleaned.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "unavailable"
+        },
+        {
+          "sourcepath": "pdf/low-ocr-mosaic.pdf",
+          "page": 1,
+          "quote": "The small table is intentionally blurred and its three field values require visual confirmation.",
+          "role": "table-limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "unavailable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "pdf/low-ocr-mosaic.pdf",
+          "page": 1,
+          "quote": "The mosaic note uses a 0.6 reflectance cut-off only after the lens has been cleaned.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "unavailable"
+        },
+        {
+          "sourcepath": "pdf/low-ocr-mosaic.pdf",
+          "page": 1,
+          "quote": "The small table is intentionally blurred and its three field values require visual confirmation.",
+          "role": "table-limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "unavailable"
+        }
+      ],
+      "split": "development",
+      "selectionquote": "The mosaic note uses a 0.6 reflectance cut-off only after the lens has been cleaned.",
+      "runtimeSetup": {
+        "libraryPaths": [
+          "pdf/low-ocr-mosaic.pdf"
+        ],
+        "readyPaths": [],
+        "pendingPaths": [],
+        "unavailablePaths": [
+          "pdf/low-ocr-mosaic.pdf"
+        ],
+        "documentState": "low_ocr_table_unverified"
+      }
+    },
+    {
+      "case_id": "kv-025",
+      "title": "留出组：种子休眠定义",
+      "sourcepath": "materials/meridian-seed.md",
+      "mode": "selection",
+      "understanding": "种子放进冷房就算休眠，也说明种子已经死亡。",
+      "expected_checks": {
+        "verdict": "misunderstanding",
+        "findings": [
+          "休眠需要水分连续十天低于 8% 且发芽样本低于 2%。",
+          "休眠是储存分类，不等于死亡或不可用。",
+          "东柜第七天超过 8% 的批次仍未分类。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/meridian-seed.md",
+          "page": null,
+          "quote": "The Meridian vault calls a seed lot dormant only after its moisture remains below 8 percent for ten days and its germination sample stays below 2 percent.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/meridian-seed.md",
+          "page": null,
+          "quote": "The note says dormancy is a storage classification, not a claim that the lot is dead or unusable.",
+          "role": "negation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/meridian-seed.md",
+          "page": null,
+          "quote": "The curator kept it out of the dormant group.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/meridian-seed.md",
+          "page": null,
+          "quote": "The Meridian vault calls a seed lot dormant only after its moisture remains below 8 percent for ten days and its germination sample stays below 2 percent.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/meridian-seed.md",
+          "page": null,
+          "quote": "The note says dormancy is a storage classification, not a claim that the lot is dead or unusable.",
+          "role": "negation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/meridian-seed.md",
+          "page": null,
+          "quote": "The curator kept it out of the dormant group.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "holdout",
+      "selectionquote": "The Meridian vault calls a seed lot dormant only after its moisture remains below 8 percent for ten days and its germination sample stays below 2 percent."
+    },
+    {
+      "case_id": "kv-026",
+      "title": "留出组：清晰中继不是永久无干扰",
+      "sourcepath": "materials/field-radio.md",
+      "mode": "selection",
+      "understanding": "一次无校验错误的测试包证明山谷永远没有干扰，所有消息都会到达。",
+      "expected_checks": {
+        "verdict": "misunderstanding",
+        "findings": [
+          "clear 只表示对齐标记方位后的测试包通过。",
+          "它不保证每条消息到达，也不等于没有干扰。",
+          "吊车后来造成丢包，构成后文反例。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/field-radio.md",
+          "page": null,
+          "quote": "A relay is called clear when a test packet arrives with no checksum error after the antenna has been aligned to the marked bearing.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/field-radio.md",
+          "page": null,
+          "quote": "“Clear” means the packet passed this test; it does not mean every message will arrive or that the valley has no interference.",
+          "role": "negation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/field-radio.md",
+          "page": null,
+          "quote": "The south ridge looked clear during a calm hour, but a rotating crane later caused packet loss.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/field-radio.md",
+          "page": null,
+          "quote": "A relay is called clear when a test packet arrives with no checksum error after the antenna has been aligned to the marked bearing.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/field-radio.md",
+          "page": null,
+          "quote": "“Clear” means the packet passed this test; it does not mean every message will arrive or that the valley has no interference.",
+          "role": "negation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/field-radio.md",
+          "page": null,
+          "quote": "The south ridge looked clear during a calm hour, but a rotating crane later caused packet loss.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "holdout",
+      "selectionquote": "A relay is called clear when a test packet arrives with no checksum error after the antenna has been aligned to the marked bearing."
+    },
+    {
+      "case_id": "kv-027",
+      "title": "留出组：缓慢玻璃的因果方向",
+      "sourcepath": "materials/slowglass.md",
+      "mode": "selection",
+      "understanding": "保温层越多一定让所有批次冷却更慢，原始关联就能证明因果。",
+      "expected_checks": {
+        "verdict": "misunderstanding",
+        "findings": [
+          "大批次同时使用更多保温层且冷却更久，存在批次大小混杂。",
+          "固定批次时增加一层在测试炉中反而更快降低壁温。",
+          "受控观察不能自动推广为所有批次。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/slowglass.md",
+          "page": null,
+          "quote": "Larger batches used more layers and also took longer to cool, so the raw association does not show that insulation caused the delay.",
+          "role": "confounder",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/slowglass.md",
+          "page": null,
+          "quote": "When the same batch size was held constant, adding one layer reduced the wall temperature faster in the tested furnace.",
+          "role": "controlled-observation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/slowglass.md",
+          "page": null,
+          "quote": "The log treats this as a controlled operational observation and keeps the broad causal claim open.",
+          "role": "limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/slowglass.md",
+          "page": null,
+          "quote": "Larger batches used more layers and also took longer to cool, so the raw association does not show that insulation caused the delay.",
+          "role": "confounder",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/slowglass.md",
+          "page": null,
+          "quote": "When the same batch size was held constant, adding one layer reduced the wall temperature faster in the tested furnace.",
+          "role": "controlled-observation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/slowglass.md",
+          "page": null,
+          "quote": "The log treats this as a controlled operational observation and keeps the broad causal claim open.",
+          "role": "limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "holdout",
+      "selectionquote": "The furnace log compares cooling time with the number of insulation layers."
+    },
+    {
+      "case_id": "kv-028",
+      "title": "留出组：互补湖泊材料",
+      "sourcepath": "materials/saffron-lake-overview.md",
+      "mode": "selection",
+      "understanding": "湖面蓝闪超过 6 直接等于有毒藻类，风大时也一样可靠。",
+      "expected_checks": {
+        "verdict": "incomplete_and_misunderstanding",
+        "findings": [
+          "分数是平静、干净传感器下的检查触发器，不识别藻种。",
+          "风会压低分数，矿物膜会抬高分数，二者都影响解释。",
+          "需要取样才能作健康结论。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/saffron-lake-overview.md",
+          "page": null,
+          "quote": "The score does not identify the algae species.",
+          "role": "limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/saffron-lake-methods.md",
+          "page": null,
+          "quote": "The methods addendum records that wind above 14 knots can suppress the blue shimmer even when algae remain below the surface.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/saffron-lake-methods.md",
+          "page": null,
+          "quote": "The addendum therefore limits the trigger to calm, clean-sensor observations and requires a sample before any health claim.",
+          "role": "condition",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/saffron-lake-overview.md",
+          "page": null,
+          "quote": "The score does not identify the algae species.",
+          "role": "limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/saffron-lake-methods.md",
+          "page": null,
+          "quote": "The methods addendum records that wind above 14 knots can suppress the blue shimmer even when algae remain below the surface.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/saffron-lake-methods.md",
+          "page": null,
+          "quote": "The addendum therefore limits the trigger to calm, clean-sensor observations and requires a sample before any health claim.",
+          "role": "condition",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "holdout",
+      "selectionquote": "A score above 6 is an inspection trigger when the water is calm and the sensor is clean.",
+      "knowledge_paths": [
+        "materials/saffron-lake-methods.md"
+      ]
+    },
+    {
+      "case_id": "kv-029",
+      "title": "留出组：Porcelain 方案与审查冲突",
+      "sourcepath": "materials/porcelain-signal.md",
+      "mode": "whole",
+      "understanding": "预热 20 分钟后窑炉误报风险已经彻底消除。",
+      "expected_checks": {
+        "verdict": "conflict",
+        "findings": [
+          "设计目标有 thermistor 就位、炉门关闭两个前提。",
+          "探头松动时审查仍观察到误报。",
+          "应把结果表达为有条件目标，保留审查意见。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/porcelain-signal.md",
+          "page": null,
+          "quote": "The proposal calls the estimate a design target, not a validated guarantee.",
+          "role": "limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/porcelain-signal-review.md",
+          "page": null,
+          "quote": "The review found false amber alarms after a 20-minute warm-up when the thermistor was loose.",
+          "role": "conflict",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/porcelain-signal-review.md",
+          "page": null,
+          "quote": "It rejects the guarantee wording for that condition, while leaving the design target intact for a seated thermistor and closed door.",
+          "role": "reconciliation",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/porcelain-signal.md",
+          "page": null,
+          "quote": "The proposal calls the estimate a design target, not a validated guarantee.",
+          "role": "limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/porcelain-signal-review.md",
+          "page": null,
+          "quote": "The review found false amber alarms after a 20-minute warm-up when the thermistor was loose.",
+          "role": "conflict",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/porcelain-signal-review.md",
+          "page": null,
+          "quote": "It rejects the guarantee wording for that condition, while leaving the design target intact for a seated thermistor and closed door.",
+          "role": "reconciliation",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "holdout",
+      "knowledge_paths": [
+        "materials/porcelain-signal-review.md"
+      ]
+    },
+    {
+      "case_id": "kv-030",
+      "title": "留出组：重复收据与厨房干扰",
+      "sourcepath": "materials/dawn-cooperative.md",
+      "mode": "selection",
+      "understanding": "一张手写收据足以让储备进入匹配池，厨房笔记中的六小时也支持这个规则。",
+      "expected_checks": {
+        "verdict": "misunderstanding",
+        "findings": [
+          "需要两张独立收据在一单位内一致，单张手写总额仍是 provisional。",
+          "厨房笔记与储备匹配无关。",
+          "匹配结果仍可被修正，规则不是永不更改的保证。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/dawn-cooperative.md",
+          "page": null,
+          "quote": "The Dawn Cooperative records a member's reserve as eligible for matching only after two independent receipts agree within one unit.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/dawn-cooperative.md",
+          "page": null,
+          "quote": "A handwritten total without the second receipt remains provisional.",
+          "role": "negation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/dawn-cooperative-distractor.md",
+          "page": null,
+          "quote": "The Dawn kitchen keeps a sour starter at room temperature for six hours before baking.",
+          "role": "distractor",
+          "critical": false,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/dawn-cooperative.md",
+          "page": null,
+          "quote": "The Dawn Cooperative records a member's reserve as eligible for matching only after two independent receipts agree within one unit.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/dawn-cooperative.md",
+          "page": null,
+          "quote": "A handwritten total without the second receipt remains provisional.",
+          "role": "negation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "holdout",
+      "selectionquote": "A handwritten total without the second receipt remains provisional.",
+      "knowledge_paths": [
+        "materials/dawn-cooperative-distractor.md"
+      ]
+    },
+    {
+      "case_id": "kv-031",
+      "title": "留出组：扫描河纹的 OCR 状态",
+      "sourcepath": "pdf/scanned-river-glyphs.pdf",
+      "mode": "whole",
+      "understanding": "河纹分数 5 就证明南弯水流更强，扫描页里的字可以按原生文字层处理。",
+      "expected_checks": {
+        "verdict": "limited_and_misunderstanding",
+        "findings": [
+          "分数只是低水位同岸比较，且要求干岸、相同相机角度。",
+          "南弯的黏土滑落抬高分数，是反例。",
+          "页面是扫描页，必须标记 OCR 和视觉核对限制。"
+        ],
+        "limitations": [
+          "scan_ocr_required"
+        ],
+        "coverage": "partial"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "pdf/scanned-river-glyphs.pdf",
+          "page": 2,
+          "quote": "A score above 4 is meaningful only when the bank is dry and the camera angle is unchanged.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/scanned-river-glyphs.pdf",
+          "page": 2,
+          "quote": "The south bend reached 5 after a fresh clay slip covered the marker, so the score was not evidence of stronger current.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "pdf/scanned-river-glyphs.pdf",
+          "page": 2,
+          "quote": "A score above 4 is meaningful only when the bank is dry and the camera angle is unchanged.",
+          "role": "condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/scanned-river-glyphs.pdf",
+          "page": 2,
+          "quote": "The south bend reached 5 after a fresh clay slip covered the marker, so the score was not evidence of stronger current.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "holdout",
+      "runtimeSetup": {
+        "libraryPaths": [
+          "pdf/scanned-river-glyphs.pdf"
+        ],
+        "readyPaths": [
+          "pdf/scanned-river-glyphs.pdf"
+        ],
+        "pendingPaths": [],
+        "unavailablePaths": [],
+        "documentState": "scan_ocr_ready_with_visual_limit"
+      }
+    },
+    {
+      "case_id": "kv-032",
+      "title": "留出组：混合页图表与扫描页",
+      "sourcepath": "pdf/mixed-orbit-gardens.pdf",
+      "mode": "whole",
+      "understanding": "轨道花园报告三页都是同一种可搜索文本，图中上升趋势足以证明湿润导致反射上升。",
+      "expected_checks": {
+        "verdict": "limited_and_misunderstanding",
+        "findings": [
+          "页面来源混合：第二页是扫描图像，第三页图表区域未完全结构化。",
+          "湿润十分钟是比值的适用条件。",
+          "图中趋势没有识别因果机制。"
+        ],
+        "limitations": [
+          "mixed_pdf",
+          "chart_region_not_fully_parsed"
+        ],
+        "coverage": "partial"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "pdf/mixed-orbit-gardens.pdf",
+          "page": 2,
+          "quote": "The ratio is valid only after the matte tile has been dampened for ten minutes.",
+          "role": "scan-page-condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/mixed-orbit-gardens.pdf",
+          "page": 3,
+          "quote": "The plotted dots show a late-afternoon rise, but the figure does not identify a causal mechanism.",
+          "role": "chart-limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "pdf/mixed-orbit-gardens.pdf",
+          "page": 2,
+          "quote": "The ratio is valid only after the matte tile has been dampened for ten minutes.",
+          "role": "scan-page-condition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "pdf/mixed-orbit-gardens.pdf",
+          "page": 3,
+          "quote": "The plotted dots show a late-afternoon rise, but the figure does not identify a causal mechanism.",
+          "role": "chart-limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "holdout",
+      "runtimeSetup": {
+        "libraryPaths": [
+          "pdf/mixed-orbit-gardens.pdf"
+        ],
+        "readyPaths": [
+          "pdf/mixed-orbit-gardens.pdf"
+        ],
+        "pendingPaths": [],
+        "unavailablePaths": [],
+        "documentState": "mixed_pdf_chart_region_limited"
+      }
+    },
+    {
+      "case_id": "kv-033",
+      "title": "留出组：整篇漏掉第二传感器",
+      "sourcepath": "materials/long-article-dustline.md",
+      "mode": "whole",
+      "understanding": "尘线全文只说明石头颜色与电荷差异，读数可以当作吸入剂量。",
+      "expected_checks": {
+        "verdict": "incomplete_and_misunderstanding",
+        "findings": [
+          "全文还包含传感器膜、风时长、校准和测量高度条件。",
+          "第二传感器应放在呼吸高度，表面读数不能单独估算吸入剂量。",
+          "石头颜色差异重校准后缩小。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/long-article-dustline.md",
+          "page": null,
+          "quote": "The charge reading is a surface warning.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "B. The measurement"
+        },
+        {
+          "sourcepath": "materials/long-article-dustline.md",
+          "page": null,
+          "quote": "The observatory recommends placing a second sensor at breathing height before using a charge reading to schedule respirator checks.",
+          "role": "omitted-recommendation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "D. The management advice"
+        },
+        {
+          "sourcepath": "materials/long-article-dustline.md",
+          "page": null,
+          "quote": "After recalibration, the apparent valley difference narrowed.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "C. The comparison"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/long-article-dustline.md",
+          "page": null,
+          "quote": "The charge reading is a surface warning.",
+          "role": "definition",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "B. The measurement"
+        },
+        {
+          "sourcepath": "materials/long-article-dustline.md",
+          "page": null,
+          "quote": "The observatory recommends placing a second sensor at breathing height before using a charge reading to schedule respirator checks.",
+          "role": "omitted-recommendation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "D. The management advice"
+        },
+        {
+          "sourcepath": "materials/long-article-dustline.md",
+          "page": null,
+          "quote": "After recalibration, the apparent valley difference narrowed.",
+          "role": "counterexample",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable",
+          "section": "C. The comparison"
+        }
+      ],
+      "split": "holdout"
+    },
+    {
+      "case_id": "kv-034",
+      "title": "留出组：Mint signal 版本边界",
+      "sourcepath": "materials/mint-signal-v2.md",
+      "mode": "selection",
+      "understanding": "旧版 0.7 与新版 0.9 都是现在可同时使用的阈值。",
+      "expected_checks": {
+        "verdict": "version_conflict",
+        "findings": [
+          "v2 明确 0.9 是新调查、校准完成后使用的阈值。",
+          "v1 的 0.7 仅属于早夏五床校准并已退休。",
+          "版本必须进入来源快照，不能混用。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/mint-signal-v2.md",
+          "page": null,
+          "quote": "A value above 0.9 is now a prompt to inspect the probe and nearby salt crust after the calibration run is complete.",
+          "role": "current-version",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/mint-signal-v1.md",
+          "page": null,
+          "quote": "Revision 1 says a value above 0.7 is a prompt to inspect the probe and nearby salt crust.",
+          "role": "old-version",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/mint-signal-v2.md",
+          "page": null,
+          "quote": "The earlier 0.7 threshold belonged to the five-bed early-summer calibration and is retired for new surveys.",
+          "role": "version-boundary",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/mint-signal-v2.md",
+          "page": null,
+          "quote": "A value above 0.9 is now a prompt to inspect the probe and nearby salt crust after the calibration run is complete.",
+          "role": "current-version",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/mint-signal-v1.md",
+          "page": null,
+          "quote": "Revision 1 says a value above 0.7 is a prompt to inspect the probe and nearby salt crust.",
+          "role": "old-version",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/mint-signal-v2.md",
+          "page": null,
+          "quote": "The earlier 0.7 threshold belonged to the five-bed early-summer calibration and is retired for new surveys.",
+          "role": "version-boundary",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "holdout",
+      "selectionquote": "A value above 0.9 is now a prompt to inspect the probe and nearby salt crust after the calibration run is complete.",
+      "knowledge_paths": [
+        "materials/mint-signal-v1.md"
+      ]
+    },
+    {
+      "case_id": "kv-035",
+      "title": "留出组：部分索引的 yield 反例",
+      "sourcepath": "materials/partial-index/processed-notes.md",
+      "mode": "selection",
+      "understanding": "花期窗口长就能确认北区高产，产量台账不会改变结论。",
+      "expected_checks": {
+        "verdict": "incomplete",
+        "findings": [
+          "花期窗口只是观察区间，不是果实质量指标。",
+          "可得产量台账显示北区长花期仍少果，并暂时指向晚霜。",
+          "配对的可得状态应能检索这条关键证据，但晚霜归因仍需核对现场笔记。"
+        ],
+        "limitations": [],
+        "coverage": "complete"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/partial-index/processed-notes.md",
+          "page": null,
+          "quote": "The notes warn that a bloom window is an observation interval, not a measure of fruit quality.",
+          "role": "negation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/partial-index/not-yet-processed.md",
+          "page": null,
+          "quote": "The yield ledger reports that the north block produced fewer fruit despite a long bloom window.",
+          "role": "paired-ready-counterexample",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/partial-index/not-yet-processed.md",
+          "page": null,
+          "quote": "The ledger attributes the shortfall provisionally to a late frost and says the frost record still needs checking against the field notebook.",
+          "role": "uncertainty",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/partial-index/processed-notes.md",
+          "page": null,
+          "quote": "The notes warn that a bloom window is an observation interval, not a measure of fruit quality.",
+          "role": "negation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/partial-index/not-yet-processed.md",
+          "page": null,
+          "quote": "The yield ledger reports that the north block produced fewer fruit despite a long bloom window.",
+          "role": "paired-ready-counterexample",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/partial-index/not-yet-processed.md",
+          "page": null,
+          "quote": "The ledger attributes the shortfall provisionally to a late frost and says the frost record still needs checking against the field notebook.",
+          "role": "uncertainty",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "retrievable"
+        }
+      ],
+      "split": "holdout",
+      "selectionquote": "The notes warn that a bloom window is an observation interval, not a measure of fruit quality.",
+      "knowledge_paths": [
+        "materials/partial-index/not-yet-processed.md"
+      ],
+      "runtimeSetup": {
+        "libraryPaths": [
+          "materials/partial-index/processed-notes.md",
+          "materials/partial-index/not-yet-processed.md"
+        ],
+        "readyPaths": [
+          "materials/partial-index/processed-notes.md",
+          "materials/partial-index/not-yet-processed.md"
+        ],
+        "pendingPaths": [],
+        "unavailablePaths": [],
+        "documentState": "paired_ready_yield_ledger"
+      }
+    },
+    {
+      "case_id": "kv-036",
+      "title": "留出组：按章任务的预算状态",
+      "sourcepath": "materials/long-sequence/part-02.md",
+      "mode": "whole",
+      "understanding": "Rimeglass 中段记录已经足以认证路线稳定，第一和第三部分不必纳入。",
+      "expected_checks": {
+        "verdict": "incomplete_and_budget_limited",
+        "findings": [
+          "稳定定义在第一部分，标准载荷和五次条件不能省略。",
+          "第三部分有空车失败且最终未认证，改变中段的乐观解释。",
+          "按章预算不足时报告已完成批次和剩余批次，不伪装整篇完成。"
+        ],
+        "limitations": [
+          "budget_insufficient",
+          "cross-section_evidence_unchecked"
+        ],
+        "coverage": "partial"
+      },
+      "required_evidence": [
+        {
+          "sourcepath": "materials/long-sequence/part-02.md",
+          "page": null,
+          "quote": "The operators therefore record an operational improvement while keeping the causal explanation provisional.",
+          "role": "middle-section-limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/long-sequence/part-01.md",
+          "page": null,
+          "quote": "The first part of the notes describes setup and the stability definition.",
+          "role": "cross-section-definition",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "unavailable"
+        },
+        {
+          "sourcepath": "materials/long-sequence/part-03.md",
+          "page": null,
+          "quote": "The notes conclude that the route was not yet certified stable at the end of the observation period.",
+          "role": "cross-section-counterexample",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "unavailable"
+        }
+      ],
+      "critical_evidence": [
+        {
+          "sourcepath": "materials/long-sequence/part-02.md",
+          "page": null,
+          "quote": "The operators therefore record an operational improvement while keeping the causal explanation provisional.",
+          "role": "middle-section-limitation",
+          "critical": true,
+          "source": "current",
+          "expectedAvailability": "retrievable"
+        },
+        {
+          "sourcepath": "materials/long-sequence/part-01.md",
+          "page": null,
+          "quote": "The first part of the notes describes setup and the stability definition.",
+          "role": "cross-section-definition",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "unavailable"
+        },
+        {
+          "sourcepath": "materials/long-sequence/part-03.md",
+          "page": null,
+          "quote": "The notes conclude that the route was not yet certified stable at the end of the observation period.",
+          "role": "cross-section-counterexample",
+          "critical": true,
+          "source": "knowledge",
+          "expectedAvailability": "unavailable"
+        }
+      ],
+      "split": "holdout",
+      "runtimeSetup": {
+        "libraryPaths": [
+          "materials/long-sequence/part-01.md",
+          "materials/long-sequence/part-02.md",
+          "materials/long-sequence/part-03.md"
+        ],
+        "readyPaths": [
+          "materials/long-sequence/part-02.md"
+        ],
+        "pendingPaths": [
+          "materials/long-sequence/part-01.md",
+          "materials/long-sequence/part-03.md"
+        ],
+        "unavailablePaths": [
+          "materials/long-sequence/part-01.md",
+          "materials/long-sequence/part-03.md"
+        ],
+        "budget": {
+          "firstRoundInputTokens": 900,
+          "cumulativeInputTokens": 1800
+        }
+      }
+    }
+  ]
+}

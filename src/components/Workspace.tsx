@@ -1,0 +1,76 @@
+import { useEffect, useRef, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import { extIcon } from "../lib/api";
+
+export type Theme = "light" | "dark" | "system";
+
+export function Icon({ name, size = 18 }: { name: "sidebar" | "plus" | "settings" | "folder" | "file" | "arrow" | "ear" | "home" | "cards"; size?: number }) {
+  const paths: Record<typeof name, ReactNode> = {
+    sidebar: <><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M9 4v16" /></>,
+    cards: <><rect x="6" y="6" width="15" height="15" rx="2" /><path d="M16 3H5a2 2 0 0 0-2 2v11M10 11h7M10 15h5" /></>,
+    plus: <path d="M12 5v14M5 12h14" />,
+    settings: <><path d="m10 3-.7 2.2-2 .9-2.2-.7-2 3.4 1.6 1.7v2.4L3.1 15l2 3.4 2.2-.7 2 .9L10 21h4l.7-2.4 2-.9 2.2.7 2-3.4-1.6-2.1v-2.4l1.6-1.7-2-3.4-2.2.7-2-.9L14 3Z" /><circle cx="12" cy="12" r="3" /></>,
+    folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10H3Z" />,
+    file: <><path d="M6 3h8l4 4v14H6Z" /><path d="M14 3v5h4M9 12h6M9 16h6" /></>,
+    arrow: <path d="m9 5 7 7-7 7" />,
+    home: <><path d="m3 10 9-7 9 7M5 9v12h14V9M9 21v-8h6v8" /></>,
+    ear: <><path d="M6 10a6 6 0 0 1 12 0c0 4-4 4-4 8a3 3 0 0 1-6 0" /><path d="M9 10a3 3 0 0 1 6 0c0 2-3 2-3 5" /></>,
+  };
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
+}
+
+export function Home({ recent, onOpen, onPick, onFolder, onNew, children }: {
+  recent: string[]; onOpen: (path: string) => void; onPick: () => void; onFolder: () => void; onNew: () => void; children?: ReactNode;
+}) {
+  return <div className="welcome-scroll">{children}<section className="welcome">
+    <div className="welcome-kicker">OPEN ANYTHING · MAKE IT YOURS</div>
+    <h1>Welcome to <span>OneOmi</span></h1>
+    <p className="welcome-subtitle">你的文件，你的想法。都在这里。</p>
+    <div className="welcome-rule" />
+    <div className="welcome-actions">
+      <button onClick={onPick}><Icon name="file" size={23} /><span>打开文件<small>文档、图片、代码与更多格式</small></span><kbd>⌘ O</kbd></button>
+      <button onClick={onNew}><Icon name="plus" size={23} /><span>写点什么<small>新建 Markdown，记录一个想法</small></span><kbd>⌘ N</kbd></button>
+      <button onClick={onFolder}><Icon name="folder" size={23} /><span>打开文件夹<small>把本地资料整理到工作台</small></span><Icon name="arrow" size={14} /></button>
+    </div>
+    <p className="drop-hint">也可以将文件或文件夹直接拖到窗口中</p>
+    {recent.length > 0 && <div className="welcome-recent"><h2>继续阅读</h2>{recent.slice(0, 5).map(path => <button key={path} onClick={() => onOpen(path)} title={path}>
+      <span className="file-type">{extIcon(path.split(".").pop() ?? "")}</span><span>{path.split("/").pop()}<small>{path.slice(0, path.lastIndexOf("/"))}</small></span><Icon name="arrow" size={14} />
+    </button>)}</div>}
+    <footer>本地文件 · 离线阅读 · 按需连接 AI</footer>
+  </section></div>;
+}
+
+export function Settings({ theme, onTheme, onClose, onVersions }: {
+  theme: Theme; onTheme: (theme: Theme) => void; onClose: () => void; onVersions: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.focus();
+    const click = (e: PointerEvent) => { if (e.target instanceof Node && !ref.current?.contains(e.target) && !(e.target instanceof Element && e.target.closest('[aria-label="设置"]'))) onClose(); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("pointerdown", click);
+    document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("pointerdown", click); document.removeEventListener("keydown", key); };
+  }, [onClose]);
+  return <div className="settings-popover" role="dialog" aria-label="外观与设置" ref={ref} tabIndex={-1}>
+    <div className="settings-heading">设置<button className="tool-btn" onClick={onClose} aria-label="关闭设置">×</button></div>
+    <p>外观</p><div className="theme-options">{([['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']] satisfies [Theme, string][]).map(([value, label]) => <button key={value} aria-pressed={theme === value} onClick={() => onTheme(value)}>{label}</button>)}</div>
+    <p>工作台</p><button className="settings-row" onClick={onVersions}>文件分组与标签的版本历史<Icon name="arrow" size={13} /></button>
+    <div className="settings-shortcuts"><span>打开文件<kbd>⌘ O</kbd></span><span>新建文档<kbd>⌘ N</kbd></span><span>显示侧栏<kbd>⌘ B</kbd></span><span>保存文档<kbd>⌘ S</kbd></span></div>
+    <footer>OneOmi 1.8 · 本地工作台</footer>
+  </div>;
+}
+
+export function ResizeHandle({ width, onChange }: { width: number; onChange: (width: number) => void }) {
+  const [dragging, setDragging] = useState(false);
+  const startRef = useRef({ x: 0, width });
+  return <div className={`sidebar-resizer${dragging ? " dragging" : ""}`} role="separator" aria-label="调整侧栏宽度" aria-orientation="vertical" aria-valuenow={width} aria-valuemin={180} aria-valuemax={380} tabIndex={0}
+    onKeyDown={e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); onChange(Math.max(180, Math.min(380, width + (e.key === "ArrowLeft" ? -10 : 10)))); } }}
+    onPointerDown={e => { startRef.current = { x: e.clientX, width }; e.currentTarget.setPointerCapture(e.pointerId); setDragging(true); }}
+    onPointerMove={e => { if (dragging) onChange(Math.max(180, Math.min(380, startRef.current.width + e.clientX - startRef.current.x))); }}
+    onPointerUp={() => setDragging(false)} onLostPointerCapture={() => setDragging(false)} />;
+}
+
+export function workspaceStyle(sidebarWidth: number): CSSProperties {
+  return { "--sidebar-w": `${sidebarWidth}px` } as CSSProperties;
+}

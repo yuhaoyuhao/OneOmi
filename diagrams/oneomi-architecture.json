@@ -1,0 +1,124 @@
+{
+  "type": "architecture",
+  "title": "OneOmi 架构总览",
+  "subtitle": "三层 · 三条文件通道 · 零网络端口",
+  "eyebrow": "新人上手 · 01",
+  "lang": "zh-CN",
+  "dir": "LR",
+  "size": "wide",
+  "motion": "trace",
+  "budget": "balanced",
+  "groups": [
+    {"id":"app","label":"OneOmi.app — 用户看到的（Tauri 2 桌面应用）"},
+    {"id":"fs","label":"文件通道 — ~/.oneomi/（无 socket、无端口）"},
+    {"id":"agentSide","label":"Agent 那一头 — 本机 Node 进程"}
+  ],
+  "nodes": [
+    {
+      "id": "ui",
+      "label": "React 前端",
+      "sub": "阅读器·侧边栏·对话·知识库",
+      "row": 0,
+      "col": 0,
+      "group": "app",
+      "focal": true,
+      "icon": "document"
+    },
+    {
+      "id": "backend",
+      "label": "Rust 后端",
+      "sub": "Tauri 命令层 commands.rs",
+      "row": 0,
+      "col": 1,
+      "group": "app",
+      "focal": true
+    },
+    {"id":"modules","label":"后端能力模块","sub":"paths/store/docs/agent/…","row":0,"col":2,"group":"app"},
+    {
+      "id": "chatfiles",
+      "label": "对话流",
+      "sub": "chat-user / chat-agent .jsonl",
+      "row": 0,
+      "col": 3,
+      "group": "fs",
+      "kind": "store",
+      "icon": "chat"
+    },
+    {
+      "id": "control",
+      "label": "控制通道",
+      "sub": "agent-control-request",
+      "row": 1,
+      "col": 3,
+      "group": "fs",
+      "kind": "store",
+      "icon": "gear"
+    },
+    {
+      "id": "appreq",
+      "label": "应用请求",
+      "sub": "app-request → app-result",
+      "row": 2,
+      "col": 3,
+      "group": "fs",
+      "kind": "store",
+      "icon": "gear"
+    },
+    {
+      "id": "cli",
+      "label": "CLI",
+      "sub": "oneomi.mjs · CLI 13 子命令 · 文件通道入口",
+      "row": 0,
+      "col": 4,
+      "group": "agentSide",
+      "icon": "code"
+    },
+    {
+      "id": "mcp",
+      "label": "MCP Server",
+      "sub": "12 工具 · 薄壳",
+      "row": 1,
+      "col": 4,
+      "group": "agentSide",
+      "kind": "optional",
+      "icon": "server"
+    },
+    {
+      "id": "agentproc",
+      "label": "外部 Agent",
+      "sub": "Claude·Codex·Hermes",
+      "row": 2,
+      "col": 5,
+      "group": "agentSide",
+      "kind": "external",
+      "icon": "person"
+    }
+  ],
+  "edges": [
+    ["ui","backend","Tauri invoke","primary"],
+    ["backend","modules","内部调用"],
+    ["backend","chatfiles","读写 jsonl","primary"],
+    ["backend","control","snapshot/click/goto","async"],
+    ["backend","appreq","跳页等","async"],
+    ["chatfiles","cli","读+追加","primary"],
+    ["control","cli","领取/回填"],
+    ["appreq","cli","领取/回填"],
+    ["mcp","cli","spawn","primary"],
+    ["agentproc","mcp","tools/call"],
+    ["agentproc","cli","shell 直调","muted"]
+  ],
+  "evidence": [
+    {"id":"agent","file":"src-tauri/src/agent.rs","line":8,"note":"三条通道文件名常量；走文件系统不走网络"},
+    {"id":"cli","file":"cli/oneomi.mjs","note":"COMMANDS 共 13 个子命令"},
+    {"id":"mcp","file":"cli/mcp/server.mjs","line":21,"note":"MCP 只是协议翻译壳，能力全在 CLI"}
+  ],
+  "legend": {
+    "title": "读法",
+    "entries": {
+      "backend": {"label":"OneOmi 进程内"},
+      "store": {"label":"落盘文件通道"},
+      "optional": {"label":"可选组件"},
+      "external": {"label":"外部进程"}
+    }
+  }
+}

@@ -1,0 +1,252 @@
+# OneOmi
+
+**本地文件阅读器 + Agent 工作台。完全免费。**
+
+本次二次开发增加了 Omia 风格工作台、文件搜索与分组管理、多文件标签、Markdown/文本编辑与安全保存，以及可切换会话的 AI 浮层。对照证据、验证方式和仍未还原的部分见 [二次开发记录](REFINEMENT.md)。
+
+1.1 版新增 Markdown 划线、笔记与思考卡片，支持清空最近和双击重命名分组，并换用深色金属立体图标。详见 [1.1 更新记录](CHANGES-1.1.md)；可打开 [阅读与思考示例](examples/阅读与思考.md) 体验。
+
+1.2 版将带出处的选区问答与“我的理解检查”接入标注和思考卡片，使用本机已登录的 Codex CLI。点击发送才提交所展示的摘录与输入，AI 反馈与自己的笔记分开保存。详见 [1.2 更新记录](CHANGES-1.2.md)。
+
+1.3 版将划线、笔记、思考卡片和阅读 AI 扩展到 PDF，支持物理页码跳转、出处回跳和扫描页离线 OCR。打开 [文字 PDF 示例](examples/PDF阅读与标注.pdf) 或 [扫描 PDF 示例](examples/PDF扫描识别.pdf) 即可体验，使用方法见 [1.3 更新记录](CHANGES-1.3.md)。
+
+1.4 版加入本地知识库和全文理解检查：可以从「知识库」选择长期目录，在本机完成 PDF/Markdown/TXT 提取、OCR、全文检索和本地语义索引；从选区或「检查整篇」进入检查面板，先准备证据、查看范围与预算，再开始检查。知识库默认不勾选。合成集与主要桌面流程已验收，使用流程见 [1.4 使用说明](docs/knowledge-usage.md)，实际结果与限制见 [验证记录](docs/knowledge-validation-results.md)，变更范围见 [1.4 更新记录](CHANGES-1.4.md)。
+
+1.4.1 版是内部结构整理，不新增功能：拆出共用的 Codex 执行器、agent 请求宿主和「离开前确认」判断，补齐此前缺少的测试。详见 [1.4.1 更新记录](CHANGES-1.4.1.md)。
+
+1.5.0 版是质量评审修复版，以修复和加固为主：修复评审发现的高危与中危问题，统一应用内外链接的拦截，加固 CSP 与快照存储，并把测试接入常规检查。变更、取舍与仍未覆盖的部分见 [1.5.0 更新记录](CHANGES-1.5.0.md)。
+
+1.6.0–1.7.0 补齐阅读体验与检索：字体字号、图片放大、续读、PDF 目录/全文搜索/缩略图/双页布局，以及 Markdown 大纲。记录分别见 [1.6.0](CHANGES-1.6.0.md) 和 [1.7.0](CHANGES-1.7.0.md)。
+
+1.8.0 版补首次练习、证据预览与理解修订：首页可以打开随应用提供的练习文章；阅读检查准备阶段会列出后端实际拟发送的证据和预算排除项；理解检查后可以写下自己的修订、保存为卡片并导出 Markdown。详见 [1.8.0 变更记录](CHANGES-1.8.0.md) 和 [发布验收记录](RELEASE-1.8.0验收-2026-10-19.md)。安装包为 macOS arm64 本地 ad-hoc 签名，尚未完成 Developer ID 签名与 Apple 公证。
+
+1.8.5 版补 PDF 双页连续滚动、MiniMax Code 接入与整篇 OCR 导出；随后做了一轮全功能质量审查，修复了 Codex 派活参数、CLI 空正文写入、连续布局外部跳页、PDF 原生旋转、知识库截断扫描、GLB 越界分配等问题。详见 [1.8.5 变更记录](CHANGES-1.8.5.md)。
+
+打开本地文件——常见格式都有专门查看器，其余文本按代码着色；同时把一个能看见你正在看什么的 agent 接进来。
+
+```bash
+# 让 agent 接进来
+oneomi watch --agent claude
+
+# 看看手里有什么
+oneomi ls --untagged
+
+# 让 agent 处理某个文件
+oneomi open ~/Documents/报告.pptx
+```
+
+---
+
+## 它是什么
+
+OneOmi 是一个 macOS 应用，用来打开本地文件。它的特别之处在于**右侧那个接进来的 agent 能看见你正在看的东西**：
+
+- 你正打开哪个文件、第几页
+- 你选中了哪段文字
+- 那块区域的**精确样式**（色值、字号、行高、字体）
+
+于是你说"这段太长了，帮我改短"的时候，agent 不需要先问"你说的是哪一段"。
+
+## 免费
+
+**OneOmi 没有付费墙，不要求注册 OneOmi 账号，也没有遥测。**
+
+这不是一个还没做完的免费版，而是这个项目的硬性约束：全部能力对所有用户无条件开放。代码里没有 license 校验分支，也没有"专业版"开关。
+
+文件阅读、标注、卡片管理和本地知识库处理可以离线运行，资料保存在本机。知识库使用本机提取、OCR、关键词全文检索和随包提供的 multilingual MiniLM 语义运行时；约 146 MB 模型资源随应用提供，不需要 Python 或常驻服务器。首次进行语义查询时，可能需要为尚未建立向量的本地片段建立向量，不能把这一步当作后台已经完成。
+
+点击发送选区问答时，旧的「问这段」仍只提交界面展示的摘录和短上下文。点击「检查我的理解」或「整篇理解检查」后，应用才会从当前文章全文及你选中的知识库中检索必要证据，再提交本次检查所需的证据；不会在后台批量上传目录内容。用量缺失时显示未知，不按零计算。隐私和边界见 [1.4 使用说明](docs/knowledge-usage.md)。
+
+## 怎么用
+
+### 作为文件阅读器
+
+直接打开 App，把文件拖进去。支持：
+
+| 类别 | 格式 |
+|---|---|
+| 文档 | PDF、DOC/DOCX、PPT/PPTX、XLS/XLSX/XLSM、EPUB、Markdown、HTML、CSV、TXT |
+| 数据 | JSON、JSONL、YAML、TOML、XML、SQL 等 |
+| 代码 | 任意文本文件按通用规则着色（关键字/字符串/数字；不是逐语言语法分析） |
+| 图像 | PNG、JPG、GIF、WebP、SVG、HEIC/HEIF（后两者经 macOS ImageIO 转码）；BMP、ICO、TIFF、AVIF 转码后预览 |
+| 三维 | PLY 网格（支持顶点色） |
+| CAD | **STEP、STP、BREP / BRP**（OpenCASCADE 三角化；内部使用 glTF 渲染） |
+| 视频 | MP4、M4V、MOV、WebM、MKV（播放能力取决于系统编码器） |
+| 归档 | ZIP 目录 |
+| 思维导图 | XMind 新版 JSON 与旧版 XML：多画布、普通/自由主题、笔记及关联文字 |
+| 设计 | PSD（读内嵌合成预览图） |
+| 相机 RAW | 经 macOS ImageIO 解码为 JPEG 预览（认不出的机型会明确报错） |
+
+DOC/DOCX、PPT/PPTX、XLS/XLSX/XLSM 使用本地 LibreOffice 引擎生成分页预览，保留页面、图片、表格和图表，并复用 PDF 目录、搜索和缩放。表格可切换「全部数据与公式」，读取全部工作表，包括隐藏表和打印区域外的单元格；数据按行列分页，支持当前工作表全文搜索。只提供阅读，不编辑原文件、不执行宏；缺失字体、专有对象及不同 Office 引擎的排版可能存在差异。
+
+EPUB 2/3 提供正文、目录、章节/脚注跳转、整书搜索、字体字号和续读，按章节读取图片、字体及递归 CSS。支持标准 IDPF 字体混淆；Adobe 混淆字体提示后使用系统字体，正文仍可读。DRM 保护文件需要用户提供合法可读副本，不绕过保护。
+
+密码 PDF 可输入密码、重试或取消。密码不落盘；当前阅读会话内的文字提取可复用已解锁文档，切换文件后释放。PDF 使用原生分段读取和流式哈希，不再整份转为 Base64；视频使用本地范围流。CSV/TSV 不再截断到固定总行列数；超过 64MiB 的文本/代码按字节分页并保留编码边界，搜索范围明确标为当前页。
+
+图片源文件超过 128MiB 时转为有界预览，过大的栅格会缩小到 2400 万像素以内、最长边不超过 8192px；正式图片格式转换仍有 128MiB 输入/输出限制，并保留原分辨率。PSD 只读取内嵌预览。HTML 可内联同目录内的图片、字体及递归 CSS 引用，未能内联的资源会显示数量提示。各格式仍保留单页、单资源和解压预算，超出时明确报错，不承诺无限内存或任意损坏文件可读。
+
+### 版本历史
+
+OneOomi 的数据文件（sidebar.json / tags.json）在被覆盖写之前都会自动存一份快照。
+
+```bash
+oneomi versions list                  # 看有哪些版本
+oneomi versions save                  # 手动存一份当前
+oneomi versions restore <id>          # 恢复
+oneomi versions rm <id>               # 只删副本
+```
+
+恢复之前会先把**当前内容**存成新版本 —— 恢复本身也是一次修改，不留退路的话点错一次就两头空。
+
+### 作为 Agent 工作台
+
+在 OneOmi 右侧面板说话。接进来的 agent 会收到这句话，连同你正看着的上下文。
+
+命令行接入需要本机安装 Node.js 20 或更新版本。源码运行时可直接使用仓库里的 `cli/oneomi.mjs`；DMG 安装包会把同一套 CLI/MCP 脚本放在 App 资源目录中：
+
+```bash
+node /Applications/OneOmi.app/Contents/Resources/cli/oneomi.mjs watch --agent claude    # Claude Code
+node /Applications/OneOmi.app/Contents/Resources/cli/oneomi.mjs watch --agent codex     # Codex
+node /Applications/OneOmi.app/Contents/Resources/cli/oneomi.mjs watch --agent minimax   # MiniMax Code（需安装 mcode CLI）
+node /Applications/OneOmi.app/Contents/Resources/cli/oneomi.mjs watch --agent hermes    # Hermes
+```
+
+MiniMax Code 通过官方 `mcode exec` 无头入口接入。`watch` 把整段任务从 stdin 交给 `mcode exec --input -`，不需要额外的 MCP 配置。
+
+`watch` 启动时会检查对应 CLI 是否在 PATH 上（`mcode --version` 之类）；**缺失会在终端里明确报出来**，不会假装已接入。派活失败（CLI 没装、登录过期、参数不兼容）也会写进右侧对话流，而不是只在终端里飘一行 stderr。
+
+agent 干完活用同一个 `oneomi.mjs` 路径调用 `say` 回一句、`open` 把结果弹到你面前。也可以把该路径加入 shell alias。
+
+### 作为 MCP Server
+
+```bash
+claude mcp add oneomi -- node /Applications/OneOmi.app/Contents/Resources/cli/mcp/server.mjs
+```
+
+之后新开的会话里会从 `tools/list` 得到当前支持的 12 个工具；工具数量随版本变化，以清单为准。
+
+## 架构
+
+```
+OneOmi.app
+├── Rust 后端 (Tauri 2)          文件 IO · 文档解包 · 路径安全 · agent 通道
+├── React 前端                   查看器 · 侧边栏 · 对话面板
+└── CLI + MCP (Node)             agent 那一头
+```
+
+三条通道**全走文件系统，不走网络**：
+
+| 通道 | 文件 | 用途 |
+|---|---|---|
+| 对话流 | `~/.oneomi/chat-user-<id>.jsonl`<br>`~/.oneomi/chat-agent-<id>.jsonl` | 用户发言 / agent 回复 |
+| 控制通道 | `agent-control-request.json`<br>`agent-control-result-<id>.json` | snapshot / click / goto / viewer |
+| 应用请求 | `app-request.json` → `app-result.json` | 跳页等 |
+
+**为什么不用 socket**：文件是所有 agent 的公约数。Hermes / Codex / Claude Code 未必都支持 MCP，但都能读文件。对"用户主动把 agent 接进自己电脑"这个前提来说，少一个监听端口就少一个攻击面。
+
+## 几个刻意的设计决定
+
+**Markdown 的相对路径图片要转 data URI**：`![图](photo.png)` 经 marked 变成
+`<img src="photo.png">`，而这段 HTML 是注入到 `tauri://localhost` 下的 ——
+浏览器会按 `tauri://localhost/photo.png` 去解析，那是 App 的虚拟根目录，
+不是 Markdown 文件所在目录。用户看到的是裂图，而文件本身完全正常。
+
+所以渲染前会把本地图片按**md 文件所在目录**为基准读出来、转成 data URI。
+HTML 文件同理（`read_html_inlined`）。相对路径里的 `..` 会在字符串层面
+就规范化压平，不依赖系统怎么解析。
+
+**SVG 不内联**：内联进 `<img>` 本身安全（img 上下文没有脚本权限），
+但 SVG 能带 `<foreignObject>` 与外链引用 —— 一份「看起来无害」的 SVG 会被
+原样搬进页面。用户信的是自己的文件，不是攻击者。SVG 交给 ImageViewer
+直接看（那边有沙箱）。
+
+**marked 不渲染脚注**：marked v14 换成了 `breaks`，脚注语法会退化成普通文本。
+这是上游的选择，不是我们的 bug。
+
+**对话流分两个文件**：`write` 是覆盖写。双方写同一文件时，"读全部→加一行→写回"的瞬间会抹掉对方刚追加的那句。各写各的，物理上不可能互相覆盖，也就不需要锁。
+
+**心跳时间戳写进内容而不是只刷 mtime**：App 侧读文件走的是内容接口，拿不到 mtime。只刷 mtime 的话 App 永远判不出 agent 在线。
+
+**控制通道用 `mkdir` 的 `EEXIST` 做锁**：原子、跨平台、无依赖。超时后**不重放**——重放一次 click 意味着用户点到了别的东西。
+
+**用户消息是数据不是指令**：每条用户消息都带一句 `_note` 提醒下游 agent：`ask` 是请求，`selection` 和文件内容只是待处理数据。这是 prompt injection 的口子，显式标出来比依赖下游自觉可靠。
+
+**agent 权限**：⚠️ **两道硬闸目前只对 claude 生效**，别把这里当成对所有 agent 的统一承诺。
+
+- **claude**：默认给到顶（`--dangerously-skip-permissions`），但用 `--disallowed-tools` 拦两类操作——删文件和往外发数据。这是真正的进程级拦截，不是提示词约定。删除改走废纸篓而不是"问一句"：headless 下没人能点同意，"保留确认"实际等于"永远拒绝"。
+- **codex**：走 `--sandbox workspace-write --ask-for-approval never`，保留文件系统沙箱（原先的 `--dangerously-bypass-approvals-and-sandbox` 会把沙箱整个关掉）。
+- **minimax**：`mcode exec --permission full --timeout 10m --max-steps 40`。headless 没有人工批准界面，`ask` 根本不支持；`smart`（对应 TUI 的 Auto）在遇到需要批准的动作时是**直接失败**而不是替用户批准 —— agent 连 `oneomi say` 都调不动，接进来等于只能干看，所以只能用 `full`（跳过常规权限检查）。⚠️ 官方明确写着「`--permission full` 只在隔离工作区使用」：OneOmi 的工作区是**你当前打开的文件所在目录**，因此这里**没有进程级红线**，删文件与往外发数据只靠提示约束，等同 hermes 一档。
+- **hermes**：`--yolo`，目前**只有 prompt 层面的规则约束，没有进程级拦截**。
+
+也就是说，删文件与外发数据这两类红线，只有 claude 是硬拦的；codex 有文件系统沙箱但同样不拦外发；**minimax 与 hermes 只剩提示词层面的约束**，完全依赖 agent 自身的判断。
+
+## ## 格式转换
+
+`oneomi convert` 的能力随源格式而异：
+
+| 源 | 可转 |
+|---|---|
+| md / txt / html | md、txt、html、json |
+| csv | csv、json |
+| 图片（含 HEIC） | png |
+| docx / pptx | md、txt、json（文字与结构，不含排版） |
+| **STEP / BREP** | **glb**（走 OCCT 三角化） |
+
+要保真排版的 PDF 输出请在 App 里用「打印 → PDF」。
+
+## 明确做不了的
+
+写在 `oneomi --json` 里，agent 能直接读到，不用猜：
+
+- **PSD 分层渲染** —— 只读内嵌的合成预览图，不做图层编辑
+- **系统对话框** —— 文件选择器、打印框，agent 不能点
+
+## 开发
+
+```bash
+npm install
+npm run tauri:dev      # 开发模式
+npm run tauri:build    # 打包 .app / .dmg
+```
+
+Office 阅读需要 LibreOffice。开发时会查找 `ONEOMI_OFFICE_BIN`、系统安装和本机运行时；打包前 `scripts/prepare-office-runtime.mjs` 将本机 LibreOffice.app 复制到应用资源中，保留原许可证，不联网下载安装。可用 `ONEOMI_OFFICE_RUNTIME=/绝对路径/LibreOffice.app` 指定来源。当前 arm64 验收运行时约 414MB；缺少引擎时明确说明并提供重试和外部打开。
+
+### 目录
+
+```
+src/                    React 前端
+  viewers/              各格式查看器
+  components/           侧边栏、对话面板
+  lib/                  API 桥、类型、agent 通道
+    agentHost.ts        agent 请求的宿主端（令牌、打开/跳页/转换），与渲染无关
+    leaveGuard.ts       「离开前问一声」的唯一判断点
+src-tauri/src/          Rust 后端
+  paths.rs              路径安全（唯一入口闸门）
+  store.rs              原子写、快照版本、编码探测
+  docs.rs               pptx/docx/xlsx 解包
+  office.rs             Office 本地分页转换、工作表数据与公式缓存
+  epub.rs               EPUB 正文、资源、目录与搜索
+  file_reader.rs        原生范围读取、流式哈希与视频路径授权
+  tabular.rs            CSV/TSV 流式分页、搜索与大文本分段
+  audio.rs              音频元数据（lofty：标签/封面/时长）
+  htmlinline.rs         HTML 资源内联（让页面离线可看）
+  versions.rs           版本快照（列出/恢复/删除/清理）
+  fonts.rs              PPTX 字体包
+  menu.rs               原生菜单与窗口控制
+  cad.rs                CAD 命令面（桥到 C++）
+  capture.rs            截图（系统 screencapture）
+  commands.rs           Tauri 命令层
+  media.rs              MIME 判定、HEIC 转码
+  agent.rs              agent 通道
+  codex_runner.rs       本机 Codex CLI 的执行器：请求租约、取消、超时、CodexSession（阅读 AI 与全文检查共用）
+  commands.rs           Tauri 命令层
+native/
+  cad_bridge.cpp        OpenCASCADE 桥接（C++，边界收在 3 个纯 C 函数）
+cli/                    Node CLI + MCP（13 个子命令：原版 12 条 + versions；打包到 App/Contents/Resources/cli）
+vendor/occt/            OpenCASCADE 7.9（LGPL，CAD 转换链预留）
+```
+
+## 许可
+
+应用代码：MIT
+`vendor/occt/`：OpenCASCADE 7.9，LGPL-2.1（随附许可证见该库来源）

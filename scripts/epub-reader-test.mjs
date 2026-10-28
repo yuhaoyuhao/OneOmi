@@ -1,0 +1,233 @@
+// EPUB reader contract and viewer regression checks.
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import ts from "typescript";
+import React, { act } from "react";
+import { JSDOM } from "jsdom";
+import { strToU8, unzipSync, zipSync } from "fflate";
+
+const require = createRequire(import.meta.url);
+const root = join(fileURLToPath(new URL("..", import.meta.url)));
+const tempRoot = mkdtempSync(join(tmpdir(), "oneomi-epub-reader-"));
+const text = (bytes) => new TextDecoder().decode(bytes);
+const fixtureBytes = (entries) => zipSync(Object.fromEntries(Object.entries(entries).map(([name, value]) => [name, typeof value === "string" ? strToU8(value) : value])));
+const coverBytes = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]);
+const fontBytes = Uint8Array.from([0x77, 0x4f, 0x46, 0x32, 1, 2, 3, 4]);
+
+const epub3Entries = {
+  mimetype: "application/epub+zip",
+  "META-INF/container.xml": `<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+  "OEBPS/package.opf": `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Fixture Three</dc:title><dc:creator>Reader Test</dc:creator><meta property="rendition:layout">reflowable</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="cover" href="Images/cover.png" media-type="image/png" properties="cover-image"/><item id="style" href="Styles/base.css" media-type="text/css"/><item id="chapter-b" href="Text/chapter-b.xhtml" media-type="application/xhtml+xml"/><item id="chapter-a" href="Text/chapter-a.xhtml" media-type="application/xhtml+xml"/><item id="font" href="Fonts/test.woff2" media-type="font/woff2"/></manifest><spine><itemref idref="chapter-b"/><itemref idref="chapter-a"/></spine></package>`,
+  "OEBPS/nav.xhtml": `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="Text/chapter-b.xhtml#start-b">第二章</a><ol><li><a href="Text/chapter-a.xhtml#fn1">脚注回链</a></li></ol></li></ol></nav><nav epub:type="landmarks"><ol><li><a href="Text/chapter-a.xhtml">正文</a></li></ol></nav></body></html>`,
+  "OEBPS/Styles/base.css": `@import "nested/theme.css"; @font-face{font-family:Fixture;src:url("../Fonts/test.woff2")} body{background:url("../Images/cover.png");}`,
+  "OEBPS/Styles/nested/theme.css": ".nested{background-image:url('../../Images/cover.png');}",
+  "OEBPS/Text/chapter-b.xhtml": `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" href="../Styles/base.css"/></head><body><h1 id="start-b">第二章</h1><p>spine second first and nested image.</p><p><a href="#fn-b">脚注</a></p><ol><li id="fn-b">脚注正文</li></ol><img src="../Images/cover.png"/><script>window.bad=true</script><a href="https://example.test/">外链</a></body></html>`,
+  "OEBPS/Text/chapter-a.xhtml": `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><style>.local{background:url('../Images/cover.png')}</style></head><body><h1>第一章</h1><p>spine second chapter with searchable needle.</p><p><a href="#fn1">脚注</a></p><p id="fn1">脚注一</p></body></html>`,
+  "OEBPS/Images/cover.png": coverBytes,
+  "OEBPS/Fonts/test.woff2": fontBytes,
+};
+
+const epub2Entries = {
+  mimetype: "application/epub+zip",
+  "META-INF/container.xml": `<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+  "OPS/content.opf": `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Fixture Two</dc:title><dc:creator>Legacy Reader</dc:creator><meta name="cover" content="cover-image"/><meta name="fixed-layout" content="true"/></metadata><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="cover-image" href="images/cover.png" media-type="image/png"/><item id="one" href="text/one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="text/two.xhtml" media-type="application/xhtml+xml"/></manifest><spine toc="ncx"><itemref idref="two"/><itemref idref="one"/></spine></package>`,
+  "OPS/toc.ncx": `<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap><navPoint id="n2"><navLabel><text>第二页</text></navLabel><content src="text/two.xhtml"/><navPoint id="n2a"><navLabel><text>第二页脚注</text></navLabel><content src="text/one.xhtml#note"/></navPoint></navPoint></navMap></ncx>`,
+  "OPS/text/two.xhtml": "<html><body><h1>第二页</h1><p>Legacy first.</p></body></html>",
+  "OPS/text/one.xhtml": "<html><body><h1>第一页</h1><p id=\"note\">Legacy second.</p></body></html>",
+  "OPS/images/cover.png": coverBytes,
+};
+
+const epub3Path = join(tempRoot, "fixture-3.epub");
+const epub2Path = join(tempRoot, "fixture-2.epub");
+writeFileSync(epub3Path, fixtureBytes(epub3Entries));
+writeFileSync(epub2Path, fixtureBytes(epub2Entries));
+
+const backendSource = readFileSync(join(root, "src-tauri/src/epub.rs"), "utf8");
+assert.match(backendSource, /pub async fn epub_open/);
+assert.match(backendSource, /pub async fn epub_chapter/);
+assert.match(backendSource, /pub async fn epub_search/);
+assert.match(backendSource, /ZipArchive<File>/);
+assert.match(backendSource, /quick_xml::events/);
+assert(!backendSource.includes("MAX_EPUB_BYTES"), "total archive size must not reject bounded chapter reads");
+assert.match(backendSource, /MAX_CURRENT_CHAPTER_EXPANSION/);
+assert(!backendSource.includes("fs::read("), "EPUB backend must not whole-read a package");
+assert.match(backendSource, /DRM|加密保护/);
+console.log("✓ Rust EPUB contract declares bounded ZipArchive reads, quick-xml parsing, DRM refusal and three commands");
+
+const unzipped3 = unzipSync(fixtureBytes(epub3Entries));
+assert.deepEqual(Object.keys(unzipped3).filter((name) => /chapter-[ab]\.xhtml$/.test(name)), ["OEBPS/Text/chapter-b.xhtml", "OEBPS/Text/chapter-a.xhtml"], "fixture spine uses a deliberate non-alphabetical reading order");
+assert.match(text(unzipped3["OEBPS/Styles/base.css"]), /@import/);
+assert.match(text(unzipped3["OEBPS/Styles/nested/theme.css"]), /\.nested/);
+assert.equal(unzipped3["OEBPS/Images/cover.png"][0], 137);
+assert.equal(unzipped3["OEBPS/Fonts/test.woff2"][0], 0x77);
+assert.match(text(unzipped3["OEBPS/nav.xhtml"]), /脚注回链/);
+console.log("✓ EPUB3 fixture covers spine order, nested CSS/font/image references, multi-level TOC and footnote anchors");
+
+const unzipped2 = unzipSync(fixtureBytes(epub2Entries));
+assert.match(text(unzipped2["OPS/toc.ncx"]), /navPoint/);
+assert.match(text(unzipped2["OPS/toc.ncx"]), /第二页脚注/);
+console.log("✓ EPUB2 fixture covers NCX fallback, nested navPoint and fixed-layout metadata");
+
+const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://oneomi.test/" });
+for (const key of ["window", "document", "navigator", "HTMLElement", "Node", "CSS", "localStorage"]) Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
+if (!dom.window.requestAnimationFrame) dom.window.requestAnimationFrame = (callback) => setTimeout(callback, 0);
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+const books = {
+  [epub3Path]: {
+    title: "Fixture Three", author: "Reader Test", fixedLayout: false, coverHref: "data:image/png;base64,AA==",
+    chapters: [{ id: "chapter-b", title: "第二章", href: "OEBPS/Text/chapter-b.xhtml" }, { id: "chapter-a", title: "第一章", href: "OEBPS/Text/chapter-a.xhtml" }],
+    toc: [{ title: "第二章", href: "OEBPS/Text/chapter-b.xhtml#start-b", children: [{ title: "脚注回链", href: "OEBPS/Text/chapter-a.xhtml#fn1", children: [] }] }],
+  },
+  [epub2Path]: {
+    title: "Fixture Two", author: "Legacy Reader", fixedLayout: true,
+    chapters: [{ id: "two", title: "第二页", href: "OPS/text/two.xhtml" }, { id: "one", title: "第一页", href: "OPS/text/one.xhtml" }],
+    toc: [{ title: "第二页", href: "OPS/text/two.xhtml", children: [{ title: "第二页脚注", href: "OPS/text/one.xhtml#note", children: [] }] }],
+  },
+};
+const chapterHtml = {
+  "OEBPS/Text/chapter-b.xhtml": "<html><head><style>@font-face{font-family:Fixture;src:url(data:font/woff2;base64,d29mZg==)} body{background-image:url(data:image/png;base64,iVBORw0KGgo=)}</style></head><body><h1 id=\"start-b\">第二章</h1><math><mi>x</mi></math><p>正文 B</p><img src=\"data:image/png;base64,iVBORw0KGgo=\" srcset=\"https://remote.test/a.png 1x, data:image/png;base64,iVBORw0KGgo= 2x\"/><a data-epub-href=\"OEBPS/Text/chapter-a.xhtml#fn1\" href=\"#fn1\">脚注</a><script>window.bad=true</script><img src=\"https://remote.test/blocked.png\"/></body></html>",
+  "OEBPS/Text/chapter-a.xhtml": "<html><body><h1 id=\"fn1\">第一章</h1><p>searchable needle</p></body></html>",
+  "OPS/text/two.xhtml": "<html><body><h1>第二页</h1><p>正文 2</p></body></html>",
+  "OPS/text/one.xhtml": "<html><body><p id=\"note\">脚注 1</p></body></html>",
+};
+const calls = [];
+let openSerial = 0;
+let invoke = async (command, args) => {
+  calls.push({ command, args });
+  if (command === "epub_open") {
+    const serial = ++openSerial;
+    await new Promise((resolve) => setTimeout(resolve, args.path === epub3Path ? 24 : 2));
+    if (serial !== openSerial && args.path === epub3Path) return books[args.path];
+    return books[args.path];
+  }
+  if (command === "epub_chapter") return { html: chapterHtml[args.href] ?? "<html><body>empty</body></html>", href: args.href, skipped: 0 };
+  if (command === "epub_search") return { hits: [{ chapter: 2, href: "OEBPS/Text/chapter-a.xhtml#fn1", title: "第一章", excerpt: "searchable needle" }], truncated: false };
+  if (command === "open_url") return undefined;
+  throw new Error(`unexpected invoke ${command}`);
+};
+
+const purifier = require("dompurify");
+function compileViewer() {
+  const sourcePath = join(root, "src/viewers/EpubViewer.tsx");
+  const compiled = ts.transpileModule(readFileSync(sourcePath, "utf8"), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true }, fileName: sourcePath }).outputText;
+  const module = { exports: {} };
+  const nativeRequire = createRequire(import.meta.url);
+  const stubs = { "@tauri-apps/api/core": { invoke: (...args) => invoke(...args) }, dompurify: purifier, react: nativeRequire("react"), "react/jsx-runtime": nativeRequire("react/jsx-runtime") };
+  new Function("require", "module", "exports", compiled)((name) => stubs[name] ?? nativeRequire(name), module, module.exports);
+  return module.exports.EpubViewer;
+}
+
+const EpubViewer = compileViewer();
+const host = document.createElement("div");
+document.body.append(host);
+const rootView = (await import("react-dom/client")).createRoot(host);
+async function render(props) {
+  await act(async () => { rootView.render(React.createElement(EpubViewer, props)); });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 35)); });
+}
+
+await render({ path: epub3Path, onPageCount: (value) => calls.push({ command: "pageCount", value }), onPageChange: (value) => calls.push({ command: "pageChange", value }) });
+assert(host.textContent.includes("Fixture Three"));
+assert(host.textContent.includes("第二章"));
+assert.equal(host.querySelector("iframe")?.getAttribute("sandbox"), "allow-scripts allow-modals");
+assert(!host.querySelector("iframe")?.getAttribute("sandbox")?.includes("allow-same-origin"));
+const srcdoc = host.querySelector("iframe")?.getAttribute("srcdoc") ?? "";
+assert(srcdoc.includes("data-epub-href"));
+assert(srcdoc.includes("<style>"), "EPUB style element must survive the EPUB-specific sanitizer");
+assert(srcdoc.includes("<math>"), "MathML must survive the EPUB-specific sanitizer");
+assert.equal((srcdoc.match(/<script/g) ?? []).length, 1, "only the trusted bundled bridge may enter the frame");
+assert(!srcdoc.includes("window.bad"));
+assert.match(srcdoc, /script-src http:\/\/oneomi.test\/epub-frame.js;/);
+assert(!srcdoc.includes("remote.test"));
+assert.match(srcdoc, /style-src ['"]unsafe-inline['"] data:/);
+const frameDom = new JSDOM(`<html><head>${srcdoc}</head></html>`, { url: "http://oneomi.test/epub" });
+const frameDocument = frameDom.window.document;
+assert(frameDocument.querySelector("style")?.sheet, "sanitized EPUB CSS must parse into a stylesheet");
+const cssRules = [...(frameDocument.querySelector("style")?.sheet?.cssRules ?? [])].map((rule) => rule.cssText).join("\n");
+assert(cssRules.includes("font-face"));
+assert(cssRules.includes("data:image/png"));
+assert(frameDom.window.getComputedStyle(frameDocument.body).backgroundImage.includes("data:image/png"), "parsed EPUB CSS must reach computed style");
+assert(frameDocument.querySelector("math mi")?.textContent === "x");
+assert.equal(frameDocument.querySelectorAll("link").length, 0, "remote stylesheet links must not enter the iframe");
+assert(calls.some((entry) => entry.command === "epub_open"));
+assert(calls.some((entry) => entry.command === "epub_chapter"));
+console.log("✓ EpubViewer uses an opaque-origin sandbox and permits only its bundled bridge, not publication scripts");
+
+const frame = host.querySelector("iframe");
+const outgoing = [];
+frame.contentWindow.postMessage = (message) => outgoing.push(message);
+await act(async () => { frame.dispatchEvent(new dom.window.Event("load")); });
+const init = outgoing.find((message) => message.type === "oneomi-epub-init");
+assert(init?.token);
+const isolated = new JSDOM(srcdoc, { url: "http://oneomi.test/epub", runScripts: "outside-only", pretendToBeVisual: true });
+const bridgeMessages = [];
+isolated.window.postMessage = (message) => bridgeMessages.push(message);
+isolated.window.eval(readFileSync(join(root, "public/epub-frame.js"), "utf8"));
+isolated.window.dispatchEvent(new isolated.window.MessageEvent("message", { source: isolated.window, data: init }));
+const footnote = isolated.window.document.querySelector("a[data-epub-href]");
+assert(footnote);
+await act(async () => {
+  const followedDefault = footnote.dispatchEvent(new isolated.window.MouseEvent("click", { bubbles: true, cancelable: true }));
+  assert.equal(followedDefault, false, "chapter links must prevent native iframe navigation");
+  const link = bridgeMessages.find((message) => message.type === "oneomi-epub-link");
+  assert(link);
+  window.dispatchEvent(new dom.window.MessageEvent("message", { source: frame.contentWindow, data: { ...link, token: "forged" } }));
+  assert(!calls.some((entry) => entry.command === "epub_chapter" && entry.args.href === "OEBPS/Text/chapter-a.xhtml"));
+  window.dispatchEvent(new dom.window.MessageEvent("message", { source: window, data: link }));
+  assert(!calls.some((entry) => entry.command === "epub_chapter" && entry.args.href === "OEBPS/Text/chapter-a.xhtml"));
+  window.dispatchEvent(new dom.window.MessageEvent("message", { source: frame.contentWindow, data: link }));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+});
+assert(calls.some((entry) => entry.command === "epub_chapter" && entry.args.href === "OEBPS/Text/chapter-a.xhtml"));
+assert(host.textContent.includes("第一章"));
+console.log("✓ Trusted bridge prevents native navigation, validates source/token and opens the linked chapter");
+isolated.window.close();
+
+await act(async () => {
+  const previousButton = [...host.querySelectorAll("button")].find((button) => button.textContent === "上一章");
+  previousButton.click();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+});
+
+const nextButton = [...host.querySelectorAll("button")].find((button) => button.textContent === "下一章");
+assert(nextButton);
+await act(async () => { nextButton.click(); await new Promise((resolve) => setTimeout(resolve, 5)); });
+assert(host.textContent.includes("第一章"));
+assert(calls.some((entry) => entry.command === "pageChange" && entry.value === 2));
+
+const searchButton = [...host.querySelectorAll("button")].find((button) => button.textContent === "搜索");
+assert(searchButton);
+await act(async () => { searchButton.click(); });
+const searchInput = host.querySelector('input[aria-label="搜索整本 EPUB"]');
+assert(searchInput);
+const inputSetter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")?.set;
+await act(async () => {
+  inputSetter?.call(searchInput, "needle");
+  searchInput.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  searchInput.closest("form")?.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+  await Promise.resolve();
+});
+assert(host.textContent.includes("searchable needle"));
+assert(calls.some((entry) => entry.command === "epub_search"));
+console.log("✓ Viewer search returns chapter hits and keeps chapter navigation/read position callbacks alive");
+
+await render({ path: epub2Path });
+await act(async () => {
+  rootView.render(React.createElement(EpubViewer, { path: epub3Path }));
+  await Promise.resolve();
+  rootView.render(React.createElement(EpubViewer, { path: epub2Path }));
+  await new Promise((resolve) => setTimeout(resolve, 48));
+});
+assert(host.textContent.includes("Fixture Two"));
+assert(!host.textContent.includes("Fixture Three"));
+assert(host.textContent.includes("固定版式"));
+console.log("✓ Switching from a slow EPUB3 open to EPUB2 does not let the old book overwrite the new view");
+
+await act(async () => { rootView.unmount(); });
+rmSync(tempRoot, { recursive: true, force: true });
+console.log("EPUB reader regression checks passed");

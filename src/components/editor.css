@@ -1,0 +1,339 @@
+.text-editor {
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.editor-toolbar {
+  flex: 0 0 auto;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.editor-file-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.editor-mode-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-sunken);
+}
+
+.editor-tab,
+.editor-save,
+.editor-footer-action {
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: default;
+  font-size: 12px;
+}
+
+.editor-tab {
+  min-width: 42px;
+  padding: 3px 8px;
+  background: transparent;
+  color: var(--text-faint);
+}
+
+.editor-tab:hover { color: var(--text); background: var(--bg-hover); }
+.editor-tab.active { color: var(--text); background: var(--bg-raised); box-shadow: var(--shadow); }
+
+.editor-save {
+  height: 25px;
+  padding: 0 11px;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.editor-save:hover { filter: brightness(1.08); }
+.editor-save:disabled { opacity: 0.45; }
+
+.editor-encoding {
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.25px;
+}
+
+.editor-textarea {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  resize: none;
+  padding: 22px clamp(18px, 5vw, 72px);
+  border: 0;
+  outline: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.7;
+  tab-size: 2;
+  white-space: pre-wrap;
+  overflow: auto;
+}
+
+.editor-textarea::placeholder { color: var(--text-faint); }
+.editor-textarea:focus { box-shadow: inset 0 0 0 1px var(--accent-soft); }
+
+.editor-preview {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 24px clamp(18px, 6vw, 96px) 42px;
+}
+
+.editor-markdown {
+  max-width: 820px;
+  margin: 0 auto;
+  /* 🔴 字号/字体/行距由 settingsToCss 以 CSS 变量注入在 .editor-preview 上，
+   *    这里用 var 兜底，没有设置时（编辑态、非 Markdown）仍是原来的 14px。 */
+  font-size: var(--reader-font-size, 14px);
+  font-family: var(--reader-font-family, var(--sans));
+  line-height: var(--reader-line-height, 1.75);
+  overflow-wrap: anywhere;
+}
+
+/* 标题与正文同族同色，靠字号与字重拉开层级 —— 换字体后整篇才像一整篇 */
+.editor-markdown h1,
+.editor-markdown h2,
+.editor-markdown h3,
+.editor-markdown h4,
+.editor-markdown h5,
+.editor-markdown h6 {
+  font-family: var(--reader-font-family, var(--sans));
+}
+
+/* 代码块不跟着正文字体走：等宽是它的本分，被正文宋体覆盖就没法读了 */
+.editor-markdown code,
+.editor-markdown pre {
+  font-family: var(--mono);
+}
+
+/* 图片可点开：光标与悬停描边要给，否则用户不知道这里能点 */
+.editor-markdown img {
+  cursor: zoom-in;
+  transition: outline-color 0.12s ease, outline-width 0.12s ease;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+.editor-markdown img:hover {
+  outline-color: var(--accent);
+}
+
+.editor-markdown > :first-child { margin-top: 0; }
+.editor-markdown h1,
+.editor-markdown h2,
+.editor-markdown h3,
+.editor-markdown h4,
+.editor-markdown h5,
+.editor-markdown h6 {
+  margin: 1.3em 0 0.45em;
+  line-height: 1.3;
+  color: var(--text);
+}
+
+.editor-markdown h1 { font-size: 1.9em; }
+.editor-markdown h2 { font-size: 1.5em; }
+.editor-markdown h3 { font-size: 1.25em; }
+.editor-markdown p { margin: 0.7em 0; }
+.editor-markdown a { color: var(--accent); }
+.editor-markdown img,
+.editor-markdown video { max-width: 100%; border-radius: var(--radius-sm); }
+.editor-markdown blockquote {
+  margin: 1em 0;
+  padding: 0.2em 1em;
+  border-left: 3px solid var(--accent);
+  color: var(--text-dim);
+  background: var(--bg-sunken);
+}
+
+.editor-markdown code,
+.editor-plain-preview {
+  font-family: var(--mono);
+}
+
+.editor-markdown code {
+  padding: 0.12em 0.32em;
+  border-radius: 3px;
+  background: var(--bg-sunken);
+  font-size: 0.9em;
+}
+
+.editor-markdown pre {
+  max-width: 100%;
+  padding: 12px 14px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-sunken);
+}
+
+.editor-markdown pre code { padding: 0; background: transparent; }
+.editor-markdown table { width: 100%; border-collapse: collapse; margin: 1em 0; }
+.editor-markdown th,
+.editor-markdown td { padding: 6px 9px; border: 1px solid var(--border); text-align: left; }
+.editor-markdown th { background: var(--bg-sunken); }
+
+.editor-plain-preview {
+  max-width: 920px;
+  margin: 0 auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.editor-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-faint);
+}
+
+.editor-footer {
+  flex: 0 0 auto;
+  min-height: 29px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 12px;
+  border-top: 1px solid var(--border);
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.editor-dirty { color: var(--accent); }
+.editor-clean { color: var(--text-faint); }
+.editor-footer-action { padding: 2px 6px; border-color: var(--border); background: var(--bg-raised); color: var(--text-dim); }
+.editor-footer-action:hover { color: var(--text); background: var(--bg-hover); }
+.editor-footer-hint { color: var(--text-faint); }
+
+.editor-status {
+  flex: 0 0 auto;
+  padding: 7px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
+  background: color-mix(in srgb, var(--danger) 8%, var(--bg));
+  color: var(--danger);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.editor-preview-error { color: var(--danger); }
+
+/* ── 阅读设置面板 ──────────────────────────────────────────── */
+
+.editor-reader-settings-toggle {
+  padding: 3px 9px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text-dim);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.editor-reader-settings-toggle:hover { background: var(--bg-hover); color: var(--text); }
+.editor-reader-settings-toggle.is-on {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.editor-reader-settings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 22px;
+  align-items: center;
+  padding: 10px 16px;
+  background: var(--bg-sunken);
+  border-bottom: 1px solid var(--border);
+}
+
+.editor-reader-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.editor-reader-label { flex: none; }
+.editor-reader-row input[type="range"] { width: 132px; accent-color: var(--accent); }
+.editor-reader-value {
+  flex: none;
+  min-width: 44px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text);
+  text-align: right;
+}
+.editor-reader-font {
+  padding: 4px 8px;
+  min-width: 128px;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.editor-reader-reset {
+  padding: 4px 9px;
+  font-size: 12px;
+  color: var(--text-dim);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.editor-reader-reset:hover { background: var(--bg-hover); color: var(--text); }
+.editor-reader-error {
+  flex: 1 0 100%;
+  margin: 0;
+  font-size: 11px;
+  color: var(--danger);
+}
+
+/* ── 阅读进度条 ────────────────────────────────────────────── */
+
+.editor-progress {
+  position: relative;
+  flex: none;
+  height: 3px;
+  background: var(--bg-active);
+  overflow: hidden;
+}
+.editor-progress-bar {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.12s linear;
+}
+
+.editor-reader-note {
+  flex: 1 0 100%;
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-faint);
+}

@@ -1,0 +1,9 @@
+Quiet Harbor Crop Exchange
+
+The harbor cooperative calls its salinity warning line the 回潮阈值 (return-tide threshold). It is defined as the chloride concentration at which a seedling bed needs a fresh-water rinse within twenty-four hours. The threshold is a warning line, not a harvest guarantee.
+
+In English notes, the same rule is written as: The return-tide threshold marks required intervention; it does not predict crop yield. A bed below the threshold can still fail if the drainage channels are blocked.
+
+适用范围：这个阈值只适用于已经校准的浅床传感器，不能把深床读数直接当作浅床读数。没有排水沟的盐碱棚，即使读数低于阈值，也不属于“安全通过”。
+
+The 18-B plot illustrates the negative case. Its sensor stayed below the warning line, but a blocked drain left salt pooled below the sampling depth. The crop failed after three days. The committee kept the threshold as an intervention trigger and rejected the claim that it guarantees a good harvest.

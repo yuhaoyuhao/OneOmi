@@ -1,0 +1,344 @@
+/** 与 Rust 后端的唯一通道 —— 所有 invoke 都从这里走。 */
+
+import { invoke } from "@tauri-apps/api/core";
+import type { AgentName } from "./agentNames";
+import type { OfficePreview, OfficeEngineStatus } from "./officeTypes";
+import type {
+  ChatMessage, ControlRequest, ControlSnapshot, DirEntry, FileProbe, SidebarState, TagsState,
+} from "./types";
+import type { ReadingAiResponse, ReadingAiStatus, ReadingAiTask } from "./readingAiTypes";
+import type { PdfOcrResult } from "./pdfTypes";
+import type {
+  Document,
+  DocumentSummary,
+  ExtractionUpsert,
+  CheckResponse,
+  CheckTask,
+  CheckAssemblyPreview,
+  Library,
+  LibraryPreview,
+  RetrievalPacket,
+  RetrievalRequest,
+  SourceKind,
+} from "./knowledgeTypes";
+
+export interface AgentSetupStatus {
+  agentName: AgentName;
+  nodeAvailable: boolean;
+  nodeVersion: string | null;
+  nodeSupported: boolean;
+  cliAvailable: boolean;
+  cliPath: string | null;
+  command: string | null;
+  online: boolean;
+  info: unknown;
+  codexCliAvailable: boolean;
+  /** 当前 agentName 对应的 CLI 是否在 PATH 上（codexCliAvailable 只服务阅读 AI）。 */
+  agentCliAvailable: boolean;
+}
+
+export const api = {
+  probeFile: (path: string) => invoke<FileProbe>("probe_file", { path }),
+  listDir: (path: string) => invoke<{ path: string; entries: DirEntry[] }>("list_dir", { path }),
+  listDirDeep: (path: string, maxDepth?: number, maxFiles?: number) =>
+    invoke<{ root: string; files: DirEntry[]; dirs: string[]; truncated: boolean }>(
+      "list_dir_deep", { path, maxDepth, maxFiles },
+    ),
+
+  readTextFile: (path: string) =>
+    invoke<{ path: string; size: number; lines: number; text: string }>("read_text_file", { path }),
+  saveTextFile: (
+    path: string,
+    content: string,
+    expectedOriginal: string | null,
+    createNew = false,
+  ) => invoke<{
+    path: string;
+    bytes: number;
+    fingerprint: string;
+    snapshot: string | null;
+  }>("save_text_file", { path, content, expectedOriginal, createNew }),
+  readBinaryFile: (path: string) =>
+    invoke<{ path: string; size: number; base64: string }>("read_binary_file", { path }),
+  openFileReader: (path: string) => invoke<{ id: string; size: number; fingerprint: string }>("open_file_reader", { path }),
+  readFileChunk: (id: string, offset: number, length: number) => invoke<ArrayBuffer>("read_file_chunk", { id, offset, length }),
+  hashFileReader: (id: string) => invoke<string>("hash_file_reader", { id }),
+  closeFileReader: (id: string) => invoke<void>("close_file_reader", { id }),
+  prepareMediaStream: (path: string) => invoke<string>("prepare_media_stream", { path }),
+  prepareOffice: (path: string, requestId: string) => invoke<OfficePreview>("office_prepare", { path, requestId }),
+  cancelOffice: (requestId: string) => invoke<void>("office_cancel", { requestId }),
+  officeEngineStatus: () => invoke<OfficeEngineStatus>("office_engine_status"),
+  epubOpen: (path: string) => invoke<any>("epub_open", { path }),
+  epubChapter: (path: string, href: string) => invoke<{ html: string; href: string; skipped: number }>("epub_chapter", { path, href }),
+  epubSearch: (path: string, query: string) => invoke<any>("epub_search", { path, query }),
+  tablePage: (path: string, startRow: number, rowCount = 200, startCol = 0, colCount = 40, delimiter?: string) =>
+    invoke<any>("table_page", { path, startRow, rowCount, startCol, colCount, delimiter }),
+  textPage: (path: string, offset: number, maxBytes = 256 * 1024) => invoke<any>("text_page", { path, offset, maxBytes }),
+  tableSearch: (path: string, query: string, delimiter?: string) => invoke<any>("table_search", { path, query, delimiter }),
+  readImage: (path: string) =>
+    invoke<{ path: string; dataUri: string; width: number; height: number }>("read_image", { path }),
+  readHeicPreview: (path: string, quality?: number) =>
+    invoke<{ path: string; dataUri: string; width: number; height: number }>(
+      "read_heic_preview", { path, quality },
+    ),
+
+  extractDocument: (path: string) => invoke<any>("extract_document", { path }),
+  extractDocumentMedia: (path: string, limit?: number) =>
+    invoke<{ media: Array<{ name: string; mime: string; dataUri: string }> }>(
+      "extract_document_media", { path, limit },
+    ),
+
+  readAppData: (name: string) =>
+    invoke<{ name: string; content: string | null; fingerprint?: string; exists: boolean }>(
+      "read_app_data", { name },
+    ),
+  writeAppData: (name: string, content: string, expectedFingerprint?: string | null) =>
+    invoke<{ name: string; bytes: number; fingerprint: string; snapshot: string | null }>(
+      "write_app_data", { name, content, expectedFingerprint },
+    ),
+  listSnapshots: (name: string) => invoke<{ snapshots: any[] }>("list_snapshots", { name }),
+  readSnapshot: (name: string, id: string) =>
+    invoke<{ content: string }>("read_snapshot", { name, id }),
+
+  // ── CAD：走 OCCT 三角化，输出 glTF 交给 three.js ──
+  probeCad: (path: string, quality?: string) =>
+    invoke<any>("probe_cad", { path, quality }),
+  convertCad: (path: string, quality?: string) =>
+    invoke<{ gltf: string; bin: string; cached: boolean; info: any }>("convert_cad", { path, quality }),
+  cadSupported: (path: string) =>
+    invoke<{ supported: boolean }>("cad_supported", { path }),
+  cadQualityPresets: () => invoke<Array<{ id: string; label: string; note: string }>>("cad_quality_presets"),
+
+  writeOutput: (path: string, base64Data: string) =>
+    invoke<{ path: string; bytes: number }>("write_output", { path, base64Data }),
+  extractViewText: (path: string) => invoke<any>("extract_view_text", { path }),
+
+  readPsdPreview: (path: string) =>
+    invoke<{ path: string; dataUri: string; width: number; height: number; note: string }>(
+      "read_psd_preview", { path },
+    ),
+
+  captureWindow: (out: string | null) =>
+    invoke<{ image: string; width: number; height: number; bytes: number }>("capture_window", { out }),
+
+  // ── HTML 内联 ──
+  readHtmlInlined: (path: string) =>
+    invoke<{ html: string; inlined: number; skipped: number; bytes: number }>(
+      "read_html_inlined", { path },
+    ),
+
+  // ── 图像转换 / HEIC 编码 / RAW ──
+  convertImage: (path: string, format: string, quality?: number) =>
+    invoke<{ dataUri: string; width: number; height: number; bytes: number }>(
+      "convert_image", { path, format, quality },
+    ),
+  toHeic: (path: string, quality?: number) =>
+    invoke<{ dataUri: string; width: number; height: number; bytes: number }>(
+      "to_heic", { path, quality },
+    ),
+  readRawPreview: (path: string) =>
+    invoke<{ dataUri: string; width: number; height: number; bytes: number }>(
+      "read_raw_preview", { path },
+    ),
+
+  // ── 菜单 / 窗口 ──
+  installMenu: (hasDoc: boolean) => invoke<void>("install_menu", { hasDoc }),
+  updateMenu: (hasDoc: boolean, name?: string) =>
+    invoke<any>("update_menu", { hasDoc, name }),
+  focusApp: () => invoke<void>("focus_app"),
+  setTheme: (dark: boolean | null) => invoke<void>("set_theme", { dark }),
+
+  // ── 版本快照 ──
+  listVersions: (name: string) => invoke<{ versions: any[] }>("list_versions", { name }),
+  readVersion: (name: string, id: string) =>
+    invoke<{ content: string }>("read_version", { name, id }),
+  deleteVersion: (name: string, id: string) =>
+    invoke<{ deleted: string; name: string }>("delete_version", { name, id }),
+  snapshotNow: (name: string) => invoke<any>("snapshot_now", { name }),
+  restoreVersion: (name: string, id: string) =>
+    invoke<any>("restore_version", { name, id }),
+  pruneVersions: (name?: string, keep?: number) =>
+    invoke<{ pruned: number; prunedGlobal: number; keep: number }>(
+      "prune_versions", { name, keep },
+    ),
+  versionsUsage: () =>
+    invoke<{ files: number; bytes: number; filesTracked: number }>("versions_usage"),
+
+  // ── PPTX 字体包 ──
+  readPptxFontPack: () =>
+    invoke<{ installed: boolean; dir: string; fonts: any[]; licenseAcknowledged: boolean; note: string }>(
+      "read_pptx_font_pack",
+    ),
+  writePptxFontTemplate: () => invoke<{ path: string }>("write_pptx_font_template"),
+
+  copyFile: (src: string, dst: string) =>
+    invoke<{ path: string; bytes: number }>("copy_file", { src, dst }),
+
+  // open_external 只接受**已存在的本地路径**（Rust 侧会先 stat），
+  // 预览里的 http(s) 链接必须走 open_url 交给系统浏览器。
+  openExternal: (path: string) => invoke<void>("open_external", { path }),
+  /** 用系统默认浏览器打开 URL（Rust 只放行 http/https，返回空值）。 */
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
+  revealInFinder: (path: string) => invoke<void>("reveal_in_finder", { path }),
+  renameFile: (from: string, to: string) => invoke<void>("rename_file", { from, to }),
+
+  listSessions: () => invoke<{ sessions: string[] }>("list_sessions"),
+  readConversation: (id: string) => invoke<{ messages: ChatMessage[] }>("read_conversation", { id }),
+  userSay: (id: string | null, text: string, context?: any) =>
+    invoke<{ id: string; message: ChatMessage }>("user_say", { id, text, context }),
+  agentStatus: () => invoke<{ online: boolean; info: any }>("agent_status"),
+  /** Materialize the bundled tour under ~/.oneomi; never overwrites user edits. */
+  prepareOnboardingSample: () =>
+    invoke<{ path: string; name: string; reused: boolean }>("prepare_onboarding_sample"),
+  /** Read-only environment diagnosis; it never starts an agent or calls a model. */
+  agentSetupStatus: (agentName: AgentName = "codex") =>
+    invoke<AgentSetupStatus>("agent_setup_status", { agentName }),
+  takeControlRequest: () =>
+    invoke<{ request: { request: ControlRequest; resultPath: string } | null }>("take_control_request"),
+  replyControl: (result: ControlSnapshot) => invoke<void>("reply_control", { result }),
+  takeAppRequest: () => invoke<{ request: any | null }>("take_app_request"),
+  replyApp: (result: any) => invoke<void>("reply_app", { result }),
+  writeDebugLog: (message: string) => invoke<void>("write_debug_log", { message }),
+
+  // ── 阅读 AI：请求/取消沿用 Rust agent 通道 ──
+  readingAiStatus: () => invoke<ReadingAiStatus>("reading_ai_status"),
+  runReadingAi: (task: ReadingAiTask) =>
+    invoke<ReadingAiResponse>("run_reading_ai", { task }),
+  cancelReadingAi: (requestId: string) =>
+    invoke<void>("cancel_reading_ai", { requestId }),
+
+  // ── 扫描 PDF：本机 macOS Vision OCR（不上传页面） ──
+  recognizePdfPage: (imageBase64: string) =>
+    invoke<PdfOcrResult>("recognize_pdf_page", { imageBase64 }),
+
+  // ── 本地知识库：目录、提取快照与证据检索 ──
+  knowledgePreviewLibrary: (root: string, exclusions: string[] = []) =>
+    invoke<LibraryPreview>("knowledge_preview_library", { root, exclusions }),
+  knowledgeAddLibrary: (root: string, name: string, exclusions: string[] = []) =>
+    invoke<Library>("knowledge_add_library", { root, name, exclusions }),
+  knowledgeLibraries: () => invoke<Library[]>("knowledge_libraries"),
+  knowledgeDocuments: (libraryId?: string) =>
+    invoke<DocumentSummary[]>("knowledge_documents", { libraryId }),
+  knowledgeSetLibrary: (id: string, paused: boolean, exclusions?: string[]) =>
+    invoke<Library>("knowledge_set_library", { id, paused, exclusions }),
+  knowledgeRemoveLibrary: (id: string) => invoke<void>("knowledge_remove_library", { id }),
+  knowledgeSyncLibrary: (id: string) => invoke<Library>("knowledge_sync_library", { id }),
+  knowledgeEnsureDocument: (path: string) =>
+    invoke<DocumentSummary>("knowledge_ensure_document", { path }),
+  knowledgeReadDocument: (id: string) => invoke<Document>("knowledge_read_document", { id }),
+  knowledgePendingDocuments: () => invoke<DocumentSummary[]>("knowledge_pending_documents"),
+  knowledgeUpsertDocument: (input: ExtractionUpsert) =>
+    invoke<DocumentSummary>("knowledge_upsert_document", { input }),
+  knowledgeFailDocument: (id: string, hash: string, error: string) =>
+    invoke<DocumentSummary>("knowledge_fail_document", { id, hash, error }),
+  knowledgeSetDocumentSourceKind: (documentId: string, sourceKind: SourceKind) =>
+    invoke<DocumentSummary>("knowledge_set_document_source_kind", { documentId, sourceKind }),
+  knowledgeScope: (sourcePath: string | null, libraryIds: string[]) =>
+    invoke<string>("knowledge_scope", { sourcePath, libraryIds }),
+  knowledgeRetrieve: (input: RetrievalRequest) =>
+    invoke<RetrievalPacket>("knowledge_retrieve", { input }),
+  knowledgeCheck: (task: CheckTask) =>
+    invoke<CheckResponse>("knowledge_check", { task }),
+  previewKnowledgeCheck: (task: CheckTask) =>
+    invoke<CheckAssemblyPreview>("preview_knowledge_check", { task }),
+};
+
+type TagsMutation = (latest: TagsState) => TagsState | Promise<TagsState>;
+type TagsSnapshot = { value: TagsState; fingerprint: string };
+
+const readTags = async (): Promise<TagsState> => readIndex("tags.json", { version: 1, tags: [], files: {} });
+const readTagsSnapshot = async (): Promise<TagsSnapshot> => {
+  const snapshot = await readIndexSnapshot("tags.json", { version: 1, tags: [], files: {} });
+  // The CAS command uses an empty fingerprint to mean "the file must not
+  // exist"; this also detects a CLI creating tags.json between read and write.
+  return { value: snapshot.value, fingerprint: snapshot.fingerprint ?? "" };
+};
+const writeTags = (t: TagsState, expectedFingerprint?: string | null) =>
+  api.writeAppData("tags.json", JSON.stringify(t, null, 2), expectedFingerprint);
+let tagsMutationQueue: Promise<void> = Promise.resolve();
+
+/** Serialize every in-process tags read/modify/write operation. */
+const mutateTags = (mutate: TagsMutation): Promise<TagsState> => {
+  const work = tagsMutationQueue.then(async () => {
+    const snapshot = await readTagsSnapshot();
+    const next = await mutate(snapshot.value);
+    await writeTags(next, snapshot.fingerprint);
+    return next;
+  });
+  tagsMutationQueue = work.then(() => undefined, () => undefined);
+  return work;
+};
+
+/** 侧边栏与标签的读写走 app_data（后端已做路径闸门）。 */
+export const store = {
+  // 🔴 「文件不存在」可以回退成空索引，「文件存在但读不出 / 不是合法 JSON」
+  //    不能：两者都回退默认值的话，下一次 writeSidebar 会把用户的真实索引
+  //    覆盖成空表，而且现场没有任何提示。解析失败必须显式抛出去。
+  readSidebar: async (): Promise<SidebarState> => {
+    const value = await readIndex<SidebarState>("sidebar.json", { folders: [], recent: [], pinned: [], sorts: {} });
+    // 合法 JSON 不等于合法结构：{"folders":"x"} 会让侧栏在渲染时
+    // 调 .find/.filter 直接崩掉整个工作台。入口处明确报错，别让它进 UI。
+    if (!Array.isArray(value.folders) || !Array.isArray(value.recent)
+      || !Array.isArray(value.pinned) || !value.sorts || typeof value.sorts !== "object"
+      || Array.isArray(value.sorts)) {
+      throw new Error("sidebar.json 结构不合法（folders/recent/pinned 必须是数组，sorts 必须是对象）；为避免覆盖，已停止写入。");
+    }
+    return value;
+  },
+  writeSidebar: (s: SidebarState) => api.writeAppData("sidebar.json", JSON.stringify(s, null, 2)),
+
+  readTags,
+  writeTags,
+  mutateTags,
+};
+
+/** 读取一个索引文件：区分「还没有」和「已损坏」。 */
+async function readIndex<T extends object>(name: string, empty: T): Promise<T> {
+  return (await readIndexSnapshot(name, empty)).value;
+}
+
+async function readIndexSnapshot<T extends object>(name: string, empty: T): Promise<{ value: T; fingerprint?: string }> {
+  const r = await api.readAppData(name);
+  if (!r.exists) return { value: empty, fingerprint: undefined };
+  if (!r.content || !r.content.trim()) {
+    throw new Error(`${name} 存在但内容为空；为避免清空你的索引，已停止写入。请检查或删除该文件后重试。`);
+  }
+  try {
+    return { value: { ...empty, ...JSON.parse(r.content) } as T, fingerprint: r.fingerprint };
+  } catch {
+    throw new Error(`${name} 不是合法的 JSON；为避免用空索引覆盖它，已停止写入。旧内容仍在快照目录里可以找回。`);
+  }
+}
+
+/** 人类可读的体积。 */
+export function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let v = bytes / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
+}
+
+export function formatTime(ms: number): string {
+  if (!ms) return "";
+  const d = new Date(ms);
+  const now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  if (sameDay) return d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" });
+}
+
+/** 按扩展名给图标。 */
+export function extIcon(ext: string): string {
+  const m: Record<string, string> = {
+    pdf: "PDF", docx: "DOC", pptx: "PPT", xlsx: "XLS", md: "MD",
+    png: "IMG", jpg: "IMG", jpeg: "IMG", gif: "IMG", webp: "IMG", svg: "IMG",
+    heic: "IMG", psd: "PSD", mp4: "VID", mov: "VID", webm: "VID",
+    step: "CAD", stp: "CAD", brep: "CAD", brp: "CAD",
+    ply: "3D",
+    zip: "ZIP", epub: "EPUB", xmind: "XM",
+    json: "{} ", yaml: "YML", toml: "TOML", csv: "CSV", html: "WEB",
+  };
+  return m[ext.toLowerCase()] || ext.toUpperCase().slice(0, 3) || "FILE";
+}

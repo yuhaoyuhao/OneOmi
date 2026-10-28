@@ -1,0 +1,574 @@
+.omi-pdf-shell {
+  position: relative;
+  min-height: 100%;
+  padding: 12px 16px 40px;
+  overflow: auto;
+}
+
+.omi-pdf-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  /* 🔴 侧栏打开时 shell 变成 flex row，这里必须显式长满剩余宽度。
+     少了 flex-grow，main 会按内容宽度收缩；而内容宽度又来自 host 的
+     测量宽度 —— 每轮渲染缩 32px，最后塌成一条窄栏、右边全空。 */
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* host 负责排页：single/double 横向居中，scroll 纵向顺排。
+   slot 是每页的占位容器，min-height 先按首页尺寸铺好，
+   页被真正绘制时再由 JS 修正，避免滚动条乱跳。 */
+.omi-pdf-host {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  min-height: 100%;
+  width: 100%;
+  min-width: 0;
+}
+.omi-pdf-host[data-layout="scroll"] {
+  flex-direction: column;
+  align-items: center;
+  flex-wrap: nowrap;
+}
+/* 双页 + 连续：两页一行、按装订分组（(1,2)、(3,4)……）。
+   🔴 谁在左谁在右由 JS 标注 data-col 决定，CSS 不再自己判断页码奇偶 ——
+      页序一改，CSS 里那套猜测就会和 JS 对不上、整行错位。 */
+.omi-pdf-host[data-layout="scroll-double"] {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: center;
+  column-gap: 12px;
+}
+.omi-pdf-host[data-layout="scroll-double"] .omi-pdf-page-slot {
+  width: calc(50% - 6px);
+  min-width: 0;
+}
+.omi-pdf-page-slot {
+  display: flex;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 100%;
+  /* 目录/搜索跳转后别让页顶藏到 sticky 导航条后面 */
+  scroll-margin-top: 46px;
+}
+/* 目标页的短促高亮：目录/搜索跳转后必须让人一眼看见落在哪 */
+.omi-pdf-page-slot.is-flash { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+
+.omi-pdf-page {
+  position: relative;
+  flex: 0 0 auto;
+  margin: 4px auto 24px;
+  background: #fff;
+  box-shadow: var(--shadow);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.omi-pdf-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  background: #fff;
+}
+
+/* Only the rules required by pdf.js TextLayer are scoped here. The text is
+ * transparent because the canvas is the visual source; the DOM remains
+ * selectable and supplies stable offsets for annotations. */
+.omi-pdf-text-layer {
+  --scale-factor: 1;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  line-height: 1;
+  opacity: 1;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  caret-color: transparent;
+  text-align: initial;
+  transform-origin: 0 0;
+  user-select: text;
+  -webkit-user-select: text;
+  z-index: 2;
+}
+
+.omi-pdf-text-layer span,
+.omi-pdf-text-layer br {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0 0;
+}
+
+.omi-pdf-ocr-text-layer span {
+  display: block;
+  overflow: hidden;
+  font-family: system-ui, sans-serif;
+}
+
+.omi-pdf-text-layer ::selection {
+  background: color-mix(in srgb, var(--accent) 38%, transparent);
+}
+
+.omi-pdf-annotation-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.omi-pdf-annotation {
+  position: absolute;
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  opacity: .86;
+  cursor: pointer;
+  pointer-events: auto;
+  background: color-mix(in srgb, #f4c84a 46%, transparent);
+  box-shadow: inset 0 -2px color-mix(in srgb, #b27a0b 62%, transparent);
+}
+
+.omi-pdf-annotation:hover,
+.omi-pdf-annotation-focus {
+  opacity: 1;
+  background: color-mix(in srgb, var(--accent) 25%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 38%, transparent);
+}
+
+.omi-pdf-annotation-underline {
+  background: transparent;
+  box-shadow: inset 0 -2px color-mix(in srgb, var(--accent) 80%, transparent);
+}
+
+.omi-pdf-annotation-card {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  box-shadow: inset 0 -2px color-mix(in srgb, var(--accent) 72%, transparent);
+}
+
+.omi-pdf-scan-prompt {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  top: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 190px;
+  padding: 15px 18px;
+  transform: translate(-50%, -50%);
+  color: #34373d;
+  background: rgb(255 255 255 / 92%);
+  border: 1px solid #d6d7db;
+  border-radius: 9px;
+  box-shadow: 0 8px 26px rgb(0 0 0 / 15%);
+  font-size: 12px;
+  text-align: center;
+}
+
+.omi-pdf-scan-prompt span { color: #737983; }
+.omi-pdf-scan-prompt button,
+.omi-pdf-error button {
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 10px;
+  color: #fff;
+  background: var(--accent);
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.omi-pdf-ocr-badge {
+  position: absolute;
+  z-index: 4;
+  right: 10px;
+  top: 10px;
+  padding: 4px 7px;
+  color: #62666d;
+  background: rgb(255 255 255 / 86%);
+  border: 1px solid #dadce0;
+  border-radius: 5px;
+  font-size: 10px;
+  pointer-events: none;
+}
+
+.omi-pdf-ocr-badge.low {
+  color: #865f12;
+  background: rgb(255 248 223 / 92%);
+  border-color: #ebcf82;
+}
+
+.omi-pdf-toolbar,
+.omi-pdf-composer {
+  position: fixed;
+  z-index: 50;
+  color: var(--text);
+  background: var(--bg-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  box-shadow: var(--shadow);
+}
+
+.omi-pdf-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  white-space: nowrap;
+}
+
+.omi-pdf-toolbar button,
+.omi-pdf-actions button,
+.omi-pdf-ai-actions button {
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 8px;
+  color: var(--text-dim);
+  background: transparent;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.omi-pdf-toolbar button:hover,
+.omi-pdf-actions button:hover,
+.omi-pdf-ai-actions button:hover { color: var(--text); background: var(--bg-hover); }
+.omi-pdf-toolbar button:disabled,
+.omi-pdf-actions button:disabled,
+.omi-pdf-ai-actions button:disabled { opacity: .45; cursor: default; }
+.omi-pdf-toolbar .dismiss { color: var(--text-faint); font-size: 16px; line-height: 1; }
+
+.omi-pdf-composer {
+  width: min(340px, calc(100vw - 16px));
+  padding: 11px;
+  top: 76px;
+  right: 18px;
+}
+
+.omi-pdf-existing { top: 76px; }
+.omi-pdf-composer-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 7px; font-size: 12px; }
+.omi-pdf-composer-heading button { border: 0; padding: 0 2px; color: var(--text-faint); background: transparent; font-size: 17px; cursor: pointer; }
+.omi-pdf-quote { max-height: 76px; overflow: auto; margin-bottom: 8px; padding: 6px 8px; color: var(--text-dim); background: var(--bg-sunken); border-radius: 5px; font-size: 12px; line-height: 1.45; }
+.omi-pdf-composer textarea { display: block; width: 100%; min-height: 58px; resize: vertical; box-sizing: border-box; border: 1px solid var(--border); border-radius: 6px; padding: 7px 8px; outline: none; color: var(--text); background: var(--bg); line-height: 1.45; }
+.omi-pdf-composer textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.omi-pdf-actions { display: flex; justify-content: flex-end; align-items: center; gap: 3px; margin-top: 8px; }
+.omi-pdf-actions .primary { color: #fff; background: var(--accent); }
+.omi-pdf-actions .danger { margin-right: auto; color: var(--danger); }
+.omi-pdf-ai-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--border); }
+.omi-pdf-ai-actions small { width: 100%; color: var(--text-faint); font-size: 10px; }
+.omi-pdf-confirm { margin-top: 8px; padding: 7px 8px; color: var(--text-dim); background: var(--bg-sunken); border-radius: 6px; font-size: 11.5px; }
+.omi-pdf-confirm > div { display: flex; justify-content: flex-end; gap: 4px; margin-top: 5px; }
+.omi-pdf-confirm button { border: 0; padding: 4px 6px; border-radius: 4px; color: var(--text-dim); background: transparent; cursor: pointer; font-size: 11px; }
+.omi-pdf-confirm button:hover { color: var(--text); background: var(--bg-hover); }
+.omi-pdf-confirm button.danger { color: var(--danger); }
+
+.omi-pdf-error,
+.omi-pdf-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 780px;
+  margin: 0 auto 8px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  font-size: 11.5px;
+}
+
+.omi-pdf-error { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); border: 1px solid color-mix(in srgb, var(--danger) 25%, var(--border)); }
+.omi-pdf-notice { color: var(--text-dim); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border)); }
+
+@media (max-width: 640px) {
+  .omi-pdf-shell { padding-inline: 8px; }
+  .omi-pdf-composer { left: 8px !important; right: 8px; width: auto; }
+}
+
+/* ── 缩放控件 ────────────────────────────────────────────────
+ * 用 fixed 而不是 absolute：.omi-pdf-shell 自己是滚动容器，absolute
+ * 的元素会跟着页面一起滚走，控件就会在滚动时一路跑。
+ * 标注工具条用 absolute 是对的 —— 它本来就要锚在选区位置。 */
+
+.omi-pdf-zoom {
+  position: fixed;
+  right: 22px;
+  bottom: 20px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 4px;
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.omi-pdf-zoom button {
+  min-width: 26px;
+  height: 24px;
+  padding: 0 6px;
+  font-size: 14px;
+  color: var(--text-dim);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.omi-pdf-zoom button:hover { background: var(--bg-hover); color: var(--text); }
+.omi-pdf-zoom-value {
+  min-width: 52px !important;
+  font-family: var(--mono);
+  font-size: 11px !important;
+  color: var(--text) !important;
+}
+.omi-pdf-zoom-hint {
+  padding: 0 6px 0 4px;
+  font-size: 10px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.omi-pdf-zoom input[type="range"] {
+  width: 108px;
+  accent-color: var(--accent);
+}
+
+/* ── 侧栏：目录 / 缩略图 / 搜索 ─────────────────────────────── */
+/* 侧栏占一列而不是浮在正文上：浮层会遮住左边半页，
+   而 PDF 正文经常左右都有内容。 */
+.omi-pdf-shell.has-sidebar {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 12px;
+}
+.omi-pdf-sidebar {
+  flex: 0 0 258px; width: 258px;
+  align-self: flex-start;
+  position: sticky; top: 12px;
+  max-height: calc(100vh - 130px);
+  display: flex; flex-direction: column;
+  box-sizing: border-box;
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.omi-pdf-sidebar-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 9px 8px 9px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px; color: var(--text);
+}
+.omi-pdf-sidebar-head button {
+  border: 0; background: transparent; cursor: pointer;
+  color: var(--text-faint); font-size: 17px; line-height: 1; padding: 0 4px;
+}
+.omi-pdf-sidebar-head button:hover { color: var(--text); }
+.omi-pdf-sidebar-empty {
+  margin: 0; padding: 14px 12px;
+  font-size: 11.5px; color: var(--text-faint); line-height: 1.6;
+}
+
+.omi-pdf-outline-list { list-style: none; margin: 0; padding: 5px 0; }
+.omi-pdf-outline-row { display: flex; align-items: center; gap: 2px; }
+.omi-pdf-outline-row:hover { background: var(--bg-hover); }
+.omi-pdf-outline-toggle {
+  flex: 0 0 auto; width: 16px; height: 16px; padding: 0;
+  border: 0; background: transparent; cursor: pointer;
+  color: var(--text-faint); font-size: 9px; line-height: 1;
+}
+.omi-pdf-outline-toggle-empty { cursor: default; }
+.omi-pdf-outline-link {
+  flex: 1 1 auto; min-width: 0; text-align: left;
+  border: 0; background: transparent; cursor: pointer;
+  padding: 5px 2px; font-size: 11.5px; color: var(--text-dim); line-height: 1.4;
+}
+.omi-pdf-outline-link:hover:not(:disabled) { color: var(--text); }
+.omi-pdf-outline-link:disabled { color: var(--text-faint); cursor: default; }
+.omi-pdf-outline-page {
+  flex: 0 0 auto; padding: 0 8px 0 2px;
+  font-family: var(--mono); font-size: 10px; color: var(--text-faint);
+}
+
+.omi-pdf-thumbs {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 8px; overflow-y: auto; flex: 1 1 auto; min-height: 0;
+}
+.omi-pdf-sidebar-scroll { overflow-y: auto; min-height: 0; }
+.omi-pdf-thumb button {
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  width: 100%; padding: 4px;
+  border: 1px solid transparent; border-radius: 6px;
+  background: transparent; cursor: pointer;
+}
+.omi-pdf-thumb button:hover { background: var(--bg-hover); }
+.omi-pdf-thumb.is-active button { border-color: var(--accent); background: var(--accent-soft); }
+.omi-pdf-thumb img, .omi-pdf-thumb-blank {
+  display: block; width: 100%; aspect-ratio: 3 / 4;
+  background: var(--bg-sunken); border: 1px solid var(--border); border-radius: 3px;
+  object-fit: contain;
+}
+/* 这一页渲染不出来时要看得出来，不能和"还在加载"长得一样 */
+.omi-pdf-thumb-blank[data-failed] {
+  background: repeating-linear-gradient(45deg, transparent, transparent 5px, var(--border) 5px, var(--border) 10px);
+}
+.omi-pdf-thumb-label { font-family: var(--mono); font-size: 10px; color: var(--text-faint); }
+
+.omi-pdf-search-bar { display: flex; gap: 6px; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+.omi-pdf-search-bar input {
+  flex: 1 1 auto; min-width: 0;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: 5px 8px; font-size: 12px; color: var(--text); background: var(--bg); outline: none;
+}
+.omi-pdf-search-bar input:focus { border-color: var(--accent); }
+.omi-pdf-search-bar button {
+  flex: 0 0 auto; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: 5px 10px; font-size: 11.5px; color: var(--text-dim);
+  background: var(--bg-raised); cursor: pointer;
+}
+.omi-pdf-search-nav {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  padding: 7px 0; font-size: 11px; color: var(--text-faint);
+}
+.omi-pdf-search-nav button {
+  width: 22px; height: 20px; border: 1px solid var(--border); border-radius: 4px;
+  background: var(--bg-raised); color: var(--text-dim); cursor: pointer;
+}
+.omi-pdf-search-hits { list-style: none; margin: 0; padding: 0 6px 10px; overflow-y: auto; }
+.omi-pdf-search-hits button {
+  display: block; width: 100%; text-align: left; padding: 6px 7px;
+  border: 0; border-radius: 5px; background: transparent; cursor: pointer;
+}
+.omi-pdf-search-hits button:hover { background: var(--bg-hover); }
+.omi-pdf-search-hits button.is-active { background: var(--accent-soft); }
+.omi-pdf-search-page { display: block; font-family: var(--mono); font-size: 9.5px; color: var(--text-faint); }
+.omi-pdf-search-text { display: block; font-size: 11.5px; color: var(--text-dim); line-height: 1.45; }
+
+/* ── 页面导航条 ───────────────────────────────────────────── */
+/* 🔴 必须有不透明背景：它是 sticky 且 z-index 高于页面，
+   透明时滚动中的页会从按钮底下穿过去，看起来就像"页面和工具栏叠在一起"。 */
+.omi-pdf-nav {
+  position: sticky; top: 0; z-index: 14;
+  display: flex; align-items: center; gap: 3px; flex-wrap: wrap;
+  padding: 6px 0 8px; margin-bottom: 4px;
+  background: var(--bg);
+  box-shadow: 0 6px 10px -10px rgba(0, 0, 0, 0.45);
+}
+.omi-pdf-nav button {
+  padding: 4px 9px; border: 1px solid transparent; border-radius: var(--radius-sm);
+  background: transparent; color: var(--text-dim);
+  font-size: 11.5px; cursor: pointer;
+}
+.omi-pdf-nav button:hover { background: var(--bg-hover); color: var(--text); }
+.omi-pdf-nav button.on {
+  background: var(--accent-soft); border-color: var(--accent); color: var(--text);
+}
+.omi-pdf-nav-sep { width: 1px; height: 15px; background: var(--border); margin: 0 4px; }
+
+/* OCR 曾经只藏在"扫描页"浮层里，正常页根本看不到入口。
+   现在固定在工具条右端，任何时候都能整篇识别与导出。 */
+.omi-pdf-nav .omi-pdf-ocr-entry {
+  margin-left: auto;
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+.omi-pdf-nav .omi-pdf-ocr-entry:hover { border-color: var(--accent); }
+
+/* ── 整篇 OCR 面板 ───────────────────────────────────────── */
+/* 放在正文列里而不是 fixed：聊天面板展开时主区域会变窄，
+   fixed 的右对齐会让面板压在聊天面板上。sticky 跟着正文列走。 */
+.omi-pdf-ocr-panel {
+  position: sticky; top: 40px; z-index: 13;
+  /* 🔴 main 是 flex column：不锁住 flex 尺寸时，面板会被 host 挤成一条 */
+  flex: 0 0 auto;
+  margin: 0 0 8px auto;
+  width: min(350px, 100%);
+  max-height: min(64vh, 520px);
+  display: flex; flex-direction: column; gap: 7px;
+  padding: 12px 13px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  color: var(--text-dim);
+  font-size: 11.5px; line-height: 1.55;
+}
+.omi-pdf-ocr-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.omi-pdf-ocr-head > div { display: flex; align-items: baseline; gap: 7px; }
+.omi-pdf-ocr-head strong { font-size: 12.5px; color: var(--text); }
+.omi-pdf-ocr-head span { font-size: 10.5px; color: var(--text-faint); }
+.omi-pdf-ocr-close {
+  border: 0; background: transparent; cursor: pointer; padding: 0 3px;
+  color: var(--text-faint); font-size: 17px; line-height: 1;
+}
+.omi-pdf-ocr-close:hover { color: var(--text); }
+.omi-pdf-ocr-tip { margin: 0; font-size: 11px; color: var(--text-faint); }
+.omi-pdf-ocr-fresh { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-dim); cursor: pointer; }
+.omi-pdf-ocr-progress { display: flex; flex-direction: column; gap: 4px; }
+.omi-pdf-ocr-bar { height: 5px; border-radius: 99px; background: var(--bg-sunken); overflow: hidden; }
+.omi-pdf-ocr-bar span { display: block; height: 100%; background: var(--accent); transition: width 0.2s ease; }
+.omi-pdf-ocr-stats { display: flex; justify-content: space-between; gap: 8px; font-size: 10.5px; color: var(--text-faint); }
+.omi-pdf-ocr-note { font-size: 10.5px; color: var(--accent); word-break: break-all; }
+.omi-pdf-ocr-error { font-size: 10.5px; color: var(--danger, #b4463a); }
+.omi-pdf-ocr-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.omi-pdf-ocr-actions button {
+  padding: 4px 9px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg); color: var(--text-dim); font-size: 11px; cursor: pointer;
+}
+.omi-pdf-ocr-actions button:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+.omi-pdf-ocr-actions button:disabled { opacity: 0.55; cursor: default; }
+.omi-pdf-ocr-actions button.primary { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+.omi-pdf-ocr-actions button.danger { color: var(--danger, #b4463a); border-color: color-mix(in srgb, var(--danger, #b4463a) 45%, var(--border)); }
+.omi-pdf-ocr-preview { border-top: 1px solid var(--border); padding-top: 6px; }
+.omi-pdf-ocr-preview summary { cursor: pointer; font-size: 11px; color: var(--text-faint); }
+.omi-pdf-ocr-preview pre {
+  margin: 6px 0 0; max-height: 180px; overflow: auto;
+  padding: 7px 8px; border-radius: 6px; background: var(--bg-sunken);
+  font-family: var(--mono); font-size: 10px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
+}
+
+/* 双页：每页占一半，两页之间留缝，页面本身保持原始比例不被拉伸。
+   左页/右页同样由 JS 标注（data-col），不靠 nth-child 猜。 */
+.omi-pdf-host[data-layout="double"] .omi-pdf-page-slot {
+  width: calc(50% - 6px);
+  min-width: 0;
+}
+.omi-pdf-host[data-layout="double"] .omi-pdf-page-slot[data-col="right"] { margin-left: 12px; }
+
+/* ── 浏览器直接打印（⌘P）时只留页面本身 ─────────────────────── */
+@media print {
+  .omi-pdf-shell { padding: 0; overflow: visible; background: #fff; }
+  .omi-pdf-nav, .omi-pdf-zoom, .omi-pdf-sidebar, .omi-pdf-toolbar,
+  .omi-pdf-composer, .omi-pdf-ocr-badge, .omi-pdf-scan-prompt,
+  .omi-pdf-ocr-panel,
+  .omi-pdf-error, .omi-pdf-notice { display: none !important; }
+  .omi-pdf-page { box-shadow: none; margin: 0; page-break-after: always; }
+}
+
+/* ── 搜索命中高亮 ─────────────────────────────────────────── */
+.omi-pdf-search-mark {
+  position: absolute; inset: 0; pointer-events: none; z-index: 2;
+}
+.omi-pdf-search-mark span {
+  position: absolute;
+  background: color-mix(in srgb, var(--accent) 38%, transparent);
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  animation: omi-search-mark 1.5s ease-out forwards;
+}
+@keyframes omi-search-mark {
+  0%, 55% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .omi-pdf-search-mark span { animation: none; opacity: 0.85; }
+}
