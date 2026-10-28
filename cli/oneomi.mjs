@@ -364,7 +364,9 @@ export const COMMANDS = {
 /** 明确做不了的，先说清楚，省得 agent 白试一轮。 */
 export const LIMITS = {
   convert: "转换能力随源格式而异：文本/Markdown/HTML 转 md/txt/json/html，docx/pptx/pdf 抽出文字后转 md/txt/json/csv，图片出 png，STEP/BREP 出 glb。不做重排版（docx/md→pdf 不行），跨大类（如 pdf→xlsx）也做不到。",
-  cad: "STEP/BREP 保留 OCCT 三角化预览及 GLB 导出；glTF 仅作为 CAD 内部渲染格式。导出的 GLB 在 OneOmi 中不提供预览。",
+  cad: "STEP/BREP 保留 OCCT 三角化预览及 GLB 导出；glTF 仅作为 CAD 内部渲染格式。导出的 GLB 在 OneOmi 中不提供预览。二维 CAD（DWG/DXF）与 IGES 也不提供内置预览，请转 PDF 或 STEP。",
+  mesh: "三维网格只内置 PLY 预览；GLB/GLTF/OBJ/STL 请用外部程序打开，或在建模软件里导出为 PLY。",
+  archive: "内置归档浏览只支持 ZIP；TAR/GZIP 请先解压或改用系统归档工具。",
   office: "DOC/DOCX、PPT/PPTX、XLS/XLSX/XLSM 使用本地 LibreOffice 引擎生成完整页面；表格另提供全部工作表数据及公式视图。仅阅读，不执行文档宏。",
   epub: "EPUB 2/3 支持正文、目录、章节链接、搜索、字体字号和阅读位置恢复，按章节加载；DRM 保护需合法解锁后提供可读副本。",
   psd: "PSD 只在文件内含合成预览图时显示预览图，不做分层渲染（分层需要完整图层解析）。",
@@ -410,7 +412,7 @@ async function main() {
     return;
   }
   if (sub === "--version" || sub === "-v") {
-    process.stdout.write("oneomi 1.8.5\n");
+    process.stdout.write("oneomi 1.9.0\n");
     return;
   }
 

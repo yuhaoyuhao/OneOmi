@@ -44,7 +44,7 @@ import { LeaveGuard } from "./lib/leaveGuard";
 import type { LeaveDecision } from "./lib/leaveGuard";
 import { knowledgeStart, knowledgeStop } from "./lib/knowledgeService";
 import {
-  ArchiveViewer, XmindViewer, PsdViewer, BinaryViewer,
+  ArchiveViewer, XmindViewer, PsdViewer, BinaryViewer, UnsupportedByPath,
 } from "./viewers/MiscViewers";
 
 const EMPTY_SIDEBAR: SidebarState = { folders: [], recent: [], pinned: [], sorts: {} };
@@ -899,7 +899,7 @@ export default function App() {
             registerZoom={(fn) => zoomRegRef.current.set(path, fn)}
           />
         );
-      case "docx": case "pptx": case "xlsx": case "legacyoffice":
+      case "docx": case "pptx": case "xlsx":
         return <OfficeViewer path={path} page={page} onPageCount={setPageCount} onPageChange={requestPage}
           onVisiblePageChange={syncVisiblePage} focusAnnotationId={focusAnnotationId} focusSource={focusSource}
           onReadingAi={launchReadingAi} onOpenCards={openCards} onDraftChange={onAnnotationDraftChange}
@@ -937,6 +937,8 @@ export default function App() {
         );
       case "archive":
         return <ArchiveViewer path={path} />;
+      case "unsupported":
+        return <UnsupportedByPath path={path} />;
       case "xmind":
         return <XmindViewer path={path} />;
       case "code":
@@ -1017,7 +1019,7 @@ export default function App() {
                   onClick={() => setReaderPanelOpen(open => !open)}>Aa 字体与字号</button>}
                 {supportsWholeKnowledgeCheck && <button className="tool-btn" onClick={() => launchReadingAi({ source: wholeDocumentSource(), mode: "check", scope: "document" })}>检查整篇</button>}
                 {probe.size <= 64 * 1024 * 1024 && (["markdown", "code", "data", "csv", "html"] satisfies ViewerKind[]).some(kind => kind === probe.kind) && <button className="tool-btn" onClick={() => void startEditing()}>编辑</button>}
-                {(["image", "svg", "pdf", "docx", "pptx", "xlsx", "legacyoffice"] as ViewerKind[]).includes(probe.kind) && <><button className="tool-btn" title="缩小" onClick={() => zoomByRef.current?.(0.8)}>−</button><button className="tool-btn" onClick={() => zoomFitRef.current?.()}>适应</button><button className="tool-btn" title="放大" onClick={() => zoomByRef.current?.(1.25)}>＋</button></>}
+                {(["image", "svg", "pdf", "docx", "pptx", "xlsx"] as ViewerKind[]).includes(probe.kind) && <><button className="tool-btn" title="缩小" onClick={() => zoomByRef.current?.(0.8)}>−</button><button className="tool-btn" onClick={() => zoomFitRef.current?.()}>适应</button><button className="tool-btn" title="放大" onClick={() => zoomByRef.current?.(1.25)}>＋</button></>}
                 <button className="tool-btn" onClick={() => api.revealInFinder(path).catch(() => {})}>访达</button>
                 <button className="tool-btn" onClick={() => api.openExternal(path).catch(() => {})}>外部打开</button>
               </>

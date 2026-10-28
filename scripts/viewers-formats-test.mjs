@@ -37,7 +37,7 @@ function load(file, extra = {}) {
   return module.exports;
 }
 const { fflate } = load("src/viewers/fflate-shim.ts");
-const { ArchiveViewer, XmindViewer } = load("src/viewers/MiscViewers.tsx", { "./fflate-shim": { fflate } });
+const { ArchiveViewer, XmindViewer, UnsupportedByPath } = load("src/viewers/MiscViewers.tsx", { "./fflate-shim": { fflate } });
 const host = document.createElement("div"); document.body.append(host);
 const root = (await import("react-dom/client")).createRoot(host);
 async function show(Component, path) {
@@ -86,5 +86,28 @@ binary = zipSync({ "content.json": strToU8(JSON.stringify(topics)) });
 await show(XmindViewer, "/mind/recovered.xmind");
 assert(host.textContent.includes("根一"));
 assert(!host.querySelector('[role="alert"]'));
+/* 重构后不再内置预览的格式：必须给说明页，而不是 hex dump / 代码着色。 */
+for (const [path, expected] of [
+  ["/3d/model.glb", "三维网格文件"],
+  ["/3d/model.obj", "三维网格文件"],
+  ["/cad/plan.dwg", "二维 CAD 文件"],
+  ["/cad/plan.dxf", "二维 CAD 文件"],
+  ["/arch/backup.tar", "归档文件"],
+  ["/arch/backup.tgz", "归档文件"],
+  ["/cad/part.iges", "IGES 文件"],
+  ["/3d/model.skp", "SketchUp 文件"],
+  ["/design/art.cdr", "CDR 文件"],
+  ["/misc/unknown.zzz", "暂不支持这种格式"],
+]) {
+  await show(UnsupportedByPath, path);
+  assert(host.textContent.includes(expected), `${path} → ${host.textContent.slice(0, 60)}`);
+}
+opened.length = 0;
+await click("用系统默认程序打开");
+assert.deepEqual(opened, ["/misc/unknown.zzz"]);
+const appSource = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+assert.match(appSource, /case "unsupported"[\s\S]{0,120}UnsupportedByPath/);
+console.log("✓ Formats without a built-in preview explain themselves and route from App");
+
 await act(() => root.unmount());
 console.log("✓ Legacy XMind XML, corrupt-file errors and recovery on file switch");

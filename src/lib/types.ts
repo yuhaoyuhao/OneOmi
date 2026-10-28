@@ -4,7 +4,7 @@ export type ViewerKind =
   | "folder" | "pdf" | "docx" | "pptx" | "xlsx" | "markdown" | "html"
   | "csv" | "data" | "image" | "heic" | "psd" | "video"
   | "model3d" | "cad" | "archive" | "epub" | "xmind"
-  | "code" | "binary" | "svg" | "raw" | "legacyoffice";
+  | "code" | "binary" | "svg" | "raw" | "unsupported";
 
 export interface FileProbe {
   path: string;

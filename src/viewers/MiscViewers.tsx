@@ -230,6 +230,118 @@ export function UnsupportedViewer({ path, title, what, why, how }: UnsupportedPr
   );
 }
 
+/**
+ * 没有内置预览的格式集中在这张表里。
+ *
+ * 🔴 为什么需要它：这些扩展名曾经有预览，重构后只剩「用外部程序打开」。
+ *    如果放任它们落回 binary/code，用户看到的是 hex 或代码着色，
+ *    分不清是文件坏了还是应用不支持 —— 说清楚比给错的更有用。
+ */
+interface UnsupportedSpec {
+  what: string;
+  title: string;
+  why: string;
+  how: string[];
+}
+
+const MESH_SPEC: UnsupportedSpec = {
+  what: "3D",
+  title: "三维网格文件",
+  why: "OneOmi 目前只内置 PLY 网格预览，GLB / GLTF / OBJ / STL 不再提供内置查看器。",
+  how: [
+    "用系统默认程序打开（Blender、预览或其它三维软件）",
+    "在建模软件里导出为 PLY，OneOmi 可以直接查看",
+    "CAD 的精确曲面仍可用 STEP / BREP 打开",
+  ],
+};
+
+const CAD2D_SPEC: UnsupportedSpec = {
+  what: "CAD 2D",
+  title: "二维 CAD 文件",
+  why: "OneOmi 目前不提供二维 CAD 的内置预览。",
+  how: [
+    "在 CAD 软件里导出 PDF 或 PNG，再用 OneOmi 打开",
+    "三维模型可导出 STEP（.step / .stp），OneOmi 能直接看",
+    "用系统默认程序直接打开",
+  ],
+};
+
+const ARCHIVE_SPEC: UnsupportedSpec = {
+  what: "归档",
+  title: "归档文件",
+  why: "OneOmi 的内置归档浏览目前只支持 ZIP。TAR 与 GZIP 没有中央目录（GZIP 可能只是单文件压缩），需要不同的解包路径。",
+  how: [
+    "用系统「归档实用工具」或解压软件打开，再浏览解出的文件",
+    "如果里面是 ZIP，改名为 .zip 后 OneOmi 可以列目录",
+  ],
+};
+
+const UNSUPPORTED_BY_EXT: Record<string, UnsupportedSpec> = {
+  glb: MESH_SPEC,
+  gltf: MESH_SPEC,
+  obj: MESH_SPEC,
+  stl: MESH_SPEC,
+  dwg: CAD2D_SPEC,
+  dxf: CAD2D_SPEC,
+  tar: ARCHIVE_SPEC,
+  gz: ARCHIVE_SPEC,
+  tgz: ARCHIVE_SPEC,
+  skp: {
+    what: "SKP",
+    title: "SketchUp 文件",
+    why: "SKP 是封闭的 SketchUp 专有格式，没有开源解析器可以稳定还原几何。给出错误的面数比不给更糟。",
+    how: [
+      "用 SketchUp 打开，导出 PDF 截图或导出 PLY 后再用 OneOmi 查看",
+      "用系统默认程序直接打开",
+    ],
+  },
+  cdr: {
+    what: "CDR",
+    title: "CDR 文件",
+    why: "CDR 是 CorelDRAW 的专有格式，结构随版本变化，没有可靠的开源解析器。",
+    how: [
+      "在 CorelDRAW 里导出 PDF 或 PNG，再用 OneOmi 打开",
+      "用系统默认程序直接打开",
+    ],
+  },
+  iges: {
+    what: "IGES",
+    title: "IGES 文件",
+    why: "随包分发的 OpenCASCADE 不含 IGES 模块。IGES 与 STEP 描述的都是 B-rep 曲面，转一道就能完整保留几何。",
+    how: [
+      "在 CAD 软件里另存为 STEP（.step / .stp），再用 OneOmi 打开",
+      "用系统默认程序直接打开",
+    ],
+  },
+  igs: {
+    what: "IGES",
+    title: "IGES 文件",
+    why: "随包分发的 OpenCASCADE 不含 IGES 模块。IGES 与 STEP 描述的都是 B-rep 曲面，转一道就能完整保留几何。",
+    how: [
+      "在 CAD 软件里另存为 STEP（.step / .stp），再用 OneOmi 打开",
+      "用系统默认程序直接打开",
+    ],
+  },
+};
+
+/** classify 返回 "unsupported" 时的统一入口；查不到也有兜底。 */
+export function UnsupportedByPath({ path }: { path: string }) {
+  const ext = (path.split(".").pop() ?? "").toLowerCase();
+  const spec = UNSUPPORTED_BY_EXT[ext];
+  if (!spec) {
+    return (
+      <UnsupportedViewer
+        path={path}
+        what={ext ? ext.toUpperCase() : "未知"}
+        title="暂不支持这种格式"
+        why={`OneOmi 没有 .${ext || "未知"} 的内置查看器。`}
+        how={["用系统默认程序直接打开", "在访达中查看文件信息"]}
+      />
+    );
+  }
+  return <UnsupportedViewer path={path} {...spec} />;
+}
+
 export function PsdViewer({ path }: { path: string }) {
   const [src, setSrc] = useState<string | null>(null);
   const [meta, setMeta] = useState<{ w: number; h: number; note: string } | null>(null);

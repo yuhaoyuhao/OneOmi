@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { extIcon } from "../lib/api";
 
+/** 由构建期注入；测试里没有这个全局，回落到不带版本号。 */
+const APP_VERSION = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "";
+
 export type Theme = "light" | "dark" | "system";
 
 export function Icon({ name, size = 18 }: { name: "sidebar" | "plus" | "settings" | "folder" | "file" | "arrow" | "ear" | "home" | "cards"; size?: number }) {
@@ -57,7 +60,7 @@ export function Settings({ theme, onTheme, onClose, onVersions }: {
     <p>外观</p><div className="theme-options">{([['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']] satisfies [Theme, string][]).map(([value, label]) => <button key={value} aria-pressed={theme === value} onClick={() => onTheme(value)}>{label}</button>)}</div>
     <p>工作台</p><button className="settings-row" onClick={onVersions}>文件分组与标签的版本历史<Icon name="arrow" size={13} /></button>
     <div className="settings-shortcuts"><span>打开文件<kbd>⌘ O</kbd></span><span>新建文档<kbd>⌘ N</kbd></span><span>显示侧栏<kbd>⌘ B</kbd></span><span>保存文档<kbd>⌘ S</kbd></span></div>
-    <footer>OneOmi 1.8 · 本地工作台</footer>
+    <footer>{APP_VERSION ? `OneOmi ${APP_VERSION}` : "OneOmi"} · 本地工作台</footer>
   </div>;
 }
 

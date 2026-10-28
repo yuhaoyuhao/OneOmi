@@ -1,6 +1,6 @@
 [package]
 name = "oneomi"
-version = "1.8.5"
+version = "1.9.0"
 description = "OneOmi —— 本地文件阅读器与 Agent 工作台"
 edition = "2021"
 rust-version = "1.77"

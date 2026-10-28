@@ -173,6 +173,13 @@ pub fn classify(ext: &str, mime: &str, textual: bool) -> &'static str {
         "zip" => "archive",
         "epub" => "epub",
         "xmind" => "xmind",
+        // 🔴 这些格式没有内置预览。给 unsupported 说明页，而不是让它们落到
+        //    二进制 hex dump / 代码着色 —— 用户分不清「不支持」和「文件坏了」。
+        //    三维只保留 PLY；CAD 只保留 STEP/BREP；归档只保留 ZIP。
+        "glb" | "gltf" | "obj" | "stl" => "unsupported",
+        "dwg" | "dxf" => "unsupported",
+        "tar" | "gz" | "tgz" => "unsupported",
+        "skp" | "cdr" | "iges" | "igs" => "unsupported",
         _ => {
             if textual && mime.contains("javascript") {
                 "code"
@@ -786,6 +793,18 @@ pub fn raw_preview(_s: &str) -> Result<(Vec<u8>, u32, u32), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removed_previews_explain_themselves_instead_of_falling_to_hex() {
+        // 三维只保留 PLY、CAD 只保留 STEP/BREP、归档只保留 ZIP。
+        // 其余曾经有预览的扩展名必须落到 unsupported，不能掉进 binary/code。
+        for ext in [
+            "glb", "gltf", "obj", "stl", "dwg", "dxf", "tar", "gz", "tgz", "skp", "cdr",
+            "iges", "igs",
+        ] {
+            assert_eq!(classify(ext, "application/octet-stream", false), "unsupported", "{ext}");
+        }
+    }
 
     #[test]
     fn supported_formats_keep_their_viewer_kind() {
