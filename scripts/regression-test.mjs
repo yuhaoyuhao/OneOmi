@@ -13,19 +13,12 @@
 //    匹配前还要剥掉注释：注释里写「只含 pid」「故意没有」这类词，
 //    早先就是靠措辞匹配通过的，改个注释就误报。
 
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import vm from "node:vm";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
-import ts from "typescript";
+import { createChecks, installDom, loadTs, readSource } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-let pass = 0, fail = 0;
-const ok = (n, c, d = "") => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n} ${d}`); } };
-const src = (p) => readFileSync(join(ROOT, p), "utf8");
+const { ok, finish } = createChecks();
+const src = readSource;
 
 /* ────────────── 精确取源码片段的工具 ────────────── */
 
@@ -204,11 +197,9 @@ async function run() {
   ok("sandbox 仍允许脚本（页面交互正常）", Boolean(sandbox) && sandbox.includes("allow-scripts"));
 
   // 3a. 捕获阶段守卫：在真实 jsdom 文档里点链接/提交表单，看事件是否被取消。
-  const frameDom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://oneomi.test/" });
-  for (const key of ["window", "document", "navigator", "HTMLElement", "HTMLIFrameElement", "Node", "Element", "Event", "MouseEvent", "DocumentFragment", "DOMParser", "HTMLTemplateElement", "NodeFilter", "NamedNodeMap", "HTMLFormElement", "HTMLAnchorElement", "HTMLInputElement", "HTMLBodyElement"]) {
-    if (frameDom.window[key] !== undefined) Object.defineProperty(globalThis, key, { configurable: true, value: frameDom.window[key] });
-  }
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const frameDom = installDom({
+    globals: ["HTMLIFrameElement", "Element", "Event", "MouseEvent", "DocumentFragment", "DOMParser", "HTMLTemplateElement", "NodeFilter", "NamedNodeMap", "HTMLFormElement", "HTMLAnchorElement", "HTMLInputElement", "HTMLBodyElement"],
+  });
   // 记下装进 iframe 的那份 blob 正文：只有真的把 injectPreviewGuard 的
   // 结果装进去，才能证明「守卫真的在生效路径上」，而不是函数还在、
   // 调用点被删了。（URL 要挂到 globalThis 上 —— 模块里的 `URL` 解析到的
@@ -221,32 +212,20 @@ async function run() {
   Object.defineProperty(globalThis, "URL", { configurable: true, value: Object.assign(Object.create(URL), fakeUrl) });
   frameDom.window.URL = globalThis.URL;
 
-  const nativeRequire = createRequire(import.meta.url);
-  const docModule = (() => {
-    const compiled = ts.transpileModule(dvSource, {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
-      fileName: "DocViewer.tsx",
-    }).outputText;
-    const localModule = { exports: {} };
-    vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: "DocViewer.tsx" })((specifier) => ({
-      "../lib/api": { api: { readHtmlInlined: async () => ({ html: '<!doctype html><html><head><meta charset="utf-8"></head><body><a id="jump" href="https://evil.example/">go</a><form id="leak" action="https://evil.example/"><input type="submit"></form></body></html>', inlined: 1, skipped: 0, bytes: 1 }) } },
-      "../lib/markdown": { renderMarkdown: async () => ({ html: "", images: 0, missing: [], bytes: 0 }) },
-      "../lib/markdownSanitize": { sanitizeMarkdownHtml: (html) => html },
-      "../components/AnnotatedMarkdown": { AnnotatedMarkdown: () => null },
-      "../components/ImageLightbox": { ImageLightbox: () => null },
-      "../components/ReaderSettingsPanel": { ReaderSettingsPanel: () => null },
-      // 大纲只服务 Markdown；这里跑的是 HTML 预览，替身渲染 null 即可，
-      // 但导出名要在，DocViewer 顶层就会 import 它
-      "../components/MarkdownOutline": { MarkdownOutline: () => null, OUTLINE_PANEL_ID: "markdown-outline-panel" },
-      "../lib/readerSettings": { useReaderSettings: () => ({ settings: {}, ready: true, error: null }), settingsToCss: () => ({}) },
-      "../lib/readingProgress": {},
-      "./markdown-reader.css": {},
-      "../lib/readingAiTypes": {},
-      react: nativeRequire("react"),
-      "react/jsx-runtime": nativeRequire("react/jsx-runtime"),
-    }[specifier] ?? nativeRequire(specifier)), localModule, localModule.exports);
-    return localModule.exports;
-  })();
+  const docModule = loadTs("src/viewers/DocViewer.tsx", {
+    "../lib/api": { api: { readHtmlInlined: async () => ({ html: '<!doctype html><html><head><meta charset="utf-8"></head><body><a id="jump" href="https://evil.example/">go</a><form id="leak" action="https://evil.example/"><input type="submit"></form></body></html>', inlined: 1, skipped: 0, bytes: 1 }) } },
+    "../lib/markdown": { renderMarkdown: async () => ({ html: "", images: 0, missing: [], bytes: 0 }) },
+    "../lib/markdownSanitize": { sanitizeMarkdownHtml: (html) => html },
+    "../components/AnnotatedMarkdown": { AnnotatedMarkdown: () => null },
+    "../components/ImageLightbox": { ImageLightbox: () => null },
+    "../components/ReaderSettingsPanel": { ReaderSettingsPanel: () => null },
+    // 大纲只服务 Markdown；这里跑的是 HTML 预览，替身渲染 null 即可，
+    // 但导出名要在，DocViewer 顶层就会 import 它
+    "../components/MarkdownOutline": { MarkdownOutline: () => null, OUTLINE_PANEL_ID: "markdown-outline-panel" },
+    "../lib/readerSettings": { useReaderSettings: () => ({ settings: {}, ready: true, error: null }), settingsToCss: () => ({}) },
+    "../lib/readingProgress": {},
+    "../lib/readingAiTypes": {},
+  });
 
   ok("injectPreviewGuard 是导出的（测试可以直接验它的注入结果）", typeof docModule.injectPreviewGuard === "function");
 
@@ -573,5 +552,4 @@ try {
 } catch (error) {
   ok("源码结构变化导致部分断言无法执行", false, String(error?.message ?? error));
 }
-console.log(`\n${pass} 通过 · ${fail} 失败\n`);
-process.exit(fail === 0 ? 0 : 1);
+finish({ exit: true });

@@ -1,33 +1,11 @@
 // 大表格/大文本 Viewer 回归：只挂载当前页，验证分页契约、导航、搜索范围
 // 与文件切换竞态。Rust 的真实稀疏大文件回归在 src-tauri/src/tabular.rs。
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import vm from "node:vm";
-import ts from "typescript";
 import React, { act } from "react";
-import { JSDOM } from "jsdom";
+import { createChecks, installDom, loadTs } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const nativeRequire = createRequire(import.meta.url);
-const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://oneomi.test/" });
-for (const key of ["window", "document", "navigator", "HTMLElement", "Node", "HTMLInputElement", "Event", "KeyboardEvent"]) {
-  Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
-}
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const dom = installDom({ globals: ["HTMLInputElement", "Event", "KeyboardEvent"] });
 
-let pass = 0;
-let fail = 0;
-function ok(name, condition, detail = "") {
-  if (condition) {
-    pass += 1;
-    console.log(`  ✓ ${name}`);
-  } else {
-    fail += 1;
-    console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`);
-  }
-}
+const { ok, finish } = createChecks();
 
 const state = {
   calls: [],
@@ -43,24 +21,7 @@ const coreStub = {
 };
 
 function compile(relativePath) {
-  const sourcePath = join(ROOT, relativePath);
-  const compiled = ts.transpileModule(readFileSync(sourcePath, "utf8"), {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.CommonJS,
-      jsx: ts.JsxEmit.ReactJSX,
-      esModuleInterop: true,
-    },
-    fileName: sourcePath,
-  }).outputText;
-  const mod = { exports: {} };
-  const localRequire = (specifier) => {
-    if (specifier === "@tauri-apps/api/core") return coreStub;
-    return nativeRequire(specifier);
-  };
-  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath });
-  factory(localRequire, mod, mod.exports);
-  return mod.exports;
+  return loadTs(relativePath, { "@tauri-apps/api/core": coreStub });
 }
 
 const { PagedTableViewer } = compile("src/viewers/PagedTableViewer.tsx");
@@ -319,5 +280,4 @@ await settle();
 ok("文本旧文件慢响应不会覆盖新文件", host.textContent?.includes("B 文件") === true && host.textContent?.includes("A 文件") === false);
 
 await act(async () => { root.unmount(); });
-console.log(`\n${pass} passed, ${fail} failed`);
-if (fail > 0) process.exitCode = 1;
+finish();

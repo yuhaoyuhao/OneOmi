@@ -1,33 +1,11 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import vm from "node:vm";
-import ts from "typescript";
-import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
+import { createChecks, installDom, loadTs, readSource } from "./lib/harness.mjs";
 
-const ROOT = join(fileURLToPath(new URL("..", import.meta.url)));
-const path = join(ROOT, "src/lib/onboarding.ts");
-const compiled = ts.transpileModule(readFileSync(path, "utf8"), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  fileName: path,
-}).outputText;
-const module = { exports: {} };
-vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: path })(() => ({}), module, module.exports);
-const { parseOnboarding, EMPTY_ONBOARDING, ONBOARDING_FILE } = module.exports;
+const onboardingModule = loadTs("src/lib/onboarding.ts");
+const { parseOnboarding, EMPTY_ONBOARDING, ONBOARDING_FILE } = onboardingModule;
 
-let pass = 0;
-let fail = 0;
-const ok = (name, condition, detail = "") => {
-  if (condition) {
-    pass++;
-    console.log(`  ✓ ${name}`);
-  } else {
-    fail++;
-    console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`);
-  }
-};
+const { ok, finish } = createChecks();
 
 console.log("\nOnboarding state");
 ok("first run starts at step zero", ONBOARDING_FILE === "onboarding.json" && parseOnboarding(null).lastStep === 0 && !parseOnboarding("").completed);
@@ -54,10 +32,7 @@ for (const raw of ["null", "[]", '{"version":1,"completed":false,"skipped":false
   ok(`invalid onboarding payload is rejected: ${raw}`, rejected);
 }
 
-const dom = new JSDOM("<div id='root'></div>", { url: "http://localhost" });
-globalThis.window = dom.window;
-globalThis.document = dom.window.document;
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const dom = installDom({ html: "<div id='root'></div>", url: "http://localhost" });
 const store = { exists: false, content: null, fingerprint: "", writes: [], fail: false };
 const fakeApi = {
   readAppData: async () => ({ ...store }),
@@ -76,24 +51,19 @@ const fakeApi = {
 const longCommand = `node '/Users/yuhao/Downloads/逆向app/OneOmi/src-tauri/target/debug/bundle/macos/OneOmiPreviewCheck.app/Contents/Resources/cli/oneomi.mjs' watch --agent codex`;
 let copiedCommand = null;
 Object.defineProperty(dom.window.navigator, "clipboard", { value: { writeText: async (value) => { copiedCommand = value; } } });
-Object.defineProperty(globalThis, "navigator", { configurable: true, value: dom.window.navigator });
 const stylesheet = document.createElement("style");
-stylesheet.textContent = readFileSync(join(ROOT, "src/styles.css"), "utf8");
+stylesheet.textContent = readSource("src/styles.css");
 document.head.append(stylesheet);
-const componentPath = join(ROOT, "src/components/Onboarding.tsx");
-const componentJs = ts.transpileModule(readFileSync(componentPath, "utf8"), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
-}).outputText;
-const componentModule = { exports: {} };
 const jsx = await import("react/jsx-runtime");
-vm.runInThisContext(`(function(require,module,exports){\n${componentJs}\n})`)((name) => {
-  if (name === "react") return React;
-  if (name === "react/jsx-runtime") return jsx;
-  if (name === "../lib/api") return { api: fakeApi };
-  if (name === "../lib/onboarding") return module.exports;
-  throw new Error("unexpected module: " + name);
-}, componentModule, componentModule.exports);
-const { Onboarding } = componentModule.exports;
+const { Onboarding } = loadTs("src/components/Onboarding.tsx", {
+  react: React,
+  "react/jsx-runtime": jsx,
+  "../lib/api": { api: fakeApi },
+  "../lib/onboarding": onboardingModule,
+}, {
+  // 与原写法一致：除上面四个以外的任何依赖都视为意外。
+  resolve: (name) => { throw new Error("unexpected module: " + name); },
+});
 const host = document.getElementById("root");
 let root;
 let opened = 0;
@@ -149,5 +119,4 @@ await click("复制命令");
 ok("copy keeps the exact executable command after visual wrapping", copiedCommand === longCommand && host.textContent.includes("已复制"));
 await act(async () => root.unmount());
 
-console.log(`\n${pass} passed, ${fail} failed`);
-if (fail) process.exitCode = 1;
+finish();

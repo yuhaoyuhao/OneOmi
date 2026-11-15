@@ -1,23 +1,7 @@
 // Reading AI persistence and evidence-boundary regression checks.
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import vm from "node:vm";
-import ts from "typescript";
+import { createChecks, loadTs } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-let pass = 0;
-let fail = 0;
-const ok = (name, condition, detail = "") => {
-  if (condition) {
-    pass += 1;
-    console.log(`  ✓ ${name}`);
-  } else {
-    fail += 1;
-    console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`);
-  }
-};
+const { ok, finish } = createChecks();
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const state = {
   content: null,
@@ -71,24 +55,10 @@ const fakeAnnotations = {
   },
 };
 
-function compileModule(sourcePath, requireMap) {
-  const source = readFileSync(sourcePath, "utf8");
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, isolatedModules: true },
-    fileName: sourcePath,
-  }).outputText;
-  const nativeRequire = createRequire(import.meta.url);
-  const localModule = { exports: {} };
-  const localRequire = (specifier) => requireMap[specifier] ?? nativeRequire(specifier);
-  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath });
-  factory(localRequire, localModule, localModule.exports);
-  return localModule.exports;
-}
-
-const readingModule = compileModule(join(ROOT, "src/lib/readingAi.ts"), {
+const readingModule = loadTs("src/lib/readingAi.ts", {
   "./api": { api: fakeApi },
   "./annotations": fakeAnnotations,
-});
+}, { compilerOptions: { isolatedModules: true } });
 const {
   ReadingAiStorageError,
   readReadingAnalyses,
@@ -245,5 +215,4 @@ const linkedCard = await saveAnalysisToCard(first.id);
 ok("已有标注只转卡片", linkedCard.id === linked.id && linkedCard.isCard && linkedCard.note === "我的原笔记");
 ok("已有标注没有被重复创建", state.createCalls.length === createCallsBeforeLinked);
 
-console.log(`\n${pass} 通过 · ${fail} 失败\n`);
-process.exit(fail === 0 ? 0 : 1);
+finish({ exit: true });

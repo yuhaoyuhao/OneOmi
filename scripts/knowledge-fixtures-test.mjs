@@ -1,27 +1,15 @@
 // Phase 0 fixture contract checks. This validates the gold corpus and extraction
 // shape only; it does not claim that retrieval or an AI model has passed.
 import { existsSync, readFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { join, relative } from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { ROOT, createChecks } from "./lib/harness.mjs";
 
-const ROOT = resolve(join(fileURLToPath(import.meta.url), "../.."));
 const FIXTURE_ROOT = join(ROOT, "examples", "knowledge-validation");
 const MANIFEST_PATH = join(ROOT, "examples", "knowledge-validation-cases.json");
 const manifest = JSON.parse(readFileSync(MANIFEST_PATH, "utf8"));
 
-let pass = 0;
-let fail = 0;
-let skipped = 0;
-const ok = (name, condition, detail = "") => {
-  if (condition) {
-    pass += 1;
-    console.log(`  ✓ ${name}`);
-  } else {
-    fail += 1;
-    console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`);
-  }
-};
+const { ok, skip, finish, counts } = createChecks();
 
 const stableRef = (item) => JSON.stringify({
   sourcepath: item.sourcepath,
@@ -91,8 +79,7 @@ for (const item of manifest.cases) {
     const canonical = canonicalSourceText(item.sourcepath);
     // 扫描 PDF 没有文字层，原文只存在于本机 native OCR 提取快照里。快照缺失且文字层为空时无法判断，标为跳过而不是失败。
     if (!snapshotDocuments.has(item.sourcepath) && !item.sourcepath.startsWith("materials/") && canonical.trim() === "") {
-      skipped += 1;
-      console.log(`  - ${prefix}: selectionquote is canonical source text — skipped：${item.sourcepath} 无文字层，且缺少 ${extractionSnapshotPath}`);
+      skip(`${prefix}: selectionquote is canonical source text`, `${item.sourcepath} 无文字层，且缺少 ${extractionSnapshotPath}`);
     } else {
       ok(`${prefix}: selectionquote is canonical source text`, normalizeFragment(canonical).includes(normalizeFragment(item.selectionquote)), `${item.selectionquote.slice(0, 90)}`);
     }
@@ -154,13 +141,13 @@ const expectedPdfs = [
 ];
 
 if (!popplerReady) {
-  skipped += 1;
+  counts.skipped += 1;
   console.log(`\n  ⚠ 缺少 poppler-utils：${missingTools.join(", ")} 不存在（ENOENT）。`);
   console.log("    PDF 页数与「哪些页有文字层」这组用例已跳过 —— 这是环境缺失，不是夹具回归。");
   console.log("    安装后重跑：brew install poppler");
   if (requirePoppler) {
     console.log("    ONEOMI_REQUIRE_POPPLER=1：要求 PDF 用例必须运行，计为失败。");
-    fail += 1;
+    counts.fail += 1;
   }
 } else {
   for (const [relativePath, expectedTextPages] of expectedPdfs) {
@@ -202,5 +189,4 @@ ok("列出夹具正文文件", materialFiles.status === 0 && materialPaths.lengt
     offenders.length === 0, offenders.join("\n"));
 }
 
-console.log(`\n${pass} passed · ${fail} failed${skipped ? ` · ${skipped} skipped` : ""}\n`);
-process.exit(fail === 0 ? 0 : 1);
+finish({ exit: true });

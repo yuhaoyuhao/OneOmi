@@ -1,23 +1,10 @@
 // agentHost 行为测试：令牌、window 钩子校验、请求分发、转换流水线。
 // 模块从真实 TypeScript 源码加载，api / glb 用内存替身，不依赖 Tauri。
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import vm from "node:vm";
-import ts from "typescript";
-import { JSDOM } from "jsdom";
+import { createChecks, installDom, loadTs } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-let pass = 0;
-let fail = 0;
-const ok = (name, condition, detail = "") => {
-  if (condition) { pass += 1; console.log(`  ✓ ${name}`); }
-  else { fail += 1; console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`); }
-};
+const { ok, finish } = createChecks();
 
-const dom = new JSDOM("<!doctype html><html><body></body></html>");
-globalThis.window = dom.window;
+installDom();
 
 const written = [];
 const debugLog = [];
@@ -38,22 +25,8 @@ const fakeApi = {
   readBinaryFile: async (path) => ({ path, size: 0, base64: files[path] }),
 };
 
-function compileModule(sourcePath, requireMap) {
-  const source = readFileSync(sourcePath, "utf8");
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
-    fileName: sourcePath,
-  }).outputText;
-  const nativeRequire = createRequire(import.meta.url);
-  const localModule = { exports: {} };
-  const localRequire = (specifier) => requireMap[specifier] ?? nativeRequire(specifier);
-  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath });
-  factory(localRequire, localModule, localModule.exports);
-  return localModule.exports;
-}
-
-const glbModule = compileModule(join(ROOT, "src/lib/glb.ts"), {});
-const loadHost = () => compileModule(join(ROOT, "src/lib/agentHost.ts"), { "./api": { api: fakeApi }, "./glb": glbModule, "./documentExtraction": fakeExtraction });
+const glbModule = loadTs("src/lib/glb.ts");
+const loadHost = () => loadTs("src/lib/agentHost.ts", { "./api": { api: fakeApi }, "./glb": glbModule, "./documentExtraction": fakeExtraction });
 
 console.log("\nagentHost\n");
 
@@ -223,5 +196,4 @@ disposeOld();
 ok("旧实例卸载不会撤掉新实例装的钩子", typeof window.__oneomiOpen === "function");
 disposeNew();
 
-console.log(`\n${pass} passed · ${fail} failed\n`);
-process.exit(fail === 0 ? 0 : 1);
+finish({ exit: true });

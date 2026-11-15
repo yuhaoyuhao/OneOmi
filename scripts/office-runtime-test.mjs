@@ -5,11 +5,10 @@ import { access, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:f
 import { constants } from "node:fs";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { zipSync, strToU8 } from "fflate";
+import { ROOT } from "./lib/harness.mjs";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const staged = join(ROOT, "src-tauri/resources/office/LibreOffice.app/Contents/MacOS/soffice");
 const configured = process.env.ONEOMI_OFFICE_BIN;
 

@@ -1,17 +1,9 @@
 // Real component checks for the knowledge UI. IPC and persistence are mocked
 // at the module boundary; the React components and their async state machine
 // remain real.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import vm from "node:vm";
 import ts from "typescript";
 import React, { act } from "react";
-import { JSDOM } from "jsdom";
-
-const ROOT = join(fileURLToPath(new URL("..", import.meta.url)));
-const read = (path) => readFileSync(join(ROOT, path), "utf8");
+import { createChecks, installDom, loadTs, nativeRequire, readSource } from "./lib/harness.mjs";
 
 /**
  * 把一个 TS/TSX 源文件拆成「值位置」与「类型位置」的符号表。
@@ -21,7 +13,7 @@ const read = (path) => readFileSync(join(ROOT, path), "utf8");
  *    并且区分值位置与类型位置 —— 类型声明里的字符串不再算数。
  */
 function tsSymbols(path) {
-  const sourceText = read(path);
+  const sourceText = readSource(path);
   const sourceFile = ts.createSourceFile(path, sourceText, ts.ScriptTarget.ES2022, true,
     path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const value = {
@@ -58,31 +50,15 @@ function tsSymbols(path) {
   return { ...value, typeOnly, sourceText, sourceFile };
 }
 
-let pass = 0;
-let fail = 0;
-const ok = (name, condition, detail = "") => {
-  if (condition) { pass += 1; console.log(`  ✓ ${name}`); }
-  else { fail += 1; console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`); }
-};
+const { ok, finish } = createChecks();
 
 function compileModule(path, requireMap) {
-  const source = read(path);
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
-    fileName: path,
-  }).outputText;
-  const nativeRequire = createRequire(import.meta.url);
-  const localModule = { exports: {} };
-  const localRequire = (specifier) => requireMap[specifier]
-    ?? (specifier === "../lib/markdownSanitize" ? compileModule("src/lib/markdownSanitize.ts", {}) : nativeRequire(specifier));
-  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: path });
-  factory(localRequire, localModule, localModule.exports);
-  return localModule.exports;
+  return loadTs(path, requireMap, {
+    resolve: (specifier) => (specifier === "../lib/markdownSanitize" ? compileModule("src/lib/markdownSanitize.ts", {}) : undefined),
+  });
 }
 
-const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { url: "http://oneomi.test/" });
-Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, HTMLInputElement: dom.window.HTMLInputElement, HTMLTextAreaElement: dom.window.HTMLTextAreaElement, Node: dom.window.Node, Event: dom.window.Event, KeyboardEvent: dom.window.KeyboardEvent, IS_REACT_ACT_ENVIRONMENT: true });
-Object.defineProperty(globalThis, "navigator", { configurable: true, value: dom.window.navigator });
+const dom = installDom({ html: "<!doctype html><html><body><div id='root'></div></body></html>", globals: ["HTMLInputElement", "HTMLTextAreaElement", "Event", "KeyboardEvent"] });
 dom.window.requestAnimationFrame = (callback) => setTimeout(callback, 0);
 dom.window.confirm = () => true;
 
@@ -110,7 +86,7 @@ const fakeRevisions = { readCheckRevisionsForCheck: async () => state.revisions,
 }, setCheckRevisionCard: async (id, isCard) => { const found = state.revisions.find((item) => item.id === id); if (!found) return null; const next = { ...found, isCard }; state.revisions = state.revisions.map((item) => item.id === id ? next : item); return next; } };
 const fakeExport = compileModule("src/lib/checkExport.ts", {});
 const dialog = { confirm: async () => true, save: async () => state.exportPath };
-const panelModule = compileModule("src/components/KnowledgeCheckPanel.tsx", { "../lib/api": { api: fakeApi }, "../lib/knowledgeService": fakeService, "../lib/knowledgeChecks": fakeChecks, "../lib/knowledgeDeepJobs": fakeDeepJobs, "../lib/checkRevisions": fakeRevisions, "../lib/checkExport": fakeExport, "@tauri-apps/plugin-dialog": dialog, "./knowledge.css": {}, "../lib/knowledgeTypes": {}, "../lib/readingAiTypes": {}, react: createRequire(import.meta.url)("react"), "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime") });
+const panelModule = compileModule("src/components/KnowledgeCheckPanel.tsx", { "../lib/api": { api: fakeApi }, "../lib/knowledgeService": fakeService, "../lib/knowledgeChecks": fakeChecks, "../lib/knowledgeDeepJobs": fakeDeepJobs, "../lib/checkRevisions": fakeRevisions, "../lib/checkExport": fakeExport, "@tauri-apps/plugin-dialog": dialog, "./knowledge.css": {}, "../lib/knowledgeTypes": {}, "../lib/readingAiTypes": {}, react: nativeRequire("react"), "react/jsx-runtime": nativeRequire("react/jsx-runtime") });
 const KnowledgeCheckPanel = panelModule.KnowledgeCheckPanel ?? panelModule.default;
 const host = document.getElementById("root");
 const root = (await import("react-dom/client")).createRoot(host);
@@ -370,7 +346,7 @@ await act(async () => { button("重试保存")?.click(); await tick(); });
 await flush();
 ok("retry saving releases preparation without losing the result", text().includes("已保存到本地历史") && button("准备证据")?.disabled === false);
 
-const annotationModule = compileModule("src/components/AnnotatedMarkdown.tsx", { "../lib/api": { api: { knowledgeEnsureDocument: async () => ({ hash: "b".repeat(64) }) } }, "../lib/annotations": { readAnnotations: async () => [], subscribeAnnotations: () => () => {}, createAnnotation: async () => ({}), deleteAnnotation: async () => true, updateAnnotation: async () => null }, "./annotation.css": {}, "../lib/readingAiTypes": {}, react: createRequire(import.meta.url)("react"), "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime") });
+const annotationModule = compileModule("src/components/AnnotatedMarkdown.tsx", { "../lib/api": { api: { knowledgeEnsureDocument: async () => ({ hash: "b".repeat(64) }) } }, "../lib/annotations": { readAnnotations: async () => [], subscribeAnnotations: () => () => {}, createAnnotation: async () => ({}), deleteAnnotation: async () => true, updateAnnotation: async () => null }, "./annotation.css": {}, "../lib/readingAiTypes": {}, react: nativeRequire("react"), "react/jsx-runtime": nativeRequire("react/jsx-runtime") });
 const AnnotatedMarkdown = annotationModule.AnnotatedMarkdown ?? annotationModule.default;
 await act(async () => { root.render(React.createElement(AnnotatedMarkdown, { path: source.path, html: "<p>先观察再行动。</p>", focusSource: source, focusExpectedHash: "a".repeat(64), onDraftChange: () => {}, onSavingChange: () => {} })); await tick(); });
 await flush();
@@ -387,7 +363,7 @@ const managerLibrary = { contractVersion: 1, id: "library-1", root: "/docs", nam
 const managerDocument = () => ({ contractVersion: 1, id: "doc-1", path: "/docs/article.md", name: "article.md", format: "markdown", hash: "a".repeat(64), sourceKind: "unlabeled", extractionVersion: "extract-v1", status: managerReady ? { kind: "ready" } : { kind: "pending" }, pageCount: null, sectionCount: 1, chunkCount: managerReady ? 1 : 0, limits: { maxPages: null, maxSections: null, maxChunks: null, maxTextBytes: null, truncated: false, reasons: [] } });
 const managerApi = { knowledgeLibraries: async () => [{ ...managerLibrary, scan: { ...managerLibrary.scan, counts: { ...managerLibrary.scan.counts, processedFiles: managerReady ? 1 : 0 } } }], knowledgeDocuments: async () => [managerDocument()], knowledgeSetLibrary: async () => managerLibrary, knowledgeSyncLibrary: async () => managerLibrary, knowledgeRemoveLibrary: async () => {}, knowledgeSetDocumentSourceKind: async () => managerDocument(), knowledgePreviewLibrary: async () => ({ entries: [], limits: managerLibrary.limits }), knowledgeAddLibrary: async () => managerLibrary };
 const managerService = { knowledgeStart: () => {}, knowledgeStatus: () => ({ state: "running", currentPath: null, currentDocumentId: null, currentProgress: null, pendingPaths: [], pauseRequested: false }), knowledgeSubscribe: (listener) => { managerQueueListener = listener; listener(managerService.knowledgeStatus()); return () => { managerQueueListener = null; }; }, knowledgePause: () => {}, knowledgeResume: () => {}, knowledgeRefresh: async () => {}, knowledgeCurrentDocument: () => {} };
-const managerModule = compileModule("src/components/KnowledgeManager.tsx", { "../lib/api": { api: managerApi }, "../lib/knowledgeService": managerService, "@tauri-apps/plugin-dialog": { confirm: async () => true, open: async () => null }, "./knowledge.css": {}, "../lib/knowledgeTypes": {}, react: createRequire(import.meta.url)("react"), "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime") });
+const managerModule = compileModule("src/components/KnowledgeManager.tsx", { "../lib/api": { api: managerApi }, "../lib/knowledgeService": managerService, "@tauri-apps/plugin-dialog": { confirm: async () => true, open: async () => null }, "./knowledge.css": {}, "../lib/knowledgeTypes": {}, react: nativeRequire("react"), "react/jsx-runtime": nativeRequire("react/jsx-runtime") });
 const KnowledgeManager = managerModule.KnowledgeManager ?? managerModule.default;
 await act(async () => { root.render(React.createElement(KnowledgeManager, { onClose: () => {} })); await tick(); });
 await flush();
@@ -446,5 +422,4 @@ ok("deep plan includes an explicit cross-chapter batch",
     valueIds.has("reservedCalls") && typeIds.has("reservedCalls"), `值=${[...valueIds].join(",")} 类型=${[...typeIds].join(",")}`);
 }
 
-console.log(`\n${pass} passed · ${fail} failed\n`);
-process.exit(fail === 0 ? 0 : 1);
+finish({ exit: true });

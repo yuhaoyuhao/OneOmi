@@ -1,24 +1,9 @@
 // Persistence caps must fail explicitly instead of silently deleting old
 // knowledge history or deep jobs.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import vm from "node:vm";
-import ts from "typescript";
+import { createChecks, loadTs } from "./lib/harness.mjs";
 
-const ROOT = join(fileURLToPath(new URL("..", import.meta.url)));
-const compile = (path, map) => {
-  const source = readFileSync(join(ROOT, path), "utf8");
-  const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, isolatedModules: true }, fileName: path }).outputText;
-  const nativeRequire = createRequire(import.meta.url);
-  const localModule = { exports: {} };
-  const localRequire = (specifier) => map[specifier] ?? nativeRequire(specifier);
-  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: path });
-  factory(localRequire, localModule, localModule.exports);
-  return localModule.exports;
-};
-const ok = (name, value) => { if (value) console.log(`  ✓ ${name}`); else { console.log(`  ✗ ${name}`); process.exitCode = 1; } };
+const compile = (path, map) => loadTs(path, map, { compilerOptions: { isolatedModules: true } });
+const { ok, finish } = createChecks();
 
 const state = { deep: null, checks: null };
 const api = { readAppData: async (name) => ({ name, content: name === "knowledge-deep-jobs.json" ? state.deep : state.checks, exists: true }), writeAppData: async (name, content) => { if (name === "knowledge-deep-jobs.json") state.deep = content; else state.checks = content; return { name, bytes: content.length, fingerprint: "test", snapshot: null }; } };
@@ -72,4 +57,4 @@ const existing = JSON.parse(state.deep).jobs[0];
 await saveDeepJob({ ...existing, status: { kind: "paused", pausedAt: Date.now(), reason: "user" } });
 ok("updating an existing deep job remains allowed at the cap", JSON.parse(state.deep).jobs[0].status.kind === "paused");
 
-console.log(`\n${process.exitCode ? "0" : "all"} cap checks complete\n`);
+finish();

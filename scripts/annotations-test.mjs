@@ -1,28 +1,11 @@
 // Annotation storage and rendered Markdown behaviour. The component is loaded
 // from its real TypeScript source so Range wrapping and React state are tested
 // in jsdom instead of by duplicating the implementation in this file.
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
-import vm from "node:vm";
-import ts from "typescript";
 import React, { act } from "react";
-import { JSDOM } from "jsdom";
+import { createChecks, installDom, loadTs } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-let pass = 0;
-let fail = 0;
-const ok = (name, condition, detail = "") => {
-  if (condition) {
-    pass += 1;
-    console.log(`  ✓ ${name}`);
-  } else {
-    fail += 1;
-    console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`);
-  }
-};
+const { ok, finish } = createChecks();
 
 const state = { content: null, trashContent: null, writes: [], writeAttempts: 0, failOnAttempt: null, holdWrite: null };
 const fingerprint = (content) => content === null ? "" : createHash("sha256").update(content).digest("hex");
@@ -46,27 +29,7 @@ const fakeApi = {
   },
 };
 
-function compileModule(sourcePath, requireMap) {
-  let source = readFileSync(sourcePath, "utf8");
-  source = source.replace(/import\s+["']\.\/annotation\.css["'];?\s*/g, "");
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.CommonJS,
-      jsx: ts.JsxEmit.ReactJSX,
-      esModuleInterop: true,
-    },
-    fileName: sourcePath,
-  }).outputText;
-  const nativeRequire = createRequire(import.meta.url);
-  const localModule = { exports: {} };
-  const localRequire = (specifier) => requireMap[specifier] ?? nativeRequire(specifier);
-  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath });
-  factory(localRequire, localModule, localModule.exports);
-  return localModule.exports;
-}
-
-const annotationModule = compileModule(join(ROOT, "src/lib/annotations.ts"), { "./api": { api: fakeApi } });
+const annotationModule = loadTs("src/lib/annotations.ts", { "./api": { api: fakeApi } });
 const {
   AnnotationStorageError,
   createAnnotation,
@@ -141,11 +104,7 @@ ok("成功写入后发布订阅", notified.id && notifications.at(-1) === 1);
 ok("订阅异常不影响写入结果", (await readAnnotations("/notify.md")).length === 1);
 
 console.log("\nRendered Markdown annotations\n");
-const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://oneomi.test/" });
-for (const key of ["window", "document", "navigator", "HTMLElement", "HTMLTextAreaElement", "Node", "NodeFilter", "Event", "MouseEvent", "KeyboardEvent", "TouchEvent", "Range"]) {
-  Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
-}
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const dom = installDom({ globals: ["HTMLTextAreaElement", "NodeFilter", "Event", "MouseEvent", "KeyboardEvent", "TouchEvent", "Range"] });
 dom.window.requestAnimationFrame = (callback) => setTimeout(callback, 0);
 let rangeRect = { left: 40, right: 80, top: 0, bottom: 20, width: 40, height: 20 };
 dom.window.Range.prototype.getBoundingClientRect = () => rangeRect;
@@ -154,14 +113,10 @@ if (!dom.window.CSS.escape) dom.window.CSS.escape = (value) => String(value).rep
 globalThis.CSS = dom.window.CSS;
 
 state.content = JSON.stringify({ version: 1, annotations: [] });
-const componentModule = compileModule(join(ROOT, "src/components/AnnotatedMarkdown.tsx"), {
-  "../lib/markdownSanitize": compileModule(join(ROOT, "src/lib/markdownSanitize.ts"), {}),
+const componentModule = loadTs("src/components/AnnotatedMarkdown.tsx", {
+  "../lib/markdownSanitize": loadTs("src/lib/markdownSanitize.ts"),
   "../lib/annotations": annotationModule,
   "../lib/api": { api: { knowledgeEnsureDocument: async (path) => ({ path, hash: "a".repeat(64) }) } },
-  "./annotation.css": {},
-  react: createRequire(import.meta.url)("react"),
-  "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
-  dompurify: createRequire(import.meta.url)("dompurify"),
 });
 const AnnotatedMarkdown = componentModule.default;
 const host = dom.window.document.createElement("div");
@@ -383,6 +338,5 @@ ok('上下文截取保留完整 emoji，避免非法 Unicode 请求', emojiSourc
 
 await act(async () => { root.unmount(); await tick(); });
 ok("卸载时清理导航状态", draftEvents.at(-1) === false && savingEvents.at(-1) === false);
-console.log(`\n${pass} 通过 · ${fail} 失败\n`);
-process.exit(fail === 0 ? 0 : 1);
+finish({ exit: true });
 

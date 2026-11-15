@@ -2,14 +2,10 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createChecks } from "./lib/harness.mjs";
 import { digestTree, stageOfficeRuntime } from "./prepare-office-runtime.mjs";
 
-let pass = 0;
-let fail = 0;
-const ok = (name, condition, detail = "") => {
-  if (condition) { pass += 1; console.log(`  ✓ ${name}`); }
-  else { fail += 1; console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`); }
-};
+const { ok, finish } = createChecks();
 
 const work = mkdtempSync(join(tmpdir(), "oneomi-office-staging-"));
 try {
@@ -54,5 +50,4 @@ try {
   rmSync(work, { recursive: true, force: true });
 }
 
-console.log(`\n${pass} 通过 · ${fail} 失败`);
-if (fail > 0) process.exitCode = 1;
+finish();

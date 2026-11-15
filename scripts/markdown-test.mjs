@@ -13,29 +13,19 @@
 //    renderMarkdown 的返回值上：最终 HTML 里的 img src、以及后端
 //    实际被请求的绝对路径。
 
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import vm from "node:vm";
+import { join } from "node:path";
 import { JSDOM } from "jsdom";
 import { marked } from "marked";
-import ts from "typescript";
-
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+import { ROOT, createChecks, installDom, loadTs, nativeRequire } from "./lib/harness.mjs";
 
 // dompurify 在 import 时就抓取全局 window，所以先把 jsdom 装上去。
-const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://oneomi.test/" });
-for (const key of ["window", "document", "navigator", "Node", "Element", "DocumentFragment", "DOMParser", "HTMLTemplateElement", "NodeFilter", "NamedNodeMap", "HTMLFormElement", "FormData", "trustedTypes"]) {
-  if (dom.window[key] !== undefined) Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
-}
-const DOMPurify = createRequire(import.meta.url)("dompurify");
+installDom({ globals: ["Element", "DocumentFragment", "DOMParser", "HTMLTemplateElement", "NodeFilter", "NamedNodeMap", "HTMLFormElement", "FormData"] });
+const DOMPurify = nativeRequire("dompurify");
 // 独立实例，只给下面的纯 sanitize 用例用，与 renderMarkdown 走的
 // 全局实例（含远程图片拦截 hook）互不干扰。
 const purify = DOMPurify(new JSDOM("").window);
 
-let pass = 0, fail = 0;
-const ok = (n, c, d = "") => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n} ${d}`); } };
+const { ok, finish } = createChecks();
 
 /* ── 真实实现：src/lib/markdown.ts，只 mock 掉 api.readImage ── */
 const readImageCalls = [];
@@ -65,19 +55,10 @@ const fakeApi = {
 };
 
 function compileModule(sourcePath, requireMap) {
-  const source = readFileSync(sourcePath, "utf8");
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, isolatedModules: true, esModuleInterop: true },
-    fileName: sourcePath,
-  }).outputText;
-  const nativeRequire = createRequire(import.meta.url);
-  const localModule = { exports: {} };
-  const localRequire = (specifier) => specifier === "./markdownSanitize"
-    ? compileModule(join(ROOT, "src/lib/markdownSanitize.ts"), {})
-    : (Object.hasOwn(requireMap, specifier) ? requireMap[specifier] : nativeRequire(specifier));
-  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath });
-  factory(localRequire, localModule, localModule.exports);
-  return localModule.exports;
+  return loadTs(sourcePath, requireMap, {
+    compilerOptions: { isolatedModules: true },
+    resolve: (specifier) => (specifier === "./markdownSanitize" ? compileModule(join(ROOT, "src/lib/markdownSanitize.ts"), {}) : undefined),
+  });
 }
 
 const { renderMarkdown } = compileModule(join(ROOT, "src/lib/markdown.ts"), { "../lib/api": { api: fakeApi } });
@@ -307,5 +288,4 @@ for (const [label, src] of [["折行 scheme", "h\nttps://tracker.example/a.png"]
   ok("srcset 的候选也计入 images", r.out.images === 2, String(r.out.images));
 }
 
-console.log(`\n${pass} 通过 · ${fail} 失败\n`);
-process.exit(fail === 0 ? 0 : 1);
+finish({ exit: true });

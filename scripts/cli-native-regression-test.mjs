@@ -3,9 +3,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { ROOT, readSource } from "./lib/harness.mjs";
 
-const ROOT = join(fileURLToPath(new URL("..", import.meta.url)));
 const CLI = join(ROOT, "cli");
 const home = mkdtempSync(join(tmpdir(), "oneomi-cli-regression-"));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -74,7 +73,7 @@ function testLsRejectsZero() {
 }
 
 function testCliIsDeclaredAsAppResource() {
-  const config = JSON.parse(readFileSync(join(ROOT, "src-tauri", "tauri.conf.json"), "utf8"));
+  const config = JSON.parse(readSource("src-tauri/tauri.conf.json"));
   assert.equal(config.bundle?.resources?.["../cli/"], "cli/");
   for (const file of ["oneomi.mjs", "channel.mjs", "write.mjs", "chat.mjs", "mcp/server.mjs"]) {
     assert.equal(existsSync(join(CLI, file)), true, file);

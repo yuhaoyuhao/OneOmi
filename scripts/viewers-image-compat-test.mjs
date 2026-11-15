@@ -1,26 +1,9 @@
 // 图像兼容回归：后端未知尺寸时由 img 自然尺寸补齐，且 HEIC/RAW 解码失败可恢复。
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import vm from "node:vm";
-import ts from "typescript";
 import React, { act } from "react";
-import { JSDOM } from "jsdom";
+import { createChecks, installDom, loadTs } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-let pass = 0, fail = 0;
-const ok = (name, condition, detail = "") => {
-  if (condition) { pass++; console.log(`  ✓ ${name}`); }
-  else { fail++; console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`); }
-};
-
-const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://oneomi.test/" });
-for (const key of ["window", "document", "navigator", "HTMLElement", "Node"]) {
-  Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
-}
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-const nativeRequire = createRequire(import.meta.url);
+const { ok, finish } = createChecks();
+const dom = installDom();
 
 const state = { openCalls: 0, revealCalls: 0 };
 const fakeApi = {
@@ -32,26 +15,9 @@ const fakeApi = {
 };
 
 function compile(file, exportName) {
-  const sourcePath = join(ROOT, "src/viewers", file);
-  const compiled = ts.transpileModule(readFileSync(sourcePath, "utf8"), {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.CommonJS,
-      jsx: ts.JsxEmit.ReactJSX,
-      esModuleInterop: true,
-    },
-    fileName: sourcePath,
-  }).outputText;
-  const mod = { exports: {} };
-  const stubs = {
+  return loadTs(`src/viewers/${file}`, {
     "../lib/api": { api: fakeApi, formatSize: (bytes) => `${bytes} B` },
-    react: nativeRequire("react"),
-    "react/jsx-runtime": nativeRequire("react/jsx-runtime"),
-  };
-  const localRequire = (spec) => (spec in stubs ? stubs[spec] : nativeRequire(spec));
-  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath });
-  factory(localRequire, mod, mod.exports);
-  return mod.exports[exportName];
+  })[exportName];
 }
 
 const ImageViewer = compile("ImageViewer.tsx", "ImageViewer");
@@ -110,5 +76,4 @@ ok("RAW 图片解码失败显示说明", host.textContent.includes("RAW 解码�
 ok("RAW 失败态提供外部打开入口", host.textContent.includes("用系统默认程序打开"));
 
 await act(async () => { root.unmount(); });
-if (fail > 0) { console.error(`\n${pass} 通过 · ${fail} 失败`); process.exitCode = 1; }
-else console.log(`\n${pass} 通过 · 0 失败`);
+finish();

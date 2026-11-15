@@ -1,27 +1,10 @@
 // MediaViewer（VW-05）/ BinaryViewer（VW-06）的错误态回归：
 // 核心是「读取失败不许永久转圈」。
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import vm from "node:vm";
-import ts from "typescript";
 import React, { act } from "react";
-import { JSDOM } from "jsdom";
+import { createChecks, installDom, loadTs } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-let pass = 0, fail = 0;
-const ok = (name, cond, detail = "") => {
-  if (cond) { pass++; console.log(`  ✓ ${name}`); }
-  else { fail++; console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`); }
-};
-
-const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://oneomi.test/" });
-for (const key of ["window", "document", "navigator", "HTMLElement", "Node"]) {
-  Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
-}
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-const nativeRequire = createRequire(import.meta.url);
+const { ok, finish } = createChecks();
+const dom = installDom();
 
 const state = {
   binary: null,     // null = read_binary_file 抛错
@@ -39,23 +22,11 @@ const fakeApi = {
 };
 
 function compile(file, exportName) {
-  const sourcePath = join(ROOT, "src/viewers", file);
-  const compiled = ts.transpileModule(readFileSync(sourcePath, "utf8"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
-    fileName: sourcePath,
-  }).outputText;
-  const mod = { exports: {} };
-  const stubs = {
+  return loadTs(`src/viewers/${file}`, {
     "../lib/api": { api: fakeApi, formatSize: fakeApi.formatSize },
     "../lib/documentExtraction": { decodeBase64: (base64) => Uint8Array.from(atob(base64), (char) => char.charCodeAt(0)) },
     "./fflate-shim": { fflate: {} },
-    react: nativeRequire("react"),
-    "react/jsx-runtime": nativeRequire("react/jsx-runtime"),
-  };
-  const localRequire = (spec) => (spec in stubs ? stubs[spec] : nativeRequire(spec));
-  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath });
-  factory(localRequire, mod, mod.exports);
-  return mod.exports[exportName];
+  })[exportName];
 }
 
 const MediaViewer = compile("ImageViewer.tsx", "MediaViewer");
@@ -121,5 +92,4 @@ ok("BinaryViewer 十六进制转储只有文件头（256 字节 = 16 行）", du
 ok("转储里能看到 PNG 签名 89 50 4e 47", dump.includes("89 50 4e 47"), dump.split("\n")[0]);
 
 await act(async () => { root.unmount(); });
-if (fail > 0) { console.error(`\n${pass} 通过 · ${fail} 失败`); process.exitCode = 1; }
-else console.log(`\n${pass} 通过 · 0 失败`);
+finish();

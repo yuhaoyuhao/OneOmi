@@ -7,17 +7,9 @@
 //
 // 这些是 CSS 规则，jsdom 算不出布局，只能把规则本身钉住。
 // 凡是「修一次就再没复发」的坑，都该在这里留一条断言。
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { createChecks, readSource } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-let pass = 0;
-let fail = 0;
-const ok = (name, condition, detail = "") => {
-  if (condition) { pass += 1; console.log(`  ✓ ${name}`); }
-  else { fail += 1; console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`); }
-};
+const { ok, finish } = createChecks();
 
 /** 取某个选择器的规则块正文（只认精确选择器行，避免匹配到后缀变体）。 */
 function rule(css, selector) {
@@ -26,8 +18,8 @@ function rule(css, selector) {
   return match ? match[1] : null;
 }
 
-const css = readFileSync(join(ROOT, "src/viewers/pdf.css"), "utf8");
-const viewer = readFileSync(join(ROOT, "src/viewers/PdfViewer.tsx"), "utf8");
+const css = readSource("src/viewers/pdf.css");
+const viewer = readSource("src/viewers/PdfViewer.tsx");
 
 console.log("\nPDF 布局契约\n");
 
@@ -86,5 +78,4 @@ ok("缩放百分比按实际倍率显示，而不是相对适宽的倍率",
   viewer.includes("fitMetrics?.width") && viewer.includes("aria-valuetext"),
   "缩放读数仍然把适宽当成 100%");
 
-if (fail > 0) { console.error(`\n${pass} 通过 · ${fail} 失败`); process.exitCode = 1; }
-else console.log(`\n${pass} 通过 · 0 失败`);
+finish();

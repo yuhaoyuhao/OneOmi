@@ -1,21 +1,10 @@
 // PLY remains user-facing; GLB assembly is retained only for the CAD exporter.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import ts from "typescript";
 import * as THREE from "three";
 import { PLYLoader } from "three/examples/jsm/loaders/PLYLoader.js";
+import { loadTs } from "./lib/harness.mjs";
 
-const require = createRequire(import.meta.url);
-function load(file, stubs = {}) {
-  const module = { exports: {} };
-  const js = ts.transpileModule(readFileSync(new URL("../" + file, import.meta.url), "utf8"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX }, fileName: file,
-  }).outputText;
-  new Function("require", "module", "exports", js)(name => name in stubs ? stubs[name] : require(name), module, module.exports);
-  return module.exports;
-}
-const { parsePLY } = load("src/viewers/ModelViewer.tsx", {
+const { parsePLY } = loadTs("src/viewers/ModelViewer.tsx", {
   "../lib/api": { api: {} }, "three/examples/jsm/loaders/PLYLoader.js": { PLYLoader },
 });
 const bytes = new TextEncoder().encode(`ply
@@ -44,7 +33,7 @@ assert(geometries[0].getAttribute("normal"));
 geometries[0].dispose();
 console.log("✓ PLY geometry, face indices and vertex colors remain intact");
 
-const { makeGlb } = load("src/lib/glb.ts");
+const { makeGlb } = loadTs("src/lib/glb.ts");
 const binary = new Uint8Array([1, 2, 3]);
 const glb = makeGlb(JSON.stringify({ asset: { version: "2.0" }, buffers: [{ byteLength: 3, uri: "model.bin" }] }), binary);
 const view = new DataView(glb.buffer);

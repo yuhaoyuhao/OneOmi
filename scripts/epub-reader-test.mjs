@@ -1,17 +1,13 @@
 // EPUB reader contract and viewer regression checks.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import ts from "typescript";
 import React, { act } from "react";
 import { JSDOM } from "jsdom";
 import { strToU8, unzipSync, zipSync } from "fflate";
+import { installDom, loadTs, nativeRequire, readSource } from "./lib/harness.mjs";
 
-const require = createRequire(import.meta.url);
-const root = join(fileURLToPath(new URL("..", import.meta.url)));
 const tempRoot = mkdtempSync(join(tmpdir(), "oneomi-epub-reader-"));
 const text = (bytes) => new TextDecoder().decode(bytes);
 const fixtureBytes = (entries) => zipSync(Object.fromEntries(Object.entries(entries).map(([name, value]) => [name, typeof value === "string" ? strToU8(value) : value])));
@@ -46,13 +42,13 @@ const epub2Path = join(tempRoot, "fixture-2.epub");
 writeFileSync(epub3Path, fixtureBytes(epub3Entries));
 writeFileSync(epub2Path, fixtureBytes(epub2Entries));
 
-const epubViewerSource = readFileSync(join(root, "src/viewers/EpubViewer.tsx"), "utf8");
+const epubViewerSource = readSource("src/viewers/EpubViewer.tsx");
 assert(!/minHeight:\s*420/.test(epubViewerSource), "EPUB iframe must not keep a fixed 420px minimum that clips short windows");
 assert.match(epubViewerSource, /palette\.background/, "EPUB frame must follow the reading theme");
 assert.match(epubViewerSource, /reader\.settings\.readingWidth/, "EPUB must use the shared reading width");
 assert.match(epubViewerSource, /oneomi-epub-find/, "EPUB must send exact search locations to the bridge");
 
-const backendSource = readFileSync(join(root, "src-tauri/src/epub.rs"), "utf8");
+const backendSource = readSource("src-tauri/src/epub.rs");
 assert.match(backendSource, /pub async fn epub_open/);
 assert.match(backendSource, /pub async fn epub_chapter/);
 assert.match(backendSource, /pub async fn epub_search/);
@@ -78,10 +74,8 @@ assert.match(text(unzipped2["OPS/toc.ncx"]), /navPoint/);
 assert.match(text(unzipped2["OPS/toc.ncx"]), /第二页脚注/);
 console.log("✓ EPUB2 fixture covers NCX fallback, nested navPoint and fixed-layout metadata");
 
-const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://oneomi.test/" });
-for (const key of ["window", "document", "navigator", "HTMLElement", "Node", "CSS", "localStorage"]) Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
+const dom = installDom({ globals: ["CSS", "localStorage"] });
 if (!dom.window.requestAnimationFrame) dom.window.requestAnimationFrame = (callback) => setTimeout(callback, 0);
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const books = {
   [epub3Path]: {
@@ -117,15 +111,9 @@ let invoke = async (command, args) => {
   throw new Error(`unexpected invoke ${command}`);
 };
 
-const purifier = require("dompurify");
+const purifier = nativeRequire("dompurify");
 function compileViewer() {
-  const sourcePath = join(root, "src/viewers/EpubViewer.tsx");
-  const compiled = ts.transpileModule(readFileSync(sourcePath, "utf8"), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true }, fileName: sourcePath }).outputText;
-  const module = { exports: {} };
-  const nativeRequire = createRequire(import.meta.url);
-  const stubs = { "@tauri-apps/api/core": { invoke: (...args) => invoke(...args) }, dompurify: purifier, react: nativeRequire("react"), "react/jsx-runtime": nativeRequire("react/jsx-runtime") };
-  new Function("require", "module", "exports", compiled)((name) => stubs[name] ?? nativeRequire(name), module, module.exports);
-  return module.exports;
+  return loadTs("src/viewers/EpubViewer.tsx", { "@tauri-apps/api/core": { invoke: (...args) => invoke(...args) }, dompurify: purifier });
 }
 
 const viewerModule = compileViewer();
@@ -179,7 +167,7 @@ assert(init?.token);
 const isolated = new JSDOM(srcdoc, { url: "http://oneomi.test/epub", runScripts: "outside-only", pretendToBeVisual: true });
 const bridgeMessages = [];
 isolated.window.postMessage = (message) => bridgeMessages.push(message);
-isolated.window.eval(readFileSync(join(root, "public/epub-frame.js"), "utf8"));
+isolated.window.eval(readSource("public/epub-frame.js"));
 isolated.window.dispatchEvent(new isolated.window.MessageEvent("message", { source: isolated.window, data: init }));
 const footnote = isolated.window.document.querySelector("a[data-epub-href]");
 assert(footnote);
@@ -201,7 +189,7 @@ console.log("✓ Trusted bridge prevents native navigation, validates source/tok
 isolated.window.close();
 
 {
-  const bridgeSource = readFileSync(join(root, "public/epub-frame.js"), "utf8");
+  const bridgeSource = readSource("public/epub-frame.js");
   const positioned = new JSDOM(srcdoc, { url: "http://oneomi.test/epub", runScripts: "outside-only", pretendToBeVisual: true });
   const located = [];
   positioned.window.HTMLElement.prototype.scrollIntoView = function scrollIntoView() { located.push(this); };

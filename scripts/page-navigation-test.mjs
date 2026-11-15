@@ -1,59 +1,15 @@
 // Page navigation boundary and event-order checks for PDF reading.
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import vm from "node:vm";
-import ts from "typescript";
 import React, { act } from "react";
-import { JSDOM } from "jsdom";
+import { createChecks, installDom, loadTs } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-let pass = 0;
-let fail = 0;
-const ok = (name, condition, detail = "") => {
-  if (condition) {
-    pass += 1;
-    console.log(`  ✓ ${name}`);
-  } else {
-    fail += 1;
-    console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`);
-  }
-};
+const { ok, finish } = createChecks();
 
-function compileModule(sourcePath) {
-  const source = readFileSync(sourcePath, "utf8");
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.CommonJS,
-      jsx: ts.JsxEmit.ReactJSX,
-      esModuleInterop: true,
-    },
-    fileName: sourcePath,
-  }).outputText;
-  const nativeRequire = createRequire(import.meta.url);
-  const localModule = { exports: {} };
-  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath });
-  factory(nativeRequire, localModule, localModule.exports);
-  return localModule.exports;
-}
-
-const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", {
-  url: "http://oneomi.test/",
+const dom = installDom({
+  html: "<!doctype html><html><body><div id='root'></div></body></html>",
+  globals: ["HTMLInputElement", "Event", "KeyboardEvent"],
 });
-Object.assign(globalThis, {
-  window: dom.window,
-  document: dom.window.document,
-  HTMLElement: dom.window.HTMLElement,
-  HTMLInputElement: dom.window.HTMLInputElement,
-  Event: dom.window.Event,
-  KeyboardEvent: dom.window.KeyboardEvent,
-  IS_REACT_ACT_ENVIRONMENT: true,
-});
-Object.defineProperty(globalThis, "navigator", { configurable: true, value: dom.window.navigator });
 
-const { PageNavigation } = compileModule(join(ROOT, "src/components/PageNavigation.tsx"));
+const { PageNavigation } = loadTs("src/components/PageNavigation.tsx");
 const host = dom.window.document.getElementById("root");
 const root = (await import("react-dom/client")).createRoot(host);
 const tick = async () => { await Promise.resolve(); await Promise.resolve(); };
@@ -144,5 +100,4 @@ await act(async () => { button("下一页").dispatchEvent(new dom.window.MouseEv
 ok("最后一页禁用下一页", calls.length === 0);
 
 await act(async () => { root.unmount(); await tick(); });
-console.log(`\n${pass} 通过 · ${fail} 失败\n`);
-process.exit(fail === 0 ? 0 : 1);
+finish({ exit: true });

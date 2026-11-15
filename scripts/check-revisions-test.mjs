@@ -1,24 +1,7 @@
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import vm from "node:vm";
-import ts from "typescript";
+import { createChecks, loadTs } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const read = (path) => readFileSync(path, "utf8");
-
-let pass = 0;
-let fail = 0;
-const ok = (name, condition, detail = "") => {
-  if (condition) {
-    pass += 1;
-    console.log(`  ✓ ${name}`);
-  } else {
-    fail += 1;
-    console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`);
-  }
-};
+const { ok, finish } = createChecks();
 
 const state = { content: null, trashContent: null, exists: false, writes: [], writeAttempts: 0, failOnAttempt: null };
 const fingerprint = (content) => content === null ? "" : createHash("sha256").update(content).digest("hex");
@@ -42,19 +25,11 @@ const fakeApi = {
   },
 };
 
+// 被测模块只允许依赖显式给出的替身：多出来的 import 直接报错，而不是悄悄走真实依赖。
 function loadModule(relativePath, requireMap = {}) {
-  const sourcePath = join(ROOT, relativePath);
-  const compiled = ts.transpileModule(read(sourcePath), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
-    fileName: sourcePath,
-  }).outputText;
-  const localModule = { exports: {} };
-  const localRequire = (specifier) => requireMap[specifier] ?? (() => {
-    throw new Error(`unexpected require: ${specifier}`);
-  })();
-  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath });
-  factory(localRequire, localModule, localModule.exports);
-  return localModule.exports;
+  return loadTs(relativePath, requireMap, {
+    resolve: (specifier) => { throw new Error(`unexpected require: ${specifier}`); },
+  });
 }
 
 const revisionsModule = loadModule("src/lib/checkRevisions.ts", { "./api": { api: fakeApi } });
@@ -222,5 +197,4 @@ const exportedAnnotations = exportModule.exportAnnotationsMarkdown([{
 }], { includeAbsolutePaths: false });
 ok("annotation exports use the same readable-name policy and keep OCR page context", exportedAnnotations.includes("Alpha quote") && exportedAnnotations.includes("alpha.md") && exportedAnnotations.includes("第 4 页") && !exportedAnnotations.includes("/docs/alpha.md"));
 
-console.log(`\n${pass} passed, ${fail} failed`);
-if (fail > 0) process.exitCode = 1;
+finish();

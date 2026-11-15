@@ -1,46 +1,34 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import ts from "typescript";
-import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import { Simulate } from "react-dom/test-utils";
 import { zipSync, strToU8 } from "fflate";
+import { ROOT, installDom, loadTs, nativeRequire } from "./lib/harness.mjs";
 
-const rootPath = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const require = createRequire(import.meta.url);
-const dom = new JSDOM("<!doctype html><body></body>", { url: "http://test/" });
-for (const key of ["window", "document", "navigator", "Node", "NodeFilter", "HTMLElement", "Element", "MutationObserver", "getComputedStyle"]) {
-  Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
-}
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const dom = installDom({
+  html: "<!doctype html><body></body>",
+  url: "http://test/",
+  globals: ["NodeFilter", "Element", "MutationObserver", "getComputedStyle"],
+});
 const api = { readImage: async () => { throw new Error("not found"); } };
 const annotations = { readAnnotations: async () => [], subscribeAnnotations: () => () => {} };
 const cache = new Map();
 function load(path, overrides = {}) {
-  path = resolve(rootPath, path);
+  path = resolve(ROOT, path);
   if (cache.has(path)) return cache.get(path);
-  const module = { exports: {} };
-  const js = ts.transpileModule(readFileSync(path, "utf8"), { compilerOptions: {
-    target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
-    jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true,
-  } }).outputText;
-  const localRequire = (name) => {
-    if (name in overrides) return overrides[name];
-    if (name.endsWith(".css")) return {};
-    if (name.endsWith("/api") || name === "./api") return { api };
-    if (name.endsWith("/annotations")) return annotations;
-    if (name.startsWith(".")) {
-      const base = resolve(dirname(path), name);
-      return load(existsSync(`${base}.ts`) ? `${base}.ts` : `${base}.tsx`);
-    }
-    return require(name);
-  };
-  new Function("require", "module", "exports", js)(localRequire, module, module.exports);
-  cache.set(path, module.exports);
-  return module.exports;
+  const exports = loadTs(path, overrides, {
+    resolve: (name) => {
+      if (name.endsWith("/api") || name === "./api") return { api };
+      if (name.endsWith("/annotations")) return annotations;
+      if (name.startsWith(".")) {
+        const base = resolve(dirname(path), name);
+        return load(existsSync(`${base}.ts`) ? `${base}.ts` : `${base}.tsx`);
+      }
+    },
+  });
+  cache.set(path, exports);
+  return exports;
 }
 
 const { fflate } = load("src/viewers/fflate-shim.ts");
@@ -61,7 +49,7 @@ console.log("✓ ZIP list avoids inflation; selected entries only; declared and 
 
 const { renderMarkdown } = load("src/lib/markdown.ts");
 const { sanitizeMarkdownHtml } = load("src/lib/markdownSanitize.ts");
-const { marked } = require("marked");
+const { marked } = nativeRequire("marked");
 const markdown = '<p>before</p><video>fallback</video><style>.x{color:red}</style><p>after</p>';
 const rendered = await renderMarkdown("/audit.md", markdown);
 const display = document.createElement("div"); display.innerHTML = rendered.html;
@@ -85,7 +73,7 @@ await act(async () => root.unmount());
 console.log("✓ TXT preserves CRLF, leading newline and literal markup");
 
 let disposed = 0;
-const three = require("three");
+const three = nativeRequire("three");
 class Renderer {
   constructor() { this.domElement = document.createElement("canvas"); }
   setPixelRatio() {} setSize() {}

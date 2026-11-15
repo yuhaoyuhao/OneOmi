@@ -4,40 +4,12 @@
 // 手改坏的文件会不会让应用打不开」「记录会不会互相覆盖」「列表顺序对不对」，
 // 靠 UI 测试很难真正触发。渲染层的行为由 editor-test / pdf-viewer-test 覆盖。
 
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import vm from "node:vm";
-import ts from "typescript";
+import { createChecks, loadTs } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-let pass = 0;
-let fail = 0;
-
-const ok = (name, condition, detail = "") => {
-  if (condition) {
-    pass += 1;
-    console.log(`  ✓ ${name}`);
-  } else {
-    fail += 1;
-    console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`);
-  }
-};
+const { ok, finish } = createChecks();
 
 /** 编译一个本地 TS 模块，只替换 react 与 api 两个边界。 */
 function loadModule(relativePath, api, reactOverride = null) {
-  const sourcePath = join(ROOT, relativePath);
-  const source = readFileSync(sourcePath, "utf8")
-    .replace(/import\s+["'][^"']*\.css["'];?\s*/g, "");
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.CommonJS,
-      esModuleInterop: true,
-    },
-    fileName: sourcePath,
-  }).outputText;
-  const mod = { exports: {} };
   const fakeReact = reactOverride ?? {
     useState: (initial) => [typeof initial === "function" ? initial() : initial, () => {}],
     useEffect: () => {},
@@ -45,14 +17,9 @@ function loadModule(relativePath, api, reactOverride = null) {
     useRef: (initial) => ({ current: initial }),
     useMemo: (fn) => fn(),
   };
-  const localRequire = (specifier) => {
-    if (specifier === "react") return fakeReact;
-    if (specifier === "./api") return { api };
-    throw new Error(`reader-test 不认识这个依赖：${specifier}`);
-  };
-  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath });
-  factory(localRequire, mod, mod.exports);
-  return mod.exports;
+  return loadTs(relativePath, { react: fakeReact, "./api": { api } }, {
+    resolve: (specifier) => { throw new Error(`reader-test 不认识这个依赖：${specifier}`); },
+  });
 }
 
 function hookReactForProgressTests() {
@@ -420,5 +387,4 @@ ok("未知 id 的 fontById 回落第一项", settings.fontById("不存在").id =
   ok("栏宽以 CSS 变量注入", css["--reader-width"] === "820px", JSON.stringify(css));
 }
 
-console.log(`\n${pass} 通过 · ${fail} 失败`);
-process.exit(fail ? 1 : 0);
+finish({ exit: true });

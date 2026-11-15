@@ -1,14 +1,8 @@
 // Knowledge-check storage and boundary validation tests. They use the real
 // TypeScript module with a deterministic app-data transport; no native or AI
 // process is started.
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import vm from "node:vm";
-import ts from "typescript";
+import { createChecks, loadTs } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const state = { content: null, writes: 0, failWrite: false };
 const fakeApi = {
   readAppData: async () => ({ name: "knowledge-checks.json", content: state.content, exists: state.content !== null }),
@@ -20,18 +14,7 @@ const fakeApi = {
   },
 };
 
-function compileModule(sourcePath, requireMap) {
-  const source = readFileSync(sourcePath, "utf8");
-  const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, isolatedModules: true }, fileName: sourcePath }).outputText;
-  const nativeRequire = createRequire(import.meta.url);
-  const localModule = { exports: {} };
-  const localRequire = (specifier) => requireMap[specifier] ?? nativeRequire(specifier);
-  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath });
-  factory(localRequire, localModule, localModule.exports);
-  return localModule.exports;
-}
-
-const checks = compileModule(join(ROOT, "src/lib/knowledgeChecks.ts"), { "./api": { api: fakeApi } });
+const checks = loadTs("src/lib/knowledgeChecks.ts", { "./api": { api: fakeApi } }, { compilerOptions: { isolatedModules: true } });
 const {
   checkHistoryKey,
   makeKnowledgeCheckRecord,
@@ -40,12 +23,7 @@ const {
   validateKnowledgeCheck,
 } = checks;
 
-let pass = 0;
-let fail = 0;
-const ok = (name, condition, detail = "") => {
-  if (condition) { pass += 1; console.log(`  ✓ ${name}`); }
-  else { fail += 1; console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`); }
-};
+const { ok, finish } = createChecks();
 
 const evidence = {
   id: "evidence-one",
@@ -169,5 +147,4 @@ const selectionKey = checkHistoryKey(task);
 const documentKey = checkHistoryKey(documentTask);
 ok("history key separates mode and library scope", selectionKey !== documentKey && selectionKey.includes("library-a") && documentKey.includes("library-b"));
 
-console.log(`\n${pass} passed · ${fail} failed\n`);
-process.exit(fail === 0 ? 0 : 1);
+finish({ exit: true });

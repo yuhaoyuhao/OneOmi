@@ -12,16 +12,13 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { COMMANDS } from "../cli/oneomi.mjs";
+import { createChecks } from "./lib/harness.mjs";
 
 const HOME = mkdtempSync(join(tmpdir(), "oneomi-dispatch-"));
 process.env.ONEOMI_HOME = HOME;
 const HERE = fileURLToPath(new URL("../cli/", import.meta.url));
 
-let pass = 0, fail = 0;
-const ok = (name, cond, detail = "") => {
-  if (cond) { pass++; console.log(`  ✓ ${name}`); }
-  else { fail++; console.log(`  ✗ ${name} ${detail}`); }
-};
+const { ok, finish } = createChecks();
 
 // ── 假 App：只做通道协议要求的最小应答 ──
 const seen = { app: [], control: [] };
@@ -209,5 +206,4 @@ if (process.platform !== "win32") {
 
 clearInterval(responder);
 rmSync(HOME, { recursive: true, force: true });
-console.log(`\n${pass} 通过 · ${fail} 失败\n`);
-process.exit(fail === 0 ? 0 : 1);
+finish({ exit: true });

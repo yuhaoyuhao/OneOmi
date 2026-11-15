@@ -1,16 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import ts from "typescript";
 import React, { act } from "react";
-import { JSDOM } from "jsdom";
+import { installDom, loadTs } from "./lib/harness.mjs";
 
-const require = createRequire(import.meta.url);
-const dom = new JSDOM("<body></body>", { url: "http://oneomi.test/" });
-for (const key of ["window", "document", "navigator", "HTMLElement", "Node"]) {
-  Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
-}
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+installDom({ html: "<body></body>" });
 const requests = [];
 const cancels = [];
 const api = {
@@ -18,16 +10,11 @@ const api = {
   cancelOffice: async id => { cancels.push(id); },
   openExternal: async () => {},
 };
-const module = { exports: {} };
-const source = readFileSync(new URL("../src/viewers/OfficeViewer.tsx", import.meta.url), "utf8");
-const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-new Function("require", "module", "exports", compiled)(name => {
-  if (name === "../lib/api") return { api };
-  if (name === "./PdfViewer") return { PdfViewer: ({ path, sourcePath }) => React.createElement("div", { "data-original": path, "data-pdf": sourcePath }) };
-  if (name === "./PagedTableViewer") return { PagedTableViewer: ({ path, formulaPath }) => React.createElement("div", { "data-table": path, "data-formulas": formulaPath }) };
-  return require(name);
-}, module, module.exports);
-const { OfficeViewer } = module.exports;
+const { OfficeViewer } = loadTs("src/viewers/OfficeViewer.tsx", {
+  "../lib/api": { api },
+  "./PdfViewer": { PdfViewer: ({ path, sourcePath }) => React.createElement("div", { "data-original": path, "data-pdf": sourcePath }) },
+  "./PagedTableViewer": { PagedTableViewer: ({ path, formulaPath }) => React.createElement("div", { "data-table": path, "data-formulas": formulaPath }) },
+});
 const host = document.createElement("div"); document.body.append(host);
 const root = (await import("react-dom/client")).createRoot(host);
 const onPageCount = () => {};

@@ -1,27 +1,10 @@
 // Focused behavioural checks for the reading AI panel. The component is
 // loaded from its real TSX source; the transport is replaced with a small
 // deterministic fake so no model call is made during the test suite.
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import vm from "node:vm";
-import ts from "typescript";
 import React, { act } from "react";
-import { JSDOM } from "jsdom";
+import { createChecks, installDom, loadTs } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-let pass = 0;
-let fail = 0;
-const ok = (name, condition, detail = "") => {
-  if (condition) {
-    pass += 1;
-    console.log(`  ✓ ${name}`);
-  } else {
-    fail += 1;
-    console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`);
-  }
-};
+const { ok, finish } = createChecks();
 
 const state = {
   runCalls: 0,
@@ -83,7 +66,7 @@ const makeResponse = (task) => ({
   },
 });
 
-const realReadingAi = compileModule(join(ROOT, "src/lib/readingAi.ts"), {
+const realReadingAi = loadTs("src/lib/readingAi.ts", {
   "./api": { api: {} },
   "./annotations": {},
 });
@@ -125,43 +108,18 @@ const fakeTransport = {
   },
 };
 
-function compileModule(sourcePath, requireMap) {
-  let sourceText = readFileSync(sourcePath, "utf8");
-  sourceText = sourceText.replace(/import\s+["']\.\/reading-assistant\.css["'];?\s*/g, "");
-  const compiled = ts.transpileModule(sourceText, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.CommonJS,
-      jsx: ts.JsxEmit.ReactJSX,
-      esModuleInterop: true,
-    },
-    fileName: sourcePath,
-  }).outputText;
-  const nativeRequire = createRequire(import.meta.url);
-  const localModule = { exports: {} };
-  const localRequire = (specifier) => requireMap[specifier] ?? nativeRequire(specifier);
-  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath });
-  factory(localRequire, localModule, localModule.exports);
-  return localModule.exports;
-}
-
-const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://oneomi.test/" });
-for (const key of ["window", "document", "navigator", "HTMLElement", "HTMLTextAreaElement", "HTMLInputElement", "Node", "Event", "MouseEvent", "KeyboardEvent", "Range"]) {
-  Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
-}
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const dom = installDom({
+  globals: ["HTMLTextAreaElement", "HTMLInputElement", "Event", "MouseEvent", "KeyboardEvent", "Range"],
+});
 dom.window.requestAnimationFrame = (callback) => setTimeout(callback, 0);
 dom.window.confirm = () => true;
 
 const dialog = { confirm: async () => true };
-const componentModule = compileModule(join(ROOT, "src/components/ReadingAssistant.tsx"), {
+const componentModule = loadTs("src/components/ReadingAssistant.tsx", {
   "../lib/readingAi": fakeReadingAi,
   "../lib/api": { api: fakeTransport },
   "../lib/readingAiTypes": {},
-  "./reading-assistant.css": {},
   "@tauri-apps/plugin-dialog": dialog,
-  react: createRequire(import.meta.url)("react"),
-  "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
 });
 const ReadingAssistant = componentModule.ReadingAssistant ?? componentModule.default;
 const host = dom.window.document.createElement("div");
@@ -396,5 +354,4 @@ ok("保存卡片期间切换历史不误标新分析", host.querySelector(".omi-
 await act(async () => { historyButton("历史甲")?.click(); await tick(); });
 ok("切回原分析显示已保存为卡片", text().includes("已保存为思考卡片"));
 
-console.log(`\n${pass} passed, ${fail} failed\n`);
-if (fail > 0) process.exitCode = 1;
+finish();

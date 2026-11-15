@@ -3,14 +3,10 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createChecks } from "./lib/harness.mjs";
 import { expandRpath, machODependencies, parseRpaths, resolveDependencyPath } from "./postbuild.mjs";
 
-let pass = 0;
-let fail = 0;
-const ok = (name, condition, detail = "") => {
-  if (condition) { pass += 1; console.log(`  ✓ ${name}`); }
-  else { fail += 1; console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`); }
-};
+const { ok, finish } = createChecks();
 
 const otoolSample = `Load command 12
           cmd LC_RPATH
@@ -64,5 +60,4 @@ try {
   rmSync(work, { recursive: true, force: true });
 }
 
-console.log(`\n${pass} 通过 · ${fail} 失败`);
-if (fail > 0) process.exitCode = 1;
+finish();

@@ -1,26 +1,9 @@
 // LeaveGuard：各面板上报 dirty/busy，guard 决定放行、拦截还是确认。
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import vm from "node:vm";
-import ts from "typescript";
+import { createChecks, loadTs } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-let pass = 0;
-let fail = 0;
-const ok = (name, condition, detail = "") => {
-  if (condition) { pass += 1; console.log(`  ✓ ${name}`); }
-  else { fail += 1; console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`); }
-};
+const { ok, finish } = createChecks();
 
-const sourcePath = join(ROOT, "src/lib/leaveGuard.ts");
-const compiled = ts.transpileModule(readFileSync(sourcePath, "utf8"), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  fileName: sourcePath,
-}).outputText;
-const mod = { exports: {} };
-vm.runInThisContext(`(function(module,exports){\n${compiled}\n})`, { filename: sourcePath })(mod, mod.exports);
-const { LeaveGuard } = mod.exports;
+const { LeaveGuard } = loadTs("src/lib/leaveGuard.ts");
 
 console.log("\nLeaveGuard\n");
 
@@ -111,5 +94,4 @@ console.log("\nLeaveGuard\n");
   ok("discardDrafts 不会清掉 busy", g.anyPending() && g.evaluate("file").kind === "blocked");
 }
 
-console.log(`\n${pass} passed · ${fail} failed\n`);
-process.exit(fail === 0 ? 0 : 1);
+finish({ exit: true });

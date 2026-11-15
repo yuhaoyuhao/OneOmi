@@ -1,41 +1,15 @@
 // 工作现场恢复数据层的回归测试。
 // 覆盖严格解析、缺失文件、读失败保护、去抖写入、CAS 写失败重试和标签过滤。
 
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import vm from "node:vm";
-import ts from "typescript";
-
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const sourcePath = join(ROOT, "src/lib/workspaceSession.ts");
-const source = readFileSync(sourcePath, "utf8");
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
-  fileName: sourcePath,
-}).outputText;
+import { createChecks, loadTs } from "./lib/harness.mjs";
 
 function loadModule(api) {
-  const mod = { exports: {} };
-  const factory = vm.runInThisContext("(function(require,module,exports){\n" + compiled + "\n})", { filename: sourcePath });
-  factory((specifier) => {
-    if (specifier === "./api") return { api };
-    throw new Error("workspace-session-test 不认识依赖：" + specifier);
-  }, mod, mod.exports);
-  return mod.exports;
+  return loadTs("src/lib/workspaceSession.ts", { "./api": { api } }, {
+    resolve: (specifier) => { throw new Error("workspace-session-test 不认识依赖：" + specifier); },
+  });
 }
 
-let pass = 0;
-let fail = 0;
-const ok = (name, condition, detail = "") => {
-  if (condition) {
-    pass += 1;
-    console.log("  ✓ " + name);
-  } else {
-    fail += 1;
-    console.log("  ✗ " + name + (detail ? " — " + detail : ""));
-  }
-};
+const { ok, finish } = createChecks();
 
 function transport(initial = {}) {
   const state = {
@@ -159,10 +133,5 @@ console.log("\n工作现场存储");
   ok("延迟写失败通过回调通知界面", errors.some((message) => message.includes("CAS 冲突")));
 }
 
-if (fail > 0) {
-  console.error("\n" + fail + " 项失败");
-  process.exitCode = 1;
-} else {
-  console.log("\n" + pass + " 项通过");
-}
+finish();
 

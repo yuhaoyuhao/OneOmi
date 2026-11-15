@@ -1,12 +1,12 @@
 // VW-10 验证：显示路径的位图像素上限。
 // 直接复用 scripts/pdf-viewer-test.mjs 的 jsdom 挂载夹具（不改动原文件），
 // 只把假页面的尺寸换成大页面 + 把 zoom 拉到 4，让上限真正生效。
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { ROOT, readSource } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const source = readFileSync(join(ROOT, "scripts/pdf-viewer-test.mjs"), "utf8");
+const source = readSource("scripts/pdf-viewer-test.mjs");
 
 const injected = `
 // ── VW-10：大页面 + 4 倍缩放时，位图像素必须被上限压住 ──
@@ -26,11 +26,11 @@ ok("CSS 显示尺寸不受像素上限影响", Number.parseFloat(canvas?.style?.
 let patched = source.replace('getViewport: ({ scale }) => ({ width: 800 * scale, height: 1000 * scale })',
   'getViewport: ({ scale }) => ({ width: 2000 * scale, height: 2800 * scale })');
 if (patched === source) throw new Error("未能替换 fake page viewport —— pdf-viewer-test.mjs 结构变了");
-// 🔴 生成的副本不在 scripts/ 下，`import.meta.url` 推不出项目根；
-//    必须把 ROOT 固定成解析后的绝对路径，否则夹具读不到 src/viewers/PdfViewer.tsx。
-const rootLine = 'const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");';
-if (!patched.includes(rootLine)) throw new Error("找不到 ROOT 声明 —— pdf-viewer-test.mjs 结构变了");
-patched = patched.replace(rootLine, () => `const ROOT = ${JSON.stringify(ROOT)};`);
+// 🔴 生成的副本不在 scripts/ 下，相对路径的 harness 导入会解析失败；
+//    必须把它固定成 harness 的绝对 file URL（项目根由 harness 自己推出，不依赖副本位置）。
+const harnessImport = 'from "./lib/harness.mjs"';
+if (!patched.includes(harnessImport)) throw new Error("找不到 harness 导入 —— pdf-viewer-test.mjs 结构变了");
+patched = patched.replace(harnessImport, () => `from ${JSON.stringify(pathToFileURL(join(ROOT, "scripts/lib/harness.mjs")).href)}`);
 // 🔴 锚点用**唯一标记**定位，不用卸载那行代码本身：
 //    用代码本身做锚点时，被测文件里任何注释只要逐字提到它，
 //    注入代码就会被塞进注释中间，报出来的错误还指向无关的行。

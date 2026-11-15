@@ -1,23 +1,7 @@
 // PDF anchor persistence and reading-AI transport contract checks.
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import vm from "node:vm";
-import ts from "typescript";
+import { createChecks, loadTs } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-let pass = 0;
-let fail = 0;
-const ok = (name, condition, detail = "") => {
-  if (condition) {
-    pass += 1;
-    console.log(`  ✓ ${name}`);
-  } else {
-    fail += 1;
-    console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`);
-  }
-};
+const { ok, finish } = createChecks();
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const hashA = "a".repeat(64);
@@ -29,19 +13,7 @@ const pdf = (page, documentHash = hashA, textSource = "text") => ({
   rects: [{ x: 0.1, y: 0.2, width: 0.3, height: 0.04 }],
 });
 
-function compileModule(sourcePath, requireMap) {
-  const source = readFileSync(sourcePath, "utf8");
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, isolatedModules: true },
-    fileName: sourcePath,
-  }).outputText;
-  const nativeRequire = createRequire(import.meta.url);
-  const localModule = { exports: {} };
-  const localRequire = (specifier) => requireMap[specifier] ?? nativeRequire(specifier);
-  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath });
-  factory(localRequire, localModule, localModule.exports);
-  return localModule.exports;
-}
+const compileModule = (sourcePath, requireMap) => loadTs(sourcePath, requireMap, { compilerOptions: { isolatedModules: true } });
 
 const annotationState = { content: null, writes: [] };
 const annotationApi = {
@@ -52,7 +24,7 @@ const annotationApi = {
     return { name, bytes: content.length, fingerprint: "test", snapshot: null };
   },
 };
-const annotations = compileModule(join(ROOT, "src/lib/annotations.ts"), { "./api": { api: annotationApi } });
+const annotations = compileModule("src/lib/annotations.ts",{ "./api": { api: annotationApi } });
 
 console.log("\nAnnotation PDF metadata\n");
 const legacy = {
@@ -143,7 +115,7 @@ const fakeAnnotations = {
     return clone(annotation);
   },
 };
-const reading = compileModule(join(ROOT, "src/lib/readingAi.ts"), {
+const reading = compileModule("src/lib/readingAi.ts",{
   "./api": { api: readingApi },
   "./annotations": fakeAnnotations,
 });
@@ -202,5 +174,4 @@ try {
 }
 ok("阅读 AI 拒绝非法 PDF metadata", invalidReading);
 
-console.log(`\n${pass} 通过 · ${fail} 失败\n`);
-process.exit(fail === 0 ? 0 : 1);
+finish({ exit: true });

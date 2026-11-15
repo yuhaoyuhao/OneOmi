@@ -5,40 +5,12 @@
 // 2. 保存进行中切换文件，旧保存完成后不能抢占新文件；
 // 3. 保存进行中继续输入，旧快照可以落盘，但新输入必须留在编辑器里。
 
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import vm from "node:vm";
-import ts from "typescript";
 import React, { act } from "react";
-import { JSDOM } from "jsdom";
+import { createChecks, installDom, loadTs } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const sourcePath = join(ROOT, "src/components/TextEditor.tsx");
-let pass = 0;
-let fail = 0;
+const { ok, finish } = createChecks();
 
-const ok = (name, condition, detail = "") => {
-  if (condition) {
-    pass += 1;
-    console.log(`  ✓ ${name}`);
-  } else {
-    fail += 1;
-    console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`);
-  }
-};
-
-const dom = new JSDOM("<!doctype html><html><body></body></html>", {
-  url: "http://oneomi.test/",
-});
-for (const key of ["window", "document", "navigator", "HTMLElement", "HTMLTextAreaElement", "Node", "Event", "KeyboardEvent"]) {
-  Object.defineProperty(globalThis, key, {
-    configurable: true,
-    value: dom.window[key],
-  });
-}
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const dom = installDom({ globals: ["HTMLTextAreaElement", "Event", "KeyboardEvent"] });
 dom.window.requestAnimationFrame = (callback) => setTimeout(callback, 0);
 
 const state = {
@@ -82,22 +54,6 @@ const markdown = {
   },
 };
 
-// 仅将 TSX 编译到内存。CSS、Tauri API 和 Markdown 渲染器都在边界处替换，
-// 所以测试仍然执行 TextEditor 本身的 React 状态与事件逻辑。
-let source = readFileSync(sourcePath, "utf8");
-source = source.replace(/import\s+["']\.\/editor\.css["'];?\s*/g, "");
-const compiled = ts.transpileModule(source, {
-  compilerOptions: {
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.CommonJS,
-    jsx: ts.JsxEmit.ReactJSX,
-    esModuleInterop: true,
-  },
-  fileName: sourcePath,
-}).outputText;
-
-const nativeRequire = createRequire(import.meta.url);
-const localModule = { exports: {} };
 // 阅读设置与阅读进度不是这三个用例关心的对象（它们只钉保存/读取行为），
 // 所以按固定默认值打桩：真实模块会走 api.readAppData/writeAppData，
 // 那是另一层测试该覆盖的，这里换成确定值反而更稳。
@@ -138,26 +94,19 @@ const readingProgressStub = {
   }),
 };
 const lightboxStub = { ImageLightbox: () => null };
-const localRequire = (specifier) => {
-  if (specifier === "../lib/api") return { api };
-  if (specifier === "../lib/markdown") return markdown;
-  if (specifier === "../lib/externalLinks") return { LINK_STATUS_EVENT: "oneomi-link-status" };
-  if (specifier === "../lib/readerSettings") return readerSettingsStub;
-  if (specifier === "../lib/readingProgress") return readingProgressStub;
-  if (specifier === "./ImageLightbox") return lightboxStub;
+// 仅将 TSX 编译到内存。Tauri API 和 Markdown 渲染器都在边界处替换，
+// 所以测试仍然执行 TextEditor 本身的 React 状态与事件逻辑。
+const TextEditor = loadTs("src/components/TextEditor.tsx", {
+  "../lib/api": { api },
+  "../lib/markdown": markdown,
+  "../lib/externalLinks": { LINK_STATUS_EVENT: "oneomi-link-status" },
+  "../lib/readerSettings": readerSettingsStub,
+  "../lib/readingProgress": readingProgressStub,
+  "./ImageLightbox": lightboxStub,
   // Shared reader controls are exercised through the real Markdown viewer in audit-viewer-test.
-  if (specifier === "./ReaderSettingsPanel") return { ReaderSettingsPanel: () => null };
-  if (specifier === "@tauri-apps/plugin-dialog") return dialog;
-  if (specifier === "react") return nativeRequire("react");
-  if (specifier === "react/jsx-runtime") return nativeRequire("react/jsx-runtime");
-  return nativeRequire(specifier);
-};
-const factory = vm.runInThisContext(
-  `(function(require, module, exports) {\n${compiled}\n})`,
-  { filename: sourcePath },
-);
-factory(localRequire, localModule, localModule.exports);
-const TextEditor = localModule.exports.default;
+  "./ReaderSettingsPanel": { ReaderSettingsPanel: () => null },
+  "@tauri-apps/plugin-dialog": dialog,
+}).default;
 
 const tick = async () => {
   await Promise.resolve();
@@ -285,5 +234,4 @@ ok("预览错误可见", host.textContent.includes("预览失败"));
 ok("预览错误不会注入 HTML", host.querySelector(".editor-preview-error")?.textContent.includes("<img") && !host.querySelector(".editor-preview-error img"));
 
 await act(async () => { root.unmount(); await tick(); });
-console.log(`\n${pass} 通过 · ${fail} 失败\n`);
-process.exit(fail === 0 ? 0 : 1);
+finish({ exit: true });

@@ -1,32 +1,7 @@
 // Focused range-source and PDF-session lifecycle checks.
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import vm from "node:vm";
-import ts from "typescript";
+import { createChecks, loadTs } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-let pass = 0;
-let fail = 0;
-const ok = (name, condition, detail = "") => {
-  if (condition) { pass += 1; console.log(`  ✓ ${name}`); }
-  else { fail += 1; console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`); }
-};
-
-function compileModule(sourcePath, requireMap) {
-  const source = readFileSync(sourcePath, "utf8");
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
-    fileName: sourcePath,
-  }).outputText;
-  const nativeRequire = createRequire(import.meta.url);
-  const localModule = { exports: {} };
-  const localRequire = (specifier) => requireMap[specifier] ?? nativeRequire(specifier);
-  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath });
-  factory(localRequire, localModule, localModule.exports);
-  return localModule.exports;
-}
+const { ok, finish } = createChecks();
 
 const calls = [];
 let closeCalls = [];
@@ -53,10 +28,10 @@ const rangeApi = {
   readBinaryFile: async () => { binaryReads += 1; return { size: 4, base64: "JVBE" }; },
 };
 const fakeApi = { ...rangeApi };
-const sourceModule = compileModule(join(ROOT, "src/lib/pdfSource.ts"), { "./api": { api: fakeApi } });
-const sessionsModule = compileModule(join(ROOT, "src/lib/pdfSessions.ts"), { "./pdfSource": sourceModule });
-const markdownSanitizeModule = compileModule(join(ROOT, "src/lib/markdownSanitize.ts"), {});
-const extractionModule = compileModule(join(ROOT, "src/lib/documentExtraction.ts"), {
+const sourceModule = loadTs("src/lib/pdfSource.ts", { "./api": { api: fakeApi } });
+const sessionsModule = loadTs("src/lib/pdfSessions.ts", { "./pdfSource": sourceModule });
+const markdownSanitizeModule = loadTs("src/lib/markdownSanitize.ts");
+const extractionModule = loadTs("src/lib/documentExtraction.ts", {
   "./api": { api: fakeApi },
   "./markdownSanitize": markdownSanitizeModule,
   "./pdfSource": sourceModule,
@@ -247,5 +222,4 @@ ok("已解锁会话提取不再次打开 reader 或触发密码加载", extracti
 ok("借用 PDF 提取不 cleanup 共享 page proxy", borrowedPageCleanups === 0);
 await extractionOwner.release();
 
-if (fail > 0) { console.error(`\n${pass} 通过 · ${fail} 失败`); process.exitCode = 1; }
-else console.log(`\n${pass} 通过 · 0 失败`);
+finish();

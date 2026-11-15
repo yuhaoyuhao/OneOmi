@@ -1,34 +1,19 @@
 // PDF viewer behavior checks. The TSX component is compiled from the real
 // source and mounted in jsdom; pdf.js and Tauri are replaced only at their
 // boundaries so lifecycle, selection, overlays and draft state are exercised.
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import vm from "node:vm";
-import ts from "typescript";
 import React, { act } from "react";
-import { JSDOM } from "jsdom";
+import { createChecks, installDom, loadTs } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const SOURCE_PATH = join(ROOT, "src/viewers/PdfViewer.tsx");
-let pass = 0;
-let fail = 0;
-const ok = (name, condition, detail = "") => {
-  if (condition) { pass += 1; console.log(`  ✓ ${name}`); }
-  else { fail += 1; console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`); }
-};
+const { ok, finish } = createChecks();
 
-const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://oneomi.test/" });
-for (const key of ["window", "document", "navigator", "HTMLElement", "HTMLCanvasElement", "HTMLTextAreaElement", "Node", "NodeFilter", "Event", "MouseEvent", "KeyboardEvent", "Range"]) {
-  Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
-}
+const dom = installDom({
+  globals: ["HTMLCanvasElement", "HTMLTextAreaElement", "NodeFilter", "Event", "MouseEvent", "KeyboardEvent", "Range"],
+});
 // jsdom 没有 scrollIntoView；装一个探针，才能断言"什么时候滚了页面"。
 const scrollCalls = [];
 dom.window.HTMLElement.prototype.scrollIntoView = function scrollIntoView() {
   scrollCalls.push(this.dataset?.page ?? "?");
 };
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 dom.window.requestAnimationFrame = (callback) => setTimeout(callback, 0);
 dom.window.CSS ??= {};
 globalThis.CSS = dom.window.CSS;
@@ -276,35 +261,20 @@ const fakeAnnotations = {
   subscribeAnnotations: (listener) => { state.observers.add(listener); return () => state.observers.delete(listener); },
 };
 
-function compileModule(sourcePath, requireMap) {
-  let source = readFileSync(sourcePath, "utf8");
-  source = source.replace(/import\s+["']\.\/pdf\.css["'];?\s*/g, "");
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
-    fileName: sourcePath,
-  }).outputText;
-  const nativeRequire = createRequire(import.meta.url);
-  const localModule = { exports: {} };
-  const localRequire = (specifier) => requireMap[specifier] ?? nativeRequire(specifier);
-  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath });
-  factory(localRequire, localModule, localModule.exports);
-  return localModule.exports;
-}
-
-const pdfSourceModule = compileModule(join(ROOT, "src/lib/pdfSource.ts"), {
+const pdfSourceModule = loadTs("src/lib/pdfSource.ts", {
   "./api": { api: fakeApi },
 });
-const pdfSessionsModule = compileModule(join(ROOT, "src/lib/pdfSessions.ts"), {
+const pdfSessionsModule = loadTs("src/lib/pdfSessions.ts", {
   "./pdfSource": pdfSourceModule,
 });
-const extractionModule = compileModule(join(ROOT, "src/lib/documentExtraction.ts"), {
+const extractionModule = loadTs("src/lib/documentExtraction.ts", {
   "./api": { api: fakeApi },
   "./pdfSource": pdfSourceModule,
   "./pdfSessions": pdfSessionsModule,
-  "./markdownSanitize": compileModule(join(ROOT, "src/lib/markdownSanitize.ts"), {}),
+  "./markdownSanitize": loadTs("src/lib/markdownSanitize.ts"),
 });
 
-const sourceModule = compileModule(SOURCE_PATH, {
+const sourceModule = loadTs("src/viewers/PdfViewer.tsx", {
   "../lib/api": { api: fakeApi },
   "../lib/annotations": fakeAnnotations,
   "../lib/documentExtraction": extractionModule,
@@ -327,14 +297,11 @@ const sourceModule = compileModule(SOURCE_PATH, {
   // 灯箱只在真实点击时才用到；本文件的渲染断言不点页面，打桩保持轻量
   "../components/ImageLightbox": { ImageLightbox: () => null },
   // 缩略图用真实实现：它"进入视口才渲染"的行为正是要测的东西，换成空壳就测不到。
-  "../components/PdfThumbnail": compileModule(join(ROOT, "src/components/PdfThumbnail.tsx"), {}),
-  "./pdf.css": {},
+  "../components/PdfThumbnail": loadTs("src/components/PdfThumbnail.tsx"),
   // 导出走系统保存框；测试只关心"选中的路径 + 写进去的内容"。
   "@tauri-apps/plugin-dialog": { save: async () => state.saveDialogPath },
   "pdfjs-dist": fakePdfjs,
   "pdfjs-dist/build/pdf.worker.min.mjs?url": { default: "worker" },
-  react: createRequire(import.meta.url)("react"),
-  "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
 });
 const PdfViewer = sourceModule.PdfViewer ?? sourceModule.default;
 
@@ -872,5 +839,4 @@ ok("卸载时销毁密码任务并清理待决回调",
   state.loadingDestroys > loadingDestroysBeforeUnmount
   && state.passwordAttempts.length === passwordAttemptsBeforeUnmount
   && !host.querySelector("#omi-pdf-password-dialog"));
-if (fail > 0) { console.error(`\n${pass} 通过 · ${fail} 失败`); process.exitCode = 1; }
-else console.log(`\n${pass} 通过 · 0 失败`);
+finish();

@@ -9,6 +9,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, mkdirSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { snapshotDirOf } from "../cli/common.mjs";
+import { createChecks } from "./lib/harness.mjs";
 
 const HOME = mkdtempSync(join(tmpdir(), "oneomi-selftest-"));
 process.env.ONEOMI_HOME = HOME;
@@ -65,11 +66,7 @@ function runBg(script, args, mark, { waitMs = 8000 } = {}) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-let pass = 0, fail = 0;
-function ok(name, cond, detail = "") {
-  if (cond) { pass++; console.log(`  ✓ ${name}`); }
-  else { fail++; console.log(`  ✗ ${name} ${detail}`); }
-}
+const { ok, finish } = createChecks();
 
 console.log("\n通道协议自检\n");
 
@@ -1031,5 +1028,4 @@ rmSync(HOME, { recursive: true, force: true });
   rmSync(other, { recursive: true, force: true });
 }
 
-console.log(`\n${pass} 通过 · ${fail} 失败\n`);
-process.exit(fail === 0 ? 0 : 1);
+finish({ exit: true });

@@ -2,23 +2,20 @@
 // 覆盖正文范围切换、单字中文触发、过期异步结果、失败重试和命中回跳。
 
 import assert from "node:assert/strict";
-import { resolve, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
-import { JSDOM } from "jsdom";
+import { resolve } from "node:path";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { Simulate } from "react-dom/test-utils";
 import { createServer } from "vite";
+import { ROOT, installDom } from "./lib/harness.mjs";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { url: "http://oneomi.test/" });
-for (const key of ["window", "document", "navigator", "HTMLElement", "Node", "Element", "Event", "KeyboardEvent", "getComputedStyle"]) {
-  Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: dom.window[key] });
-}
+const dom = installDom({
+  html: "<!doctype html><html><body><div id='root'></div></body></html>",
+  globals: ["Element", "Event", "KeyboardEvent", "getComputedStyle"],
+});
 dom.window.HTMLElement.prototype.attachEvent = () => {};
 dom.window.HTMLElement.prototype.detachEvent = () => {};
 dom.window.HTMLElement.prototype.scrollIntoView = () => {};
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const vite = await createServer({
   root: ROOT,

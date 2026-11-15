@@ -1,18 +1,10 @@
 // Exercise retained formats at component boundaries.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import ts from "typescript";
 import React, { act } from "react";
-import { JSDOM } from "jsdom";
 import { zipSync, strToU8 } from "fflate";
+import { installDom, loadTs, readSource } from "./lib/harness.mjs";
 
-const require = createRequire(import.meta.url);
-const dom = new JSDOM("<!doctype html><body></body>", { url: "http://oneomi.test/" });
-for (const key of ["window", "document", "navigator", "HTMLElement", "Node"]) {
-  Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
-}
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+installDom();
 let binary = new Uint8Array();
 let reads = 0;
 const opened = [];
@@ -23,18 +15,11 @@ const api = {
   revealInFinder: async path => { revealed.push(path); },
 };
 function load(file, extra = {}) {
-  const module = { exports: {} };
-  const js = ts.transpileModule(readFileSync(new URL("../" + file, import.meta.url), "utf8"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
-    fileName: file,
-  }).outputText;
-  new Function("require", "module", "exports", js)(name => {
-    if (name in extra) return extra[name];
-    if (name === "../lib/api") return { api, formatSize: n => n + " B" };
-    if (name === "../lib/documentExtraction") return { decodeBase64: value => new Uint8Array(Buffer.from(value, "base64")) };
-    return require(name);
-  }, module, module.exports);
-  return module.exports;
+  return loadTs(file, {
+    "../lib/api": { api, formatSize: n => n + " B" },
+    "../lib/documentExtraction": { decodeBase64: value => new Uint8Array(Buffer.from(value, "base64")) },
+    ...extra,
+  });
 }
 const { fflate } = load("src/viewers/fflate-shim.ts");
 const { ArchiveViewer, XmindViewer, UnsupportedByPath } = load("src/viewers/MiscViewers.tsx", { "./fflate-shim": { fflate } });
@@ -105,7 +90,7 @@ for (const [path, expected] of [
 opened.length = 0;
 await click("用系统默认程序打开");
 assert.deepEqual(opened, ["/misc/unknown.zzz"]);
-const appSource = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+const appSource = readSource("src/App.tsx");
 assert.match(appSource, /case "unsupported"[\s\S]{0,120}UnsupportedByPath/);
 console.log("✓ Formats without a built-in preview explain themselves and route from App");
 

@@ -5,24 +5,11 @@
 //   3. 异步 click 等待 React commit 后，回复携带新 path/page。
 
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { JSDOM } from "jsdom";
-import ts from "typescript";
 import React, { act, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { installDom, loadTs } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const require = createRequire(import.meta.url);
-const source = readFileSync(join(ROOT, "src/lib/agentChannel.ts"), "utf8");
-
-const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://oneomi.test/" });
-for (const key of ["window", "document", "navigator", "HTMLElement", "Node", "Element", "Event", "KeyboardEvent", "MutationObserver", "getComputedStyle"]) {
-  Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: dom.window[key] });
-}
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+installDom({ globals: ["Element", "Event", "KeyboardEvent", "MutationObserver", "getComputedStyle"] });
 const originalConsoleError = console.error;
 console.error = (...args) => {
   if (String(args[0] ?? "").includes("not wrapped in act")) return;
@@ -37,26 +24,10 @@ const api = {
   replyControl: async (result) => { controlReplies.push(result); notifyWaiters(); },
 };
 
-const compiled = ts.transpileModule(source, {
-  compilerOptions: {
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.CommonJS,
-    esModuleInterop: true,
-    isolatedModules: true,
-  },
-  fileName: "agentChannel.ts",
-}).outputText;
-const module = { exports: {} };
-new Function("require", "module", "exports", compiled)(
-  (specifier) => {
-    if (specifier === "../lib/api") return { api };
-    if (specifier === "./agentHost") return { agentToken: () => "test-token" };
-    return require(specifier);
-  },
-  module,
-  module.exports,
-);
-const { useAgentChannel } = module.exports;
+const { useAgentChannel } = loadTs("src/lib/agentChannel.ts", {
+  "../lib/api": { api },
+  "./agentHost": { agentToken: () => "test-token" },
+}, { compilerOptions: { isolatedModules: true } });
 assert.equal(typeof useAgentChannel, "function", "useAgentChannel 应可加载");
 
 const actionCalls = { body: 0, disabled: 0, async: 0, cancel: 0 };

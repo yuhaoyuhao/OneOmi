@@ -1,15 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { createRequire } from "node:module";
 import ts from "typescript";
 import React, { act } from "react";
-import { JSDOM } from "jsdom";
+import { installDom, nativeRequire, readSource } from "./lib/harness.mjs";
 
-const dom = new JSDOM("<div id='root'></div>", { url: "http://oneomi.test" });
-Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement,
-  Node: dom.window.Node, Event: dom.window.Event, localStorage: dom.window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
-Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
+const dom = installDom({ html: "<div id='root'></div>", url: "http://oneomi.test", globals: ["Event", "localStorage"] });
 dom.window.HTMLElement.prototype.attachEvent = () => {};
 dom.window.HTMLElement.prototype.detachEvent = () => {};
 const { createRoot } = await import("react-dom/client");
@@ -35,8 +30,7 @@ const annotations = {
     Object.assign(item, patch); changed(); return clone(item);
   },
 };
-const nativeRequire = createRequire(import.meta.url);
-const source = readFileSync(new URL("../src/components/ReaderNotes.tsx", import.meta.url), "utf8").replace(/^import "\.\/reader-notes.css";$/m, "");
+const source = readSource("src/components/ReaderNotes.tsx").replace(/^import "\.\/reader-notes.css";$/m, "");
 const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
 const module = { exports: {} };
 vm.runInNewContext(`(function(require,module,exports){${output}\n})`, { localStorage, console, setTimeout, clearTimeout })(specifier => {

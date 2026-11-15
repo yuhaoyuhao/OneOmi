@@ -5,41 +5,22 @@
 // import 由 require 边界注入；测试的是 DOM 行为而不是源代码字符串。
 
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { JSDOM } from "jsdom";
-import ts from "typescript";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { Simulate } from "react-dom/test-utils";
-
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const require = createRequire(import.meta.url);
-const source = readFileSync(join(ROOT, "src/components/ChatPanel.tsx"), "utf8");
+import { createChecks, installDom, loadTs } from "./lib/harness.mjs";
 
 // jsdom 要先接到 global，ReactDOM 的事件系统和 DOMPurify 才能走浏览器分支。
-const dom = new JSDOM("<!doctype html><html><body></body></html>", {
-  url: "http://oneomi.test/",
+const dom = installDom({
+  globals: [
+    "Element", "Text", "Event", "KeyboardEvent", "CompositionEvent", "MouseEvent",
+    "MutationObserver", "getComputedStyle",
+  ],
 });
 // React's legacy input polyfill checks these IE hooks in jsdom. Providing
 // no-op shims keeps the test output focused on actual component failures.
 dom.window.HTMLElement.prototype.attachEvent = () => {};
 dom.window.HTMLElement.prototype.detachEvent = () => {};
-const windowKeys = [
-  "window", "document", "navigator", "HTMLElement", "Node", "Element", "Text",
-  "Event", "KeyboardEvent", "CompositionEvent", "MouseEvent", "MutationObserver",
-  "getComputedStyle",
-];
-for (const key of windowKeys) {
-  Object.defineProperty(globalThis, key, {
-    configurable: true,
-    writable: true,
-    value: dom.window[key],
-  });
-}
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 if (!globalThis.navigator.clipboard) {
   Object.defineProperty(globalThis.navigator, "clipboard", {
     configurable: true,
@@ -49,82 +30,27 @@ if (!globalThis.navigator.clipboard) {
 
 const apiBoundary = {};
 const trashBoundary = { sessions: [], restored: [] };
-const compiled = ts.transpileModule(source, {
-  compilerOptions: {
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.CommonJS,
-    jsx: ts.JsxEmit.ReactJSX,
-    esModuleInterop: true,
-    isolatedModules: true,
-  },
-  fileName: "ChatPanel.tsx",
-}).outputText;
-
-const componentModule = { exports: {} };
-
-/** 编译并加载 src/lib/agentNames.ts（纯常量，无副作用）。 */
-function loadAgentNames() {
-  const agentSource = readFileSync(new URL("../src/lib/agentNames.ts", import.meta.url), "utf8");
-  const agentModule = { exports: {} };
-  const agentCompiled = ts.transpileModule(agentSource, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.CommonJS,
-      esModuleInterop: true,
-      isolatedModules: true,
-    },
-    fileName: "agentNames.ts",
-  }).outputText;
-  new Function("require", "module", "exports", agentCompiled)(injectedRequire, agentModule, agentModule.exports);
-  return agentModule.exports;
-}
-function loadChatSessions() {
-  const sessionSource = readFileSync(new URL("../src/lib/chatSessions.ts", import.meta.url), "utf8");
-  const sessionModule = { exports: {} };
-  const sessionCompiled = ts.transpileModule(sessionSource, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.CommonJS,
-      esModuleInterop: true,
-      isolatedModules: true,
-    },
-    fileName: "chatSessions.ts",
-  }).outputText;
-  new Function("require", "module", "exports", sessionCompiled)(injectedRequire, sessionModule, sessionModule.exports);
-  return sessionModule.exports;
-}
-const injectedRequire = (specifier) => {
-  if (specifier === "../lib/api") return { api: apiBoundary };
-  // agent 名单是纯常量模块：用同一套 transpile 机制读真身，
-  // 既不复制一份会漂移的常量，也不依赖 Node 能不能直接 require .ts。
-  if (specifier === "../lib/agentNames") return loadAgentNames();
-  if (specifier === "../lib/chatSessions") return loadChatSessions();
-  if (specifier === "../lib/sessionTrash") return { sessionTrash: {
+// agent 名单与会话模块是纯模块：用同一套 loadTs 读真身，
+// 既不复制一份会漂移的常量，也不依赖 Node 能不能直接 require .ts。
+const loadPure = (path) => loadTs(path, {}, { compilerOptions: { isolatedModules: true } });
+const loadAgentNames = () => loadPure("src/lib/agentNames.ts");
+const loadChatSessions = () => loadPure("src/lib/chatSessions.ts");
+const { ChatPanel } = loadTs("src/components/ChatPanel.tsx", {
+  "../lib/api": { api: apiBoundary },
+  "../lib/sessionTrash": { sessionTrash: {
     list: async () => ({ sessions: structuredClone(trashBoundary.sessions) }),
     restore: async (id, stamp) => { trashBoundary.restored.push({ id, stamp }); trashBoundary.sessions = trashBoundary.sessions.filter(item => !(item.id === id && item.stamp === stamp)); return { id, stamp, restored: 1 }; },
-  } };
-  if (specifier === "./chat.css") return {};
-  return require(specifier);
-};
-new Function("require", "module", "exports", compiled)(
-  injectedRequire,
-  componentModule,
-  componentModule.exports,
-);
-const { ChatPanel } = componentModule.exports;
+  } },
+}, {
+  compilerOptions: { isolatedModules: true },
+  resolve: (specifier) => {
+    if (specifier === "../lib/agentNames") return loadAgentNames();
+    if (specifier === "../lib/chatSessions") return loadChatSessions();
+  },
+});
 assert.equal(typeof ChatPanel, "function", "组件应可由 TSX transpile 后挂载");
 
-let pass = 0;
-let fail = 0;
-const ok = (name, condition, details = "") => {
-  if (condition) {
-    pass += 1;
-    console.log(`  ✓ ${name}`);
-  } else {
-    fail += 1;
-    console.log(`  ✗ ${name}${details ? ` — ${details}` : ""}`);
-  }
-};
+const { ok, finish } = createChecks();
 
 const wait = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 const settle = async (ms = 0) => {
@@ -528,5 +454,4 @@ console.log("\nChatPanel 行为回归\n");
   await unmount(view);
 }
 
-console.log(`\n${pass} 通过 · ${fail} 失败\n`);
-process.exit(fail === 0 ? 0 : 1);
+finish({ exit: true });

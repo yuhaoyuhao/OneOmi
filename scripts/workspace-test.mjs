@@ -5,32 +5,17 @@
 // 让测试聚焦工作台状态、导航队列和编辑器生命周期。
 
 import assert from "node:assert/strict";
-import { resolve, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
-import { JSDOM } from "jsdom";
+import { dirname, resolve } from "node:path";
 import { createServer } from "vite";
+import { ROOT, installDom } from "./lib/harness.mjs";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", {
+const dom = installDom({
+  html: "<!doctype html><html><body><div id='root'></div></body></html>",
   url: "http://localhost/",
+  globals: ["HTMLInputElement", "Event", "KeyboardEvent", "localStorage"],
 });
-
-Object.assign(globalThis, {
-  window: dom.window,
-  document: dom.window.document,
-  HTMLElement: dom.window.HTMLElement,
-  HTMLInputElement: dom.window.HTMLInputElement,
-  Node: dom.window.Node,
-  Event: dom.window.Event,
-  KeyboardEvent: dom.window.KeyboardEvent,
-  getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
-  IS_REACT_ACT_ENVIRONMENT: true,
-});
-Object.defineProperty(globalThis, "navigator", {
-  configurable: true,
-  value: dom.window.navigator,
-});
-Object.defineProperty(globalThis, "localStorage", { configurable: true, value: dom.window.localStorage });
+// getComputedStyle 必须绑定到 window，不能走 installDom 的 globals。
+globalThis.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
 const { default: React, act } = await import("react");
 const { Simulate } = await import("react-dom/test-utils");
 const { createRoot } = await import("react-dom/client");

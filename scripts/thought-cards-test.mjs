@@ -1,46 +1,19 @@
 // 思考卡片行为回归：挂载真实 ThoughtCards，替换持久化与系统对话框边界。
 // 覆盖搜索、划线转卡片、失败时保留草稿、导出筛选结果和取消导出不写盘。
 
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import vm from "node:vm";
-import ts from "typescript";
 import React, { act } from "react";
-import { JSDOM } from "jsdom";
+import { createChecks, installDom, loadTs } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-let pass = 0;
-let fail = 0;
-const ok = (name, condition, detail = "") => {
-  if (condition) {
-    pass += 1;
-    console.log(`  ✓ ${name}`);
-  } else {
-    fail += 1;
-    console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`);
-  }
-};
+const { ok, finish } = createChecks();
 
-const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", {
-  url: "http://oneomi.test/",
+const dom = installDom({
+  html: "<!doctype html><html><body><div id='root'></div></body></html>",
+  globals: ["HTMLInputElement", "HTMLTextAreaElement", "Event", "KeyboardEvent"],
 });
 dom.window.HTMLElement.prototype.attachEvent = () => {};
 dom.window.HTMLElement.prototype.detachEvent = () => {};
-Object.assign(globalThis, {
-  window: dom.window,
-  document: dom.window.document,
-  HTMLElement: dom.window.HTMLElement,
-  HTMLInputElement: dom.window.HTMLInputElement,
-  HTMLTextAreaElement: dom.window.HTMLTextAreaElement,
-  Node: dom.window.Node,
-  Event: dom.window.Event,
-  KeyboardEvent: dom.window.KeyboardEvent,
-  getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
-  IS_REACT_ACT_ENVIRONMENT: true,
-});
-Object.defineProperty(globalThis, "navigator", { configurable: true, value: dom.window.navigator });
+// getComputedStyle 必须绑定到 window，不能走 installDom 的 globals。
+globalThis.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
 dom.window.requestAnimationFrame = (callback) => setTimeout(callback, 0);
 
 const annotation = (id, quote, note, path, isCard, updatedAt, pdf) => ({
@@ -142,83 +115,51 @@ const deferred = () => {
   return { promise, resolve };
 };
 
-function compileModule(sourcePath) {
-  let source = readFileSync(sourcePath, "utf8");
-  source = source.replace(/import\s+["']\.\/thought-cards\.css["'];?\s*/g, "");
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.CommonJS,
-      jsx: ts.JsxEmit.ReactJSX,
-      esModuleInterop: true,
+// checkExport.ts 只有类型 import；任何运行时依赖都给空对象。
+const checkExportModule = loadTs("src/lib/checkExport.ts", {}, { resolve: () => ({}) });
+
+const componentModule = loadTs("src/components/ThoughtCards.tsx", {
+  "../lib/annotations": annotationsModule,
+  "../lib/readingAi": {
+    sourceFromAnnotation: item => ({ path: item.path, quote: item.quote, start: item.start, end: item.end, prefix: item.prefix, suffix: item.suffix, heading: "", annotationId: item.id, ...(item.pdf === undefined ? {} : { pdf: clone(item.pdf) }) }),
+    readReadingAnalyses: async () => state.aiHistory ?? [],
+    subscribeReadingAnalyses: () => () => {},
+  },
+  "../lib/knowledgeChecks": {
+    readKnowledgeChecks: async () => clone(state.knowledgeChecks),
+    subscribeKnowledgeChecks: () => () => {},
+  },
+  "../lib/checkRevisions": {
+    readCheckRevisions: async () => { state.revisionReads += 1; return clone(state.revisions); },
+    readCheckRevisionTrash: async () => clone(state.revisionTrash),
+    subscribeCheckRevisions: () => () => {},
+    setCheckRevisionCard: async (id, isCard) => {
+      state.revisionCardUpdates.push({ id, isCard });
+      const found = state.revisions.find((item) => item.id === id);
+      if (!found) return null;
+      found.isCard = isCard;
+      return clone(found);
     },
-    fileName: sourcePath,
-  }).outputText;
-  const nativeRequire = createRequire(import.meta.url);
-  const localModule = { exports: {} };
-  const localRequire = (specifier) => {
-    if (specifier === "../lib/annotations") return annotationsModule;
-    if (specifier === "../lib/readingAi") return {
-      sourceFromAnnotation: item => ({ path: item.path, quote: item.quote, start: item.start, end: item.end, prefix: item.prefix, suffix: item.suffix, heading: "", annotationId: item.id, ...(item.pdf === undefined ? {} : { pdf: clone(item.pdf) }) }),
-      readReadingAnalyses: async () => state.aiHistory ?? [],
-      subscribeReadingAnalyses: () => () => {},
-    };
-    if (specifier === "../lib/knowledgeChecks") return {
-      readKnowledgeChecks: async () => clone(state.knowledgeChecks),
-      subscribeKnowledgeChecks: () => () => {},
-    };
-    if (specifier === "../lib/checkRevisions") return {
-      readCheckRevisions: async () => { state.revisionReads += 1; return clone(state.revisions); },
-      readCheckRevisionTrash: async () => clone(state.revisionTrash),
-      subscribeCheckRevisions: () => () => {},
-      setCheckRevisionCard: async (id, isCard) => {
-        state.revisionCardUpdates.push({ id, isCard });
-        const found = state.revisions.find((item) => item.id === id);
-        if (!found) return null;
-        found.isCard = isCard;
-        return clone(found);
-      },
-      deleteCheckRevision: async (id) => {
-        state.revisionDeletes.push(id);
-        const deleted = state.revisions.find((item) => item.id === id);
-        const before = state.revisions.length;
-        state.revisions = state.revisions.filter((item) => item.id !== id);
-        if (deleted) state.revisionTrash.unshift({ deletedAt: Date.now(), revision: clone(deleted) });
-        return state.revisions.length !== before;
-      },
-      restoreCheckRevisionFromTrash: async (id) => {
-        const index = state.revisionTrash.findIndex((entry) => entry.revision.id === id);
-        if (index < 0) return null;
-        const [entry] = state.revisionTrash.splice(index, 1);
-        state.revisions.push(clone(entry.revision));
-        return clone(entry.revision);
-      },
-    };
-    if (specifier === "../lib/checkExport") return checkExportModule;
-    if (specifier === "../lib/api") return { api };
-    if (specifier === "@tauri-apps/plugin-dialog") return dialog;
-    if (specifier === "react") return nativeRequire("react");
-    if (specifier === "react/jsx-runtime") return nativeRequire("react/jsx-runtime");
-    return nativeRequire(specifier);
-  };
-  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath });
-  factory(localRequire, localModule, localModule.exports);
-  return localModule.exports;
-}
-
-const checkExportModule = await (async () => {
-  const sourcePath = join(ROOT, "src/lib/checkExport.ts");
-  const compiled = ts.transpileModule(readFileSync(sourcePath, "utf8"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
-    fileName: sourcePath,
-  }).outputText;
-  const localModule = { exports: {} };
-  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath });
-  factory(() => ({}), localModule, localModule.exports);
-  return localModule.exports;
-})();
-
-const componentModule = compileModule(join(ROOT, "src/components/ThoughtCards.tsx"));
+    deleteCheckRevision: async (id) => {
+      state.revisionDeletes.push(id);
+      const deleted = state.revisions.find((item) => item.id === id);
+      const before = state.revisions.length;
+      state.revisions = state.revisions.filter((item) => item.id !== id);
+      if (deleted) state.revisionTrash.unshift({ deletedAt: Date.now(), revision: clone(deleted) });
+      return state.revisions.length !== before;
+    },
+    restoreCheckRevisionFromTrash: async (id) => {
+      const index = state.revisionTrash.findIndex((entry) => entry.revision.id === id);
+      if (index < 0) return null;
+      const [entry] = state.revisionTrash.splice(index, 1);
+      state.revisions.push(clone(entry.revision));
+      return clone(entry.revision);
+    },
+  },
+  "../lib/checkExport": checkExportModule,
+  "../lib/api": { api },
+  "@tauri-apps/plugin-dialog": dialog,
+});
 const ThoughtCards = componentModule.ThoughtCards ?? componentModule.default;
 const host = document.getElementById("root");
 const root = (await import("react-dom/client")).createRoot(host);
@@ -516,5 +457,4 @@ await flush();
 ok("初始页签与文件筛选可直接打开当前文档全部笔记", [...host.querySelectorAll('[role="tab"]')].find((item) => item.getAttribute("aria-selected") === "true")?.textContent?.startsWith("所有标注") && text().includes("Alpha 原文") && text().includes("Underline 原文"));
 
 await act(async () => { root.unmount(); await tick(); });
-console.log(`\n${pass} 通过 · ${fail} 失败\n`);
-process.exit(fail === 0 ? 0 : 1);
+finish({ exit: true });
