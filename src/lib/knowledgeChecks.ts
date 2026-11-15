@@ -693,11 +693,6 @@ export async function readKnowledgeChecks(): Promise<KnowledgeCheckRecord[]> {
   return document.records.map(cloneRecord);
 }
 
-export function readKnowledgeChecksForTask(task: CheckTask): Promise<KnowledgeCheckRecord[]> {
-  const key = checkHistoryKey(task);
-  return readKnowledgeChecks().then((records) => records.filter((record) => record.sourceKey === key));
-}
-
 export function saveKnowledgeCheck(record: KnowledgeCheckRecord): Promise<KnowledgeCheckRecord> {
   return enqueue(async () => {
     const normalized = makeKnowledgeCheckRecord(record.task, record.response, record.createdAt, record.originalUnderstanding);

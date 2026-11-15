@@ -55,19 +55,3 @@ export function makeGlb(gltfJsonText: string, binBytes: Uint8Array): Uint8Array 
 
   return out;
 }
-
-/** 让浏览器直接下载一个 Blob —— WebView 里没有 fs 写权限之外的路径，
- *  但下载是最通用且不需要额外权限的落盘方式。 */
-export function downloadGlb(path: string, bytes: Uint8Array) {
-  const copy = new Uint8Array(bytes.length);
-  copy.set(bytes);
-  const blob = new Blob([copy.buffer], { type: "model/gltf-binary" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = path.split("/").pop() ?? "model.glb";
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}

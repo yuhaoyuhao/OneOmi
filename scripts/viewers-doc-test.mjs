@@ -1,5 +1,6 @@
-// src/viewers/DocViewer.tsx 回归：CSV/TSV 解析与截断、PPTX 图片预算、JSON 格式化、
-// DOCX 错误态，以及既有文档查看行为。组件真的挂载到 jsdom，api 用假实现。
+// src/viewers/DocViewer.tsx 回归：Markdown 查找与大纲、HTML 预览拦截、JSON 格式化。
+// 组件真的挂载到 jsdom，api 用假实现。
+// docx、pptx、xlsx 走 OfficeViewer，csv、tsv 走 PagedTableViewer，各有自己的测试。
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,17 +24,12 @@ for (const key of ["window", "document", "navigator", "HTMLElement", "Node"]) {
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const nativeRequire = createRequire(import.meta.url);
 
-const state = { text: "", failRead: null, binary: "", doc: null, media: [], bySlide: undefined, html: "", mammothFail: null };
+const state = { text: "", failRead: null, html: "" };
 const fakeApi = {
   readTextFile: async (path) => {
     if (state.failRead) throw new Error(state.failRead);
     return { path, size: state.text.length, lines: state.text.split("\n").length, text: state.text };
   },
-  readBinaryFile: async (path) => ({ path, size: state.binary.length, base64: Buffer.from(state.binary, "binary").toString("base64") }),
-  probeFile: async (path) => ({ path, name: path.split("/").pop(), ext: "csv", mime: "text/csv", size: state.text.length, mtime: 0, kind: "csv" }),
-  extractDocument: async () => state.doc,
-  extractDocumentMedia: async () => (state.bySlide === undefined ? { media: state.media } : { media: state.media, bySlide: state.bySlide }),
-  readPptxFontPack: async () => ({ installed: false, fonts: [] }),
   readHtmlInlined: async () => ({ html: state.html, inlined: 0, skipped: 0, bytes: state.html.length }),
 };
 
@@ -87,12 +83,6 @@ function compileDocViewer() {
     "../lib/readingProgress": { useReadingProgress: () => ({ records: [], ready: true, error: null, record: () => {}, flush: () => {} }), fileNameOf: (path) => path.split("/").pop() },
     "./markdown-reader.css": {},
     "../lib/readingAiTypes": {},
-    mammoth: {
-      convertToHtml: async () => {
-        if (state.mammothFail) throw new Error(state.mammothFail);
-        return { value: "<p>版式文本</p>" };
-      },
-    },
     react: nativeRequire("react"),
     "react/jsx-runtime": nativeRequire("react/jsx-runtime"),
   });
@@ -100,24 +90,20 @@ function compileDocViewer() {
 
 const FALLBACK_SETTINGS = { marker: "fallback" };
 let lastStyledSettings = null;
-const { DocViewer, buildSheetGrid, injectPreviewGuard, parseCsv, parseCsvPreview, formatJsonPreview } = compileDocViewer();
+const { DocViewer, injectPreviewGuard, formatJsonPreview } = compileDocViewer();
 const { OUTLINE_SCROLL_PADDING } = outlineModule;
 
 const host = dom.window.document.createElement("div");
 dom.window.document.body.appendChild(host);
 const root = (await import("react-dom/client")).createRoot(host);
 
-async function show(path, { text, failRead = null, page = 1, props = {} } = {}) {
+async function show(path, { text, failRead = null, props = {} } = {}) {
   state.text = text ?? "";
   state.failRead = failRead;
-  await act(async () => { root.render(React.createElement(DocViewer, { path, page, ...props })); });
+  await act(async () => { root.render(React.createElement(DocViewer, { path, ...props })); });
   for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
   await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
 }
-
-const table = () => host.querySelector("table.grid");
-const headerCells = () => [...(table()?.querySelectorAll("tr")[0]?.querySelectorAll("th,td") ?? [])].map((n) => n.textContent);
-const rowCount = () => table()?.querySelectorAll("tr").length ?? 0;
 
 await show("/data/image.md", { text: "![测试图片](image.png)" });
 const markdownImage = host.querySelector(".markdown-reader img");
@@ -225,7 +211,7 @@ console.log("\nMarkdown 阅读大纲\n");
   ok("没有标题时不显示空壳面板", host.querySelector(".markdown-outline") === null);
 }
 
-console.log("\nDocViewer 表格解析\n");
+console.log("\nDocViewer 阅读设置、HTML 预览与数据文件\n");
 
 /* ── 0. 阅读设置由外部（工具栏）传入，正文用的是同一份 ──
    字号面板搬到工具栏后，App 持有的 reader 要能驱动这里的渲染；
@@ -240,124 +226,6 @@ console.log("\nDocViewer 表格解析\n");
 
   await show("/data/read.md", { text: "# 正文", props: { reader: toolbarReader } });
   ok("阅读区不再自带阅读设置入口", host.querySelector(".markdown-reader-toolbar [aria-label='阅读设置']") === null);
-}
-
-/* ── 1. .tsv 里含逗号（千分位数字）也必须按制表符切 ── */
-await show("/data/sales.tsv", {
-  text: "日期\t金额\t备注\n2026-01-02\t1,234\t还行\n2026-01-03\t5,678\t备注,带逗号\n",
-});
-ok(".tsv 含千分位逗号仍按制表符切", headerCells().join("|") === "日期|金额|备注", headerCells().join("|"));
-ok(".tsv 每行 3 列不被逗号打乱", rowCount() === 3 && table().querySelectorAll("tr")[1].children.length === 3, `${rowCount()} rows`);
-ok(".tsv 引号内/外的逗号都留在单元格里", table().querySelectorAll("tr")[2].children[1].textContent === "5,678" && table().querySelectorAll("tr")[2].children[2].textContent === "备注,带逗号");
-
-/* ── 2. .csv 里带引号的逗号按 RFC4180 解析 ── */
-await show("/data/quoted.csv", {
-  text: 'name,note,city\n"张三","喜欢 A, B 和 C",北京\n"李四","说 ""引号""",上海\n',
-});
-ok(".csv 引号内逗号不切列", headerCells().join("|") === "name|note|city", headerCells().join("|"));
-ok(".csv 引号内字段完整", table().querySelectorAll("tr")[1].children[1].textContent === "喜欢 A, B 和 C");
-ok(".csv 转义双引号还原", table().querySelectorAll("tr")[2].children[1].textContent === '说 "引号"');
-
-/* ── 3. .csv 内容探测：制表符更多时按制表符 ── */
-await show("/data/tabbed.csv", { text: "a\tb\tc\n1\t2\t3\n" });
-ok(".csv 里制表符占优时按制表符切", headerCells().join("|") === "a|b|c", headerCells().join("|"));
-
-/* ── 3a. CSV 行边界与预算：CR-only / CRLF / LF、引号内换行、精确上限 ── */
-{
-  const mixed = parseCsvPreview('a,b\rc,"line1\rline2"\r\nx,y\nz,w', ",");
-  ok("CSV 同时支持 CR-only、CRLF、LF 行尾", mixed.totalRows === 4 && mixed.rows.length === 4, `${mixed.totalRows} rows`);
-  ok("CSV 引号内 CR 换行不切新行", mixed.rows[1][1] === "line1\rline2", JSON.stringify(mixed.rows[1]));
-
-  const exactlyRows = Array.from({ length: 5000 }, (_, i) => `r${i},v`).join("\r\n") + "\r\n";
-  const exact = parseCsvPreview(exactlyRows, ",", 5000, 256);
-  ok("CSV 恰好 5000 行不报截断", exact.totalRows === 5000 && exact.truncatedRows === false, `${exact.totalRows}`);
-
-  const overRows = parseCsvPreview(`${exactlyRows}r5000,v\n`, ",", 5000, 256);
-  ok("CSV 超过 5000 行只显示预算内行并提示截断", overRows.rows.length === 5000 && overRows.totalRows === 5001 && overRows.truncatedRows === true, `${overRows.rows.length}/${overRows.totalRows}`);
-
-  const wide = parseCsvPreview(Array.from({ length: 257 }, (_, i) => `c${i}`).join(","), ",", 5000, 256);
-  ok("CSV 超过 256 列只显示预算内列并提示截断", wide.rows[0].length === 256 && wide.totalCols === 257 && wide.truncatedCols === true, `${wide.rows[0].length}/${wide.totalCols}`);
-}
-
-await show("/data/rows-5000.csv", {
-  text: Array.from({ length: 5000 }, (_, i) => `r${i},v`).join("\n") + "\n",
-});
-ok("CSV 界面对恰好 5000 行不显示截断提示", !host.textContent.includes("预览已截断"), host.textContent.slice(-80));
-await show("/data/rows-5001.csv", {
-  text: Array.from({ length: 5001 }, (_, i) => `r${i},v`).join("\n") + "\n",
-});
-ok("CSV 界面对第 5001 行显示截断提示", host.textContent.includes("预览已截断") && host.textContent.includes("5,000") && host.textContent.includes("5,001"), host.textContent.slice(-120));
-
-/* ── 4. 读取失败要有错误态，不能永远转圈（VW-09） ── */
-await show("/data/big.csv", { text: "", failRead: "文本文件超过 64MB 上限（80 MB）" });
-ok("CSV 读取失败显示错误而不是转圈", host.textContent.includes("表格读取失败") && host.textContent.includes("64MB"), host.textContent.slice(0, 60));
-ok("CSV 读取失败后不再有 spinner", !host.querySelector(".spin"));
-
-/* ── 5. XLSX grid 上限（VW-11） ── */
-{
-  const anomalous = { "!ref": "A1:XFD1048576" };
-  const started = Date.now();
-  const grid = buildSheetGrid(anomalous);
-  const elapsed = Date.now() - started;
-  ok("异常 dimension 的 grid 行数被封顶", grid.rows.length === 5000, `rows=${grid.rows.length}`);
-  ok("异常 dimension 的 grid 列数被封顶", grid.rows[0].length === 256, `cols=${grid.rows[0].length}`);
-  ok("异常的 !ref 不再让建表跑爆（1.7e10 次循环 → 1.3e6 次）", elapsed < 3000, `${elapsed}ms`);
-  ok("标记出两处截断", grid.truncatedRows === true && grid.truncatedCols === true);
-  ok("报告原始行列数", grid.totalRows === 1048576 && grid.totalCols === 16384, `${grid.totalRows}x${grid.totalCols}`);
-}
-{
-  const small = { "!ref": "B2:D4", B2: { v: "r2c2" }, D4: { v: 7 } };
-  const grid = buildSheetGrid(small);
-  ok("小表按 !ref 原样铺开", grid.rows.length === 3 && grid.rows[0].length === 3 && grid.rows[0][0] === "r2c2" && grid.rows[2][2] === 7, JSON.stringify(grid.rows));
-  ok("小表不报截断", grid.truncatedRows === false && grid.truncatedCols === false);
-  ok("无 !ref 的工作表视为空", buildSheetGrid({}).empty === true);
-}
-
-/* ── 6. PPTX：每页只显示这一页自己的图（VW-15） ── */
-{
-  const deck = {
-    pageCount: 3,
-    pages: [{ page: 1, text: ["第一页"] }, { page: 2, text: ["第二页"] }, { page: 3, text: ["第三页"] }],
-  };
-  const img = (name) => ({ name, mime: "image/png", dataUri: `data:image/png;base64,${name}` });
-  state.doc = deck;
-  state.media = [img("logo"), img("chart"), img("photo")];
-
-  // 6a. 后端没给按页关联 → 一张都不画，并说明原因
-  state.bySlide = undefined;
-  await show("/deck/a.pptx", { page: 2 });
-  ok("没有按页关联时 PPTX 不展示任何图片", host.querySelectorAll("img").length === 0, `${host.querySelectorAll("img").length} imgs`);
-  ok("并说清楚为什么没图", host.textContent.includes("暂不支持按幻灯片关联"), host.textContent.slice(0, 80));
-
-  // 6b. 后端给了 bySlide → 每页只显示自己引用的图
-  state.bySlide = [["logo"], ["logo", "chart"], ["photo"]];
-  await show("/deck/b.pptx", { page: 1 });
-  const names = () => [...host.querySelectorAll("img")].map((n) => (n.getAttribute("src") ?? "").replace("data:image/png;base64,", ""));
-  ok("第 1 页只显示第 1 页引用的图", names().join(",") === "logo", names().join(","));
-  await show("/deck/b.pptx", { page: 2 });
-  ok("第 2 页只显示第 2 页引用的图（不再所有页都同一批）", names().join(",") === "logo,chart", names().join(","));
-  await show("/deck/b.pptx", { page: 3 });
-  ok("第 3 页只显示第 3 页引用的图", names().join(",") === "photo", names().join(","));
-
-  // 6c. 页对象自带 media（另一种后端契约）→ 直接用
-  state.doc = { pageCount: 1, pages: [{ page: 1, text: ["第一页"], media: [img("inline1")] }] };
-  state.bySlide = undefined;
-  await show("/deck/c.pptx", { page: 1 });
-  ok("页对象自带 media 时直接渲染", names().join(",") === "inline1", names().join(","));
-
-  // 6d. 超过旧的 6 张上限时，预算内图片不能静默丢失；同时提醒这里只提取了内容。
-  const many = Array.from({ length: 8 }, (_, i) => img(`inline${i + 1}`));
-  state.doc = { pageCount: 1, pages: [{ page: 1, text: ["图片页"], media: many }] };
-  await show("/deck/many-inline.pptx", { page: 1 });
-  ok("PPTX 页内超过 6 张图片仍全部显示", names().length === 8 && names().at(-1) === "inline8", names().join(","));
-  ok("PPTX 简短说明版式未保留", host.textContent.includes("原始版式未保留"), host.textContent.slice(0, 100));
-
-  // 6e. 旧的整包媒体 + 按页关联契约也不能被每页 6 张的前端切片吞图。
-  state.doc = deck;
-  state.media = many;
-  state.bySlide = [many.map((item) => item.name), [], []];
-  await show("/deck/many-linked.pptx", { page: 1 });
-  ok("PPTX 按页关联时显示所有预算内图片", names().length === 8 && names().at(-1) === "inline8", names().join(","));
 }
 
 /* ── 7. HTML 预览：导航必须被拦（VW-14） ── */
@@ -395,16 +263,6 @@ ok("CSV 读取失败后不再有 spinner", !host.querySelector(".spin"));
   ok("并提示已拦截跳转", host.textContent.includes("已拦截页面里的跳转") && host.textContent.includes("evil.example"), host.textContent.slice(0, 120));
 }
 
-{
-  // 解析途中封顶，不能先建完整张表再 slice。
-  const csv = Array.from({ length: 100 }, (_, i) => `r${i},c${i}`).join("\n");
-  const capped = parseCsv(csv, ",", 3, 2);
-  ok("CSV 解析时按行封顶", capped.length === 3, `rows=${capped.length}`);
-  ok("CSV 解析时按列封顶", capped.every((row) => row.length <= 2), JSON.stringify(capped[0]));
-}
-
-const single = buildSheetGrid({ "!ref": "A1", A1: { v: "only cell" } });
-ok("单格工作表不是空表", single.rows.length === 1 && single.rows[0][0] === "only cell");
 await show("/data/roundtrip.json", { text: '{"x":1}' });
 await act(async () => [...host.querySelectorAll("button")].find((button) => button.textContent === "格式化").click());
 ok("格式化确实改变显示", host.querySelector(".code-view").textContent.includes("\n"));
@@ -425,28 +283,6 @@ ok("JSONL/NDJSON 按行解析而非整体解析", jsonlPretty?.includes('"id": 1
 await show("/data/events.jsonl", { text: jsonl });
 ok("JSONL 界面提供逐行格式化", Boolean([...host.querySelectorAll("button")].find((button) => button.textContent === "格式化")));
 
-// DOCX 后端段落提取失败时必须明确报错，不能渲染空 fallback 假装成功。
-state.mammothFail = null;
-fakeApi.extractDocument = async () => { throw new Error("DOCX 元数据提取失败"); };
-await show("/docs/no-meta.docx", { text: "" });
-ok("DOCX 无 meta 时显示明确提取错误", host.textContent.includes("DOCX 文本提取失败") && host.textContent.includes("DOCX 元数据提取失败"), host.textContent.slice(0, 140));
-ok("DOCX 无 meta 时不显示空纯文字 fallback", !host.textContent.includes("下面是纯文字抽取结果"), host.textContent.slice(0, 140));
-fakeApi.extractDocument = async () => state.doc;
-const styleCount = document.head.querySelectorAll("style").length;
-fakeApi.readPptxFontPack = async () => ({ installed: true, fonts: [{ family: "Audit", dataUri: "data:font/ttf;base64,AA==", weight: 400, style: "normal" }] });
-state.doc = { pages: [{ page: 1, text: ["font test"] }], pageCount: 1 };
-await show("/deck/fonts-1.pptx");
-ok("PPTX字体只加当前视图样式", document.head.querySelectorAll("style").length === styleCount + 1);
-await show("/deck/fonts-2.pptx");
-ok("切换PPTX清理旧字体样式", document.head.querySelectorAll("style").length === styleCount + 1);
-let forbiddenReads = 0;
-fakeApi.extractDocument = async () => { throw new Error("Office 解压内容超过上限"); };
-fakeApi.readBinaryFile = async () => { forbiddenReads++; throw new Error("不应继续解析"); };
-await show("/docs/oversized.docx");
-ok("DOCX超限后不绕过native保护继续解包", forbiddenReads === 0 && host.textContent.includes("超过上限"));
-await show("/docs/oversized.xlsx");
-ok("XLSX超限后不继续JS解包", forbiddenReads === 0 && host.textContent.includes("超过上限"));
 await act(async () => { root.unmount(); });
-ok("卸载PPTX清理字体样式", document.head.querySelectorAll("style").length === styleCount);
 if (fail > 0) { console.error(`\n${pass} 通过 · ${fail} 失败`); process.exitCode = 1; }
 else console.log(`\n${pass} 通过 · 0 失败`);

@@ -1476,12 +1476,3 @@ export async function extractDocument(path: string, options: ExtractDocumentOpti
     throw error;
   }
 }
-
-export function isAbortLike(error: unknown): boolean {
-  return error instanceof ExtractionAbortedError
-    || (isRecord(error) && getRecordProperty(error, "name") === "AbortError");
-}
-
-export function isPauseLike(error: unknown): boolean {
-  return error instanceof ExtractionPausedError;
-}

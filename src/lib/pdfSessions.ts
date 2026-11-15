@@ -132,17 +132,3 @@ export function borrowPdfSession(input: BorrowPdfSessionInput): PdfSessionLease 
   if (input.hash && latest.hash !== input.hash) return null;
   return leaseFor(latest, "borrower");
 }
-
-/** Test/teardown helper; normal lifecycle goes through lease.release(). */
-export async function clearPdfSessions(): Promise<void> {
-  const entries = [...sessions.values()];
-  for (const entry of entries) {
-    entry.owners = 0;
-    entry.borrowers = 0;
-    await maybeDispose(entry);
-  }
-}
-
-export function pdfSessionCount(): number {
-  return sessions.size;
-}

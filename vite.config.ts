@@ -30,10 +30,9 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
-          // 三个大依赖单独切块，避免首屏被它们拖住
+          // 两个大依赖单独切块，避免首屏被它们拖住
           pdf: ["pdfjs-dist"],
           three: ["three"],
-          sheet: ["xlsx"],
         },
       },
     },

@@ -144,7 +144,7 @@ pub fn classify(ext: &str, mime: &str, textual: bool) -> &'static str {
         "pdf" => "pdf",
         "docx" => "docx",
         "pptx" => "pptx",
-        // 🔴 .xls 虽是旧版 BIFF 二进制，但 SheetJS 能解，走表格查看器。
+        // .xls 是旧版 BIFF 二进制，与 xlsx 一样交给 LibreOffice 渲染。
         "xlsx" | "xlsm" | "xls" => "xlsx",
         // Legacy Office uses the native Office renderer, never the text parser.
         "doc" => "docx",

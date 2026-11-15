@@ -2,7 +2,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { AgentName } from "./agentNames";
-import type { OfficePreview, OfficeEngineStatus } from "./officeTypes";
+import type { OfficePreview } from "./officeTypes";
 import type {
   ChatMessage, ControlRequest, ControlSnapshot, DirEntry, FileProbe, SidebarState, TagsState,
 } from "./types";
@@ -68,7 +68,6 @@ export const api = {
   prepareMediaStream: (path: string) => invoke<string>("prepare_media_stream", { path }),
   prepareOffice: (path: string, requestId: string) => invoke<OfficePreview>("office_prepare", { path, requestId }),
   cancelOffice: (requestId: string) => invoke<void>("office_cancel", { requestId }),
-  officeEngineStatus: () => invoke<OfficeEngineStatus>("office_engine_status"),
   epubOpen: (path: string) => invoke<any>("epub_open", { path }),
   epubChapter: (path: string, href: string) => invoke<{ html: string; href: string; skipped: number }>("epub_chapter", { path, href }),
   epubSearch: (path: string, query: string) => invoke<any>("epub_search", { path, query }),
@@ -83,12 +82,6 @@ export const api = {
       "read_heic_preview", { path, quality },
     ),
 
-  extractDocument: (path: string) => invoke<any>("extract_document", { path }),
-  extractDocumentMedia: (path: string, limit?: number) =>
-    invoke<{ media: Array<{ name: string; mime: string; dataUri: string }> }>(
-      "extract_document_media", { path, limit },
-    ),
-
   readAppData: (name: string) =>
     invoke<{ name: string; content: string | null; fingerprint?: string; exists: boolean }>(
       "read_app_data", { name },
@@ -97,9 +90,6 @@ export const api = {
     invoke<{ name: string; bytes: number; fingerprint: string; snapshot: string | null }>(
       "write_app_data", { name, content, expectedFingerprint },
     ),
-  listSnapshots: (name: string) => invoke<{ snapshots: any[] }>("list_snapshots", { name }),
-  readSnapshot: (name: string, id: string) =>
-    invoke<{ content: string }>("read_snapshot", { name, id }),
 
   // ── CAD：走 OCCT 三角化，输出 glTF 交给 three.js ──
   probeCad: (path: string, quality?: string) =>
@@ -128,25 +118,15 @@ export const api = {
       "read_html_inlined", { path },
     ),
 
-  // ── 图像转换 / HEIC 编码 / RAW ──
-  convertImage: (path: string, format: string, quality?: number) =>
-    invoke<{ dataUri: string; width: number; height: number; bytes: number }>(
-      "convert_image", { path, format, quality },
-    ),
-  toHeic: (path: string, quality?: number) =>
-    invoke<{ dataUri: string; width: number; height: number; bytes: number }>(
-      "to_heic", { path, quality },
-    ),
+  // ── RAW ──
   readRawPreview: (path: string) =>
     invoke<{ dataUri: string; width: number; height: number; bytes: number }>(
       "read_raw_preview", { path },
     ),
 
   // ── 菜单 / 窗口 ──
-  installMenu: (hasDoc: boolean) => invoke<void>("install_menu", { hasDoc }),
   updateMenu: (hasDoc: boolean, name?: string) =>
     invoke<any>("update_menu", { hasDoc, name }),
-  focusApp: () => invoke<void>("focus_app"),
   setTheme: (dark: boolean | null) => invoke<void>("set_theme", { dark }),
 
   // ── 版本快照 ──
@@ -165,13 +145,6 @@ export const api = {
   versionsUsage: () =>
     invoke<{ files: number; bytes: number; filesTracked: number }>("versions_usage"),
 
-  // ── PPTX 字体包 ──
-  readPptxFontPack: () =>
-    invoke<{ installed: boolean; dir: string; fonts: any[]; licenseAcknowledged: boolean; note: string }>(
-      "read_pptx_font_pack",
-    ),
-  writePptxFontTemplate: () => invoke<{ path: string }>("write_pptx_font_template"),
-
   copyFile: (src: string, dst: string) =>
     invoke<{ path: string; bytes: number }>("copy_file", { src, dst }),
 
@@ -181,7 +154,6 @@ export const api = {
   /** 用系统默认浏览器打开 URL（Rust 只放行 http/https，返回空值）。 */
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   revealInFinder: (path: string) => invoke<void>("reveal_in_finder", { path }),
-  renameFile: (from: string, to: string) => invoke<void>("rename_file", { from, to }),
 
   listSessions: () => invoke<{ sessions: string[] }>("list_sessions"),
   readConversation: (id: string) => invoke<{ messages: ChatMessage[] }>("read_conversation", { id }),

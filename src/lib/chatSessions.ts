@@ -90,11 +90,6 @@ export function updateChatSessionMeta(
   return readChatSessionMeta();
 }
 
-export function removeChatSessionMeta(id: string): ChatSessionMeta[] {
-  writeAll(readAll().filter((item) => item.id !== id));
-  return readChatSessionMeta();
-}
-
 export function readChatDraft(id: string): string {
   try {
     return storage()?.getItem(`oneomi.chat-draft.${id}`) ?? "";

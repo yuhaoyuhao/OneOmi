@@ -412,7 +412,7 @@ fn normalize_zip_path(raw: &str) -> Option<String> {
     }
 }
 
-/// 单张内嵌图片 → `{ name, mime, dataUri }`，与 extract_media 的条目一致。
+/// 单张内嵌图片 → `{ name, mime, dataUri }`。
 fn media_entry(
     archive: &mut OfficeArchive,
     name: &str,
@@ -626,37 +626,6 @@ pub fn parse_xlsx_index(bytes: &[u8]) -> Result<Value, String> {
     }
     archive.finish()?;
     Ok(json!({ "kind": "paged", "unit": "工作表", "pageCount": sheets.len(), "sheets": sheets }))
-}
-
-/// 提取图片为 data URI（前端直接可用的 img src）。
-pub fn extract_media(bytes: &[u8], limit: usize) -> Result<Vec<Value>, String> {
-    let mut archive = open_zip(bytes)?;
-    let mut names: Vec<String> = Vec::new();
-    for i in 0..archive.len() {
-        let e = archive.by_index(i).map_err(|e| e.to_string())?;
-        let n = e.name().to_string();
-        if n.starts_with("ppt/media/") || n.starts_with("word/media/") {
-            if n.ends_with(".png") || n.ends_with(".jpeg") || n.ends_with(".jpg") {
-                names.push(n);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    for n in names.into_iter().take(limit) {
-        let buf = archive.read(&n)?;
-        let mime = if n.ends_with(".png") {
-            "image/png"
-        } else {
-            "image/jpeg"
-        };
-        out.push(json!({
-            "name": n.rsplit('/').next().unwrap_or(""),
-            "mime": mime,
-            "dataUri": format!("data:{};base64,{}", mime, base64::Engine::encode(
-                &base64::engine::general_purpose::STANDARD, &buf)),
-        }));
-    }
-    Ok(out)
 }
 
 /// 统一入口：按扩展名分发。

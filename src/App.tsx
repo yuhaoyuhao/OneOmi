@@ -1172,7 +1172,7 @@ export default function App() {
         return <PagedTableViewer path={path} />;
       case "markdown": case "html": case "data":
         if (probe && probe.size > 64 * 1024 * 1024 && kind !== "html") return <LargeTextViewer path={path} />;
-        return <DocViewer path={path} reader={reader} resume={resumePath === path} page={page} onPageCount={setPageCount} focusAnnotationId={focusAnnotationId} focusSource={focusSource} focusExpectedHash={focusExpectedHash} onReadingAi={launchReadingAi} onOpenCards={openCards} onAnnotationDraftChange={onAnnotationDraftChange} onAnnotationSavingChange={onAnnotationSavingChange} />;
+        return <DocViewer path={path} reader={reader} resume={resumePath === path} focusAnnotationId={focusAnnotationId} focusSource={focusSource} focusExpectedHash={focusExpectedHash} onReadingAi={launchReadingAi} onOpenCards={openCards} onAnnotationDraftChange={onAnnotationDraftChange} onAnnotationSavingChange={onAnnotationSavingChange} />;
       case "image": case "svg":
         return <ImageViewer path={path} onZoomRegister={(fn) => zoomRegRef.current.set(path, fn)} />;
       case "heic":

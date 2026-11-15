@@ -12,9 +12,3 @@ export interface OfficePreview {
   worksheets: OfficeSheet[];
 }
 
-export interface OfficeEngineStatus {
-  available: boolean;
-  path?: string | null;
-  version?: string | null;
-  message?: string;
-}

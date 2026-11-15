@@ -344,10 +344,6 @@ export async function readAnnotations(path?: string): Promise<Annotation[]> {
   return annotations.map(cloneAnnotation);
 }
 
-export async function readAnnotationDocument(): Promise<AnnotationDocument> {
-  const document = (await readDocument()).document;
-  return { version: FORMAT_VERSION, annotations: document.annotations.map(cloneAnnotation) };
-}
 
 /** Return deleted annotations in newest-first order for the in-app recycle bin. */
 export async function readAnnotationTrash(): Promise<AnnotationTrashEntry[]> {
@@ -472,7 +468,4 @@ export function restoreAnnotationFromTrash(id: string): Promise<Annotation | nul
     return cloneAnnotation(entry.annotation);
   });
 }
-
-/** Alias used by callers that treat notes/cards as upserts. */
-export const addAnnotation = createAnnotation;
 

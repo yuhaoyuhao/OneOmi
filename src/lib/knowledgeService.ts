@@ -659,13 +659,7 @@ export class KnowledgeService {
   }
 }
 
-let globalService = new KnowledgeService({ store: nativeTransport });
-
-export function configureKnowledgeService(options: KnowledgeServiceOptions): KnowledgeService {
-  globalService.stop();
-  globalService = new KnowledgeService(options);
-  return globalService;
-}
+const globalService = new KnowledgeService({ store: nativeTransport });
 
 export function knowledgeService(): KnowledgeService {
   return globalService;
@@ -689,10 +683,6 @@ export function knowledgeResume(): void {
 
 export function knowledgeRefresh(): Promise<void> {
   return globalService.refresh();
-}
-
-export function knowledgePrioritizeDocument(path: string): void {
-  globalService.prioritize(path);
 }
 
 export function knowledgeCurrentDocument(path: string): void {

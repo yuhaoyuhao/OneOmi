@@ -46,7 +46,6 @@ fn main() {
             oneomi_lib::file_reader::close_file_reader,
             oneomi_lib::file_reader::prepare_media_stream,
             oneomi_lib::office::office_prepare,
-            oneomi_lib::office::office_engine_status,
             oneomi_lib::office::office_cancel,
             oneomi_lib::epub::epub_open,
             oneomi_lib::epub::epub_chapter,
@@ -56,16 +55,11 @@ fn main() {
             oneomi_lib::tabular::text_page,
             oneomi_lib::commands::read_image,
             oneomi_lib::commands::read_heic_preview,
-            oneomi_lib::commands::extract_document,
-            oneomi_lib::commands::extract_document_media,
             oneomi_lib::commands::read_app_data,
             oneomi_lib::commands::write_app_data,
-            oneomi_lib::commands::list_snapshots,
-            oneomi_lib::commands::read_snapshot,
             oneomi_lib::commands::open_external,
             oneomi_lib::commands::open_url,
             oneomi_lib::commands::reveal_in_finder,
-            oneomi_lib::commands::rename_file,
             oneomi_lib::commands::list_sessions,
             oneomi_lib::commands::read_conversation,
             oneomi_lib::commands::delete_session,
@@ -87,25 +81,14 @@ fn main() {
             oneomi_lib::commands::cad_quality_presets,
             oneomi_lib::commands::write_output,
             oneomi_lib::commands::extract_view_text,
-            // 🔴 这三个曾经标了 command 宏却忘了写进本表，前端 invoke
-            //    会直接报 "command not found"：
-            //      · copy_file —— 另存为
-            //      · read_pptx_font_pack / write_pptx_font_template —— PPTX 字体包
-            //    漏注册不会编译报错、也没有测试会红，只是功能静默失灵。
+            // 🔴 漏注册不会编译报错，只是前端 invoke 报 "command not found"。
             //    lib.rs 的 `every_command_is_registered` 盯着这张表。
             oneomi_lib::commands::copy_file,
-            oneomi_lib::commands::read_pptx_font_pack,
-            oneomi_lib::commands::write_pptx_font_template,
             oneomi_lib::commands::capture_window,
-            oneomi_lib::commands::capture_screen,
             oneomi_lib::commands::read_psd_preview,
             oneomi_lib::commands::read_html_inlined,
-            oneomi_lib::commands::convert_image,
-            oneomi_lib::commands::to_heic,
             oneomi_lib::commands::read_raw_preview,
-            oneomi_lib::commands::install_menu,
             oneomi_lib::commands::update_menu,
-            oneomi_lib::commands::focus_app,
             oneomi_lib::commands::set_theme,
             oneomi_lib::versions::list_versions,
             oneomi_lib::versions::read_version,

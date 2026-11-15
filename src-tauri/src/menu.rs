@@ -1,5 +1,5 @@
 // 原生菜单与窗口控制 —— 对应原版的 build_menu / set_menu_labels /
-// set_titlebar_theme / bring_to_front / native_save_panel。
+// set_titlebar_theme / native_save_panel。
 //
 // 🔴 为什么菜单要做原生：这是 macOS 应用的基本礼仪。浏览器的
 //    `contextmenu` 事件做出来的"仿菜单"没有键盘快捷键、没有
@@ -225,21 +225,6 @@ pub fn set_menu_labels(app: &AppHandle, has_doc: bool, name: Option<&str>) -> Re
         let _ = w.set_title(name.map(|n| format!("{n} — OneOmi")).as_deref().unwrap_or("OneOmi"));
     }
     Ok(json!({ "changed": changed, "hasDoc": has_doc }))
-}
-
-/// 把应用窗口前置到最前。
-///
-/// `open` 打开的文件在后台时，用户看不到 —— 「打开」必须真的
-/// 弹到眼前，否则 agent 干完活用户不知道结果在哪。
-pub fn bring_to_front(app: &AppHandle) -> Result<(), String> {
-    if let Some(w) = app.get_webview_window("main") {
-        // 🔴 顺序要紧：先 unminimize 再 show，否则从最小化状态恢复时
-        //    show() 会被系统忽略，窗口就"没反应"了。
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
-    Ok(())
 }
 
 /// 前端收到菜单事件后派活。

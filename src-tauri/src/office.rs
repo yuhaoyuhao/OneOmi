@@ -7,7 +7,6 @@ use parking_lot::Mutex;
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -253,27 +252,6 @@ pub async fn office_prepare(
     match result {
         Ok(result) => result,
         Err(error) => Err(format!("Office 后台任务失败：{error}")),
-    }
-}
-
-/// Return the currently discoverable LibreOffice engine. Missing engines are
-/// represented as a normal status value so the UI can show setup guidance.
-#[tauri::command]
-pub fn office_engine_status(app: tauri::AppHandle) -> Result<Value, String> {
-    let resource_dir = app.path().resource_dir().ok();
-    match resolve_engine(resource_dir.as_deref()) {
-        Ok(engine) => Ok(json!({
-            "available": true,
-            "path": engine.executable.to_string_lossy(),
-            "version": engine.version,
-            "message": "已找到本机 LibreOffice；转换使用独立 profile，不执行文档宏。",
-        })),
-        Err(error) => Ok(json!({
-            "available": false,
-            "path": Value::Null,
-            "version": Value::Null,
-            "message": error,
-        })),
     }
 }
 

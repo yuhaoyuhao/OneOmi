@@ -344,38 +344,6 @@ fn read_capped(path: &str, cap: u64) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
-/// 文档内容抽取（pptx / docx / xlsx）。
-///
-/// 🔴 解包命令原先完全没有上限：一个 20GB 的 zip 会先被整个读进内存。
-fn extract_document_impl(path: String) -> Result<Value, String> {
-    let bytes = read_capped(&path, MAX_DOCUMENT_BYTES)?;
-    let ext = Path::new(&path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    docs::extract(&bytes, &ext)
-}
-
-#[tauri::command]
-pub async fn extract_document(path: String) -> Result<Value, String> {
-    run_blocking(move || extract_document_impl(path)).await
-}
-
-/// 文档内嵌媒体 → data URI 列表。
-fn extract_document_media_impl(path: String, limit: Option<usize>) -> Result<Value, String> {
-    let bytes = read_capped(&path, MAX_DOCUMENT_BYTES)?;
-    Ok(json!({ "media": docs::extract_media(&bytes, limit.unwrap_or(40))? }))
-}
-
-#[tauri::command]
-pub async fn extract_document_media(
-    path: String,
-    limit: Option<usize>,
-) -> Result<Value, String> {
-    run_blocking(move || extract_document_media_impl(path, limit)).await
-}
-
 /// 图片 → data URI + 尺寸。
 #[tauri::command]
 pub async fn read_image(path: String) -> Result<Value, String> {
@@ -470,17 +438,6 @@ pub fn write_app_data(name: String, content: String, expected_fingerprint: Optio
         "fingerprint": store::fingerprint(bytes),
         "snapshot": snapshot,
     }))
-}
-
-#[tauri::command]
-pub fn list_snapshots(name: String) -> Result<Value, String> {
-    paths::check_data_name(&name)?;
-    Ok(json!({ "snapshots": store::list_snapshots(&paths::data_path(&name)?)? }))
-}
-
-#[tauri::command]
-pub fn read_snapshot(name: String, id: String) -> Result<Value, String> {
-    Ok(json!({ "content": store::read_snapshot(&paths::data_path(&name)?, &id)? }))
 }
 
 /// 在系统默认程序里打开文件。
@@ -579,29 +536,6 @@ pub fn reveal_in_finder(path: String) -> Result<(), String> {
     run_system_open(std::process::Command::new("open")
         .arg("-R")
         .arg(&path))
-}
-
-/// 重命名文件。
-#[tauri::command]
-pub fn rename_file(from: String, to: String) -> Result<(), String> {
-    let f = PathBuf::from(&from);
-    let t = PathBuf::from(&to);
-    // Rename is intentionally not extension-restricted: the file browser can
-    // rename formats that OneOmi does not parse.  It still must never operate
-    // on app-managed state or on relative paths supplied by a webview.
-    paths::validate_external_path(&f)?;
-    paths::validate_external_path(&t)?;
-    if !f.exists() {
-        return Err(format!("源文件不存在：{from}"));
-    }
-    // 目标必须是同目录下的文件名，不能是任意路径。
-    if t.parent().map(|p| p != f.parent().unwrap_or(Path::new(""))).unwrap_or(true) {
-        return Err("重命名只能在同一目录内进行".into());
-    }
-    if t.exists() {
-        return Err(format!("目标已存在：{to}"));
-    }
-    fs::rename(&f, &t).map_err(|e| format!("重命名失败：{e}"))
 }
 
 // ───────────────────────── Agent 通道 ─────────────────────────
@@ -914,13 +848,6 @@ fn main_window_region(app: &tauri::AppHandle) -> Option<crate::capture::Region> 
     })
 }
 
-/// 截取整个主屏（--full 时用）。
-#[tauri::command]
-pub async fn capture_screen() -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(|| crate::capture::capture(None, None))
-        .await.map_err(|e| e.to_string())?
-}
-
 /// PSD 内嵌合成预览 → data URI。
 #[tauri::command]
 pub fn read_psd_preview(path: String) -> Result<Value, String> {
@@ -951,38 +878,6 @@ pub async fn read_html_inlined(path: String) -> Result<Value, String> {
 
 // ───────────────────────── 图像转换 / HEIC 编码 / RAW ─────────────────────────
 
-fn convert_image_impl(path: String, format: String, quality: Option<f64>) -> Result<Value, String> {
-    use base64::Engine;
-    let (bytes, w, h) = media::convert_image(&path, &format, quality)?;
-    let mime = match format.trim_start_matches('.') {
-        "jpg" => "image/jpeg",
-        f => &format!("image/{f}"),
-    };
-    Ok(json!({
-        "dataUri": format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)),
-        "width": w, "height": h, "bytes": bytes.len(),
-    }))
-}
-
-#[tauri::command]
-pub async fn convert_image(path: String, format: String, quality: Option<f64>) -> Result<Value, String> {
-    run_blocking(move || convert_image_impl(path, format, quality)).await
-}
-
-fn to_heic_impl(path: String, quality: Option<f64>) -> Result<Value, String> {
-    use base64::Engine;
-    let (bytes, w, h) = media::to_heic(&path, quality.unwrap_or(0.85))?;
-    Ok(json!({
-        "dataUri": format!("data:image/heic;base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)),
-        "width": w, "height": h, "bytes": bytes.len(),
-    }))
-}
-
-#[tauri::command]
-pub async fn to_heic(path: String, quality: Option<f64>) -> Result<Value, String> {
-    run_blocking(move || to_heic_impl(path, quality)).await
-}
-
 fn read_raw_preview_impl(path: String) -> Result<Value, String> {
     use base64::Engine;
     let (bytes, w, h) = media::raw_preview(&path)?;
@@ -1000,11 +895,6 @@ pub async fn read_raw_preview(path: String) -> Result<Value, String> {
 // ───────────────────────── 菜单 / 窗口 ─────────────────────────
 
 #[tauri::command]
-pub fn install_menu(app: tauri::AppHandle, has_doc: bool) -> Result<(), String> {
-    crate::menu::build_menu(&app, has_doc)
-}
-
-#[tauri::command]
 pub fn update_menu(
     app: tauri::AppHandle,
     has_doc: bool,
@@ -1014,25 +904,8 @@ pub fn update_menu(
 }
 
 #[tauri::command]
-pub fn focus_app(app: tauri::AppHandle) -> Result<(), String> {
-    crate::menu::bring_to_front(&app)
-}
-
-#[tauri::command]
 pub fn set_theme(app: tauri::AppHandle, dark: Option<bool>) -> Result<(), String> {
     crate::menu::set_titlebar_theme(&app, dark)
-}
-
-/// PPTX 字体包（读清单 + 转 data URI）。
-#[tauri::command]
-pub fn read_pptx_font_pack() -> Result<Value, String> {
-    crate::fonts::read_pack()
-}
-
-/// 生成字体包清单模板。
-#[tauri::command]
-pub fn write_pptx_font_template() -> Result<Value, String> {
-    crate::fonts::write_template()
 }
 
 /// 复制文件（另存为用）。
@@ -1156,46 +1029,6 @@ mod tests {
         }
         assert!(crate::paths::data_path("tags.json").is_ok());
         assert!(crate::paths::data_path("a-b_c.1.json").is_ok());
-    }
-
-    #[test]
-    fn rename_file_rejects_relative_and_managed_paths() {
-        let relative = rename_file("from.txt".into(), "to.txt".into()).unwrap_err();
-        assert!(relative.contains("绝对路径"), "实际：{relative}");
-
-        let data = crate::paths::data_dir().unwrap();
-        let managed = data.join("never-created.txt");
-        let managed_error = rename_file(
-            managed.to_string_lossy().into_owned(),
-            data.join("renamed.txt").to_string_lossy().into_owned(),
-        )
-        .unwrap_err();
-        assert!(managed_error.contains("数据目录"), "实际：{managed_error}");
-    }
-
-    #[test]
-    fn rename_file_allows_a_user_file_within_one_directory() {
-        let dir = std::env::temp_dir().join(format!(
-            "oneomi-rename-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let from = dir.join("before.unknown");
-        let to = dir.join("after.unknown");
-        std::fs::write(&from, b"content").unwrap();
-
-        rename_file(
-            from.to_string_lossy().into_owned(),
-            to.to_string_lossy().into_owned(),
-        )
-        .expect("用户目录中的同目录重命名应保留");
-        assert!(!from.exists());
-        assert_eq!(std::fs::read(&to).unwrap(), b"content");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(unix)]

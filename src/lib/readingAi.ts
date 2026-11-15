@@ -472,15 +472,6 @@ export function sameSourcePage(left: ReadingSource, right: ReadingSource): boole
   return left.path === right.path && samePdfAnchor(left.pdf, right.pdf);
 }
 
-/** Compare document identity without conflating two PDF pages or revisions. */
-export function sameSourceDocument(left: ReadingSource, right: ReadingSource): boolean {
-  if (left.path !== right.path) return false;
-  if (left.pdf || right.pdf) {
-    return Boolean(left.pdf && right.pdf) && left.pdf?.documentHash === right.pdf?.documentHash;
-  }
-  return true;
-}
-
 function sameAnchor(annotation: Annotation, source: ReadingSource): boolean {
   return sameSourcePage({
       path: annotation.path,

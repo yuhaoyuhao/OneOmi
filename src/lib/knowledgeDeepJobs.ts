@@ -26,9 +26,6 @@ export interface DeepJobDocument {
   jobs: DeepJob[];
 }
 
-export type DeepJobListener = (jobs: DeepJob[]) => void;
-
-const listeners = new Set<DeepJobListener>();
 const emptyDocument: DeepJobDocument = { version: KNOWLEDGE_DEEP_JOBS_VERSION, jobs: [] };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -306,22 +303,11 @@ function recoverInterruptedJob(job: DeepJob): DeepJob {
   return { ...job, batches, status: { kind: "paused", pausedAt: Date.now(), reason: "user" } };
 }
 
-function notify(jobs: DeepJob[]): void {
-  listeners.forEach((listener) => {
-    try { listener(jobs.map(cloneJob)); } catch { /* subscriber errors do not undo persistence */ }
-  });
-}
-
 let writeQueue: Promise<void> = Promise.resolve();
 function enqueue<T>(operation: () => Promise<T>): Promise<T> {
   const result = writeQueue.then(operation, operation);
   writeQueue = result.then(() => undefined, () => undefined);
   return result;
-}
-
-export function subscribeDeepJobs(listener: DeepJobListener): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
 }
 
 /** 🔴 只有已结束的任务可以被淘汰，进行中的任务不能因为新任务而被丢掉。 */
@@ -350,7 +336,6 @@ export async function readDeepJobs(): Promise<DeepJob[]> {
 
 async function persistDeepJobs(jobs: DeepJob[]): Promise<void> {
   await api.writeAppData(KNOWLEDGE_DEEP_JOBS_FILE, JSON.stringify({ version: KNOWLEDGE_DEEP_JOBS_VERSION, jobs }, null, 2));
-  notify(jobs);
 }
 
 export function saveDeepJob(job: DeepJob): Promise<DeepJob> {

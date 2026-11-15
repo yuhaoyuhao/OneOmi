@@ -6,7 +6,6 @@
 pub mod agent;
 pub mod cad;
 pub mod capture;
-pub mod fonts;
 pub mod htmlinline;
 pub mod menu;
 pub mod versions;
