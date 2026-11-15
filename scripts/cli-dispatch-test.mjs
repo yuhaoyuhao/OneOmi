@@ -187,6 +187,34 @@ if (process.platform !== "win32") {
   ok("派活失败会写进对话流（用户看得见，不是只在终端飘一行）",
     reply.includes("派活失败"), reply.slice(0, 160) || `stderr=${stderr.slice(0, 160)}`);
 
+  // 分发进程被 SIGKILL 时来不及转发信号：watch 必须自己发现并退出，
+  // 不能留下一个一直刷心跳的孤儿进程。
+  {
+    const orphanParent = spawn(process.execPath, [join(HERE, "oneomi.mjs"), "watch", "--agent", "minimax"], {
+      env: { ...process.env, PATH: `${mockBin}:${process.env.PATH ?? ""}` },
+      stdio: "ignore",
+    });
+    const onlineFile = join(HOME, "agent-online.json");
+    const readWatcherPid = () => {
+      try { return JSON.parse(readFileSync(onlineFile, "utf8")).pid; } catch { return null; }
+    };
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    let watcherPid = null;
+    const upDeadline = Date.now() + 15_000;
+    while (Date.now() < upDeadline && !(watcherPid = readWatcherPid())) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    orphanParent.kill("SIGKILL");
+    const goneDeadline = Date.now() + 5_000;
+    while (watcherPid && Date.now() < goneDeadline && alive(watcherPid)) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const exited = Boolean(watcherPid) && !alive(watcherPid);
+    if (watcherPid && !exited) process.kill(watcherPid, "SIGKILL");
+    ok("分发进程被 SIGKILL 后 watch 自行退出", exited && watcherPid !== orphanParent.pid, `watcherPid=${watcherPid}`);
+    ok("自行退出时清掉在线标记", !existsSync(onlineFile));
+  }
+
   // 另一条独立路径：CLI 真的不存在时必须在写心跳之前退出，
   // 否则 App 会显示“已接入”而每条消息都派不出去。
   const missing = spawn(process.execPath, [join(HERE, "oneomi.mjs"), "watch", "--agent", "minimax"], {

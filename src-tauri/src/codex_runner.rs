@@ -10,21 +10,17 @@
 //! - 可执行文件是 seam：生产走 `CodexSession::open`（探测本机 codex），
 //!   测试走 `CodexSession::with_executable`（假 CLI 脚本）。
 
-use parking_lot::Mutex;
-use std::collections::HashMap;
+use crate::proc::{self, ChildOutcome, PIPE_JOIN_TIMEOUT};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::process::{ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-#[cfg(unix)]
-use std::os::unix::process::CommandExt;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const CODEX_TIMEOUT: Duration = Duration::from_secs(240);
 const CODEX_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -32,52 +28,40 @@ const MAX_ANSWER_BYTES: usize = 2 * 1024 * 1024;
 const MAX_REQUEST_ID_CHARS: usize = 128;
 const MAX_DRAIN_STDERR: usize = 256 * 1024;
 const MAX_JSONL_LINE_BYTES: usize = 256 * 1024;
-const REQUEST_MARKER_TTL: Duration = Duration::from_secs(5 * 60);
-const MAX_REQUEST_MARKERS: usize = 256;
-/// 子进程结束后，等待 stdin/stdout/stderr 线程收尾的上限。正常情况下 pipe
-/// 随子进程退出关闭，线程毫秒级结束；超过上限说明有孙进程仍持有 pipe，
-/// 此时放弃该线程的结果，不让 worker 永久阻塞。
-const PIPE_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
 
-pub(crate) struct RequestState {
-    cancelled: AtomicBool,
-    child: Mutex<Option<Child>>,
-}
+/// 一次 Codex 请求的取消标记与子进程槽位。
+pub(crate) type RequestState = proc::CancellableChild;
 
-impl RequestState {
-    fn new() -> Self {
-        Self {
-            cancelled: AtomicBool::new(false),
-            child: Mutex::new(None),
-        }
-    }
-
-    pub(crate) fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
-    }
-}
-
-#[derive(Clone, Copy)]
-enum RequestMarkerKind {
-    CancelledBeforeStart,
-    Completed,
-}
-
-struct RequestMarker {
-    kind: RequestMarkerKind,
-    expires_at: Instant,
-}
-
-static ACTIVE_REQUESTS: OnceLock<Mutex<HashMap<String, Arc<RequestState>>>> = OnceLock::new();
-static REQUEST_MARKERS: OnceLock<Mutex<HashMap<String, RequestMarker>>> = OnceLock::new();
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(1);
 
-fn active_requests() -> &'static Mutex<HashMap<String, Arc<RequestState>>> {
-    ACTIVE_REQUESTS.get_or_init(|| Mutex::new(HashMap::new()))
+static REQUESTS: OnceLock<proc::RequestRegistry<RequestState>> = OnceLock::new();
+
+fn requests() -> &'static proc::RequestRegistry<RequestState> {
+    REQUESTS.get_or_init(proc::RequestRegistry::new)
 }
 
-fn request_markers() -> &'static Mutex<HashMap<String, RequestMarker>> {
-    REQUEST_MARKERS.get_or_init(|| Mutex::new(HashMap::new()))
+pub(crate) fn reserve_request(request_id: &str) -> Result<Arc<RequestState>, String> {
+    requests().reserve(request_id, RequestState::new, "相同 requestId 的任务仍在运行")
+}
+
+pub(crate) fn release_request(request_id: &str) {
+    requests().release(request_id);
+}
+
+/// 真实取消：设置取消标记，kill 子进程并 wait。请求尚未登记时留下「启动前
+/// 取消」标记，返回该标记是否生效。会阻塞到子进程结束，调用方应放在
+/// blocking pool 里。
+pub(crate) fn cancel_request(request_id: &str) -> bool {
+    requests().cancel(request_id, |state| state.cancel())
+}
+
+/// 应用退出时同步终止所有仍在运行的 Codex 子进程，并等待其结束。
+/// worker 会在随后自行释放 requestId；这里不直接清空登记表，避免与 worker
+/// 的 finally 竞态，也覆盖了「子进程尚未完成 spawn」的窗口。
+pub fn cancel_all() {
+    for state in requests().active_states() {
+        state.cancel();
+    }
 }
 
 /// `codex` 候选顺序固定：先走 PATH，再走常见的 macOS 用户安装位置。
@@ -119,12 +103,6 @@ pub(crate) fn apply_enhanced_path(command: &mut Command) {
     }
 }
 
-/// 每个 Codex/版本探测进程使用自己的 process group。Node launcher 会再
-/// spawn 一个 native CLI；只杀外层 Child 会让孙进程继续持有 stdout pipe。
-fn prepare_process_group(command: &mut Command) {
-    #[cfg(unix)]
-    command.process_group(0);
-}
 #[derive(Clone, Debug)]
 pub(crate) struct CodexProbe {
     pub(crate) executable: PathBuf,
@@ -136,46 +114,13 @@ pub(crate) fn probe_codex() -> Option<CodexProbe> {
     for candidate in codex_candidates() {
         let mut version_command = Command::new(&candidate);
         apply_enhanced_path(&mut version_command);
-        prepare_process_group(&mut version_command);
-        let mut child = match version_command
-            .arg("--version")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-        {
-            Ok(child) => child,
-            Err(_) => continue,
-        };
-        let stdout_drain = child.stdout.take().map(|pipe| drain_bounded(pipe, 4096));
-        let stderr_drain = child.stderr.take().map(|pipe| drain_bounded(pipe, 4096));
-        let started = Instant::now();
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break Some(status),
-                Ok(None) if started.elapsed() < CODEX_PROBE_TIMEOUT => {
-                    thread::sleep(Duration::from_millis(20));
-                }
-                Ok(None) => {
-                    kill_process_group(&mut child);
-                    let _ = child.wait();
-                    break None;
-                }
-                Err(_) => {
-                    kill_process_group(&mut child);
-                    let _ = child.wait();
-                    break None;
-                }
-            }
-        };
-        let stdout = join_drain(stdout_drain);
-        let _ = join_drain(stderr_drain);
-        let Some(status) = status else {
+        let Ok(output) = proc::run_captured(version_command.arg("--version"), CODEX_PROBE_TIMEOUT, 4096) else {
             continue;
         };
-        if !status.success() {
+        if !output.status.success() {
             continue;
         }
-        let raw = String::from_utf8_lossy(&stdout);
+        let raw = String::from_utf8_lossy(&output.stdout);
         let version = raw
             .lines()
             .find(|line| !line.trim().is_empty())
@@ -252,105 +197,6 @@ fn is_cjk_or_cjk_punctuation(character: char) -> bool {
     )
 }
 
-/// 锁顺序固定为 active → markers，与 `cancel_request` 一致：取消在查 active 表
-/// 和写「启动前取消」标记之间不能被登记新租约插队。
-pub(crate) fn reserve_request(request_id: &str) -> Result<Arc<RequestState>, String> {
-    let mut active = active_requests().lock();
-    {
-        let mut markers = request_markers().lock();
-        prune_request_markers(&mut markers);
-        if let Some(marker) = markers.get(request_id) {
-            if matches!(marker.kind, RequestMarkerKind::CancelledBeforeStart) {
-                return Err("该 requestId 已在任务启动前取消".into());
-            }
-        }
-        // A completed requestId may be reused by a later user action.
-        markers.remove(request_id);
-    }
-    if active.contains_key(request_id) {
-        return Err("相同 requestId 的任务仍在运行".into());
-    }
-    let state = Arc::new(RequestState::new());
-    active.insert(request_id.to_owned(), Arc::clone(&state));
-    Ok(state)
-}
-
-pub(crate) fn release_request(request_id: &str) {
-    active_requests().lock().remove(request_id);
-    insert_request_marker(request_id, RequestMarkerKind::Completed);
-}
-
-/// 真实取消：设置取消标记，kill 子进程并 wait。请求尚未登记时留下「启动前
-/// 取消」标记，返回该标记是否生效。会阻塞到子进程结束，调用方应放在
-/// blocking pool 里。
-pub(crate) fn cancel_request(request_id: &str) -> bool {
-    let state = {
-        let active = active_requests().lock();
-        match active.get(request_id) {
-            Some(state) => Arc::clone(state),
-            // 标记必须在 active 锁内写入，否则 reserve_request 可能在查表与
-            // 写标记之间登记租约，取消被记成「启动前」而对运行中的请求无效。
-            None => return mark_cancelled_before_start(request_id),
-        }
-    };
-    state.cancelled.store(true, Ordering::Release);
-    terminate_child(&state);
-    true
-}
-
-/// 应用退出时同步终止所有仍在运行的 Codex 子进程，并等待其结束。
-/// worker 会在随后自行释放 requestId；这里不直接清空 map，避免与 worker
-/// 的 finally 竞态，也覆盖了「子进程尚未完成 spawn」的窗口。
-pub fn cancel_all() {
-    let states: Vec<Arc<RequestState>> = active_requests().lock().values().cloned().collect();
-    for state in states {
-        state.cancelled.store(true, Ordering::Release);
-        terminate_child(&state);
-    }
-}
-
-fn prune_request_markers(markers: &mut HashMap<String, RequestMarker>) {
-    let now = Instant::now();
-    markers.retain(|_, marker| marker.expires_at > now);
-}
-
-/// 插入 marker，保持短 TTL 和数量上限，避免用户快速点击取消或异常请求
-/// 造成无限增长。
-fn put_marker(markers: &mut HashMap<String, RequestMarker>, request_id: &str, kind: RequestMarkerKind) {
-    if markers.len() >= MAX_REQUEST_MARKERS {
-        if let Some(oldest) = markers
-            .iter()
-            .min_by_key(|(_, marker)| marker.expires_at)
-            .map(|(id, _)| id.clone())
-        {
-            markers.remove(&oldest);
-        }
-    }
-    markers.insert(
-        request_id.to_owned(),
-        RequestMarker {
-            kind,
-            expires_at: Instant::now() + REQUEST_MARKER_TTL,
-        },
-    );
-}
-
-fn insert_request_marker(request_id: &str, kind: RequestMarkerKind) {
-    let mut markers = request_markers().lock();
-    prune_request_markers(&mut markers);
-    put_marker(&mut markers, request_id, kind);
-}
-
-fn mark_cancelled_before_start(request_id: &str) -> bool {
-    let mut markers = request_markers().lock();
-    prune_request_markers(&mut markers);
-    if let Some(marker) = markers.get(request_id) {
-        return matches!(marker.kind, RequestMarkerKind::CancelledBeforeStart);
-    }
-    put_marker(&mut markers, request_id, RequestMarkerKind::CancelledBeforeStart);
-    true
-}
-
 
 /// prompt 里只出现来源文件名，不出现完整路径。
 pub(crate) fn source_basename(path: &str) -> String {
@@ -409,7 +255,7 @@ fn execute_codex_with_timeout(
     state: &Arc<RequestState>,
     timeout: Duration,
 ) -> Result<CodexExecution, String> {
-    if state.cancelled.load(Ordering::Acquire) {
+    if state.is_cancelled() {
         return Err("阅读分析已取消".into());
     }
     let answer_path = temp.path.join("answer.json");
@@ -470,45 +316,32 @@ fn execute_codex_with_timeout(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     apply_enhanced_path(&mut command);
-    prepare_process_group(&mut command);
 
-    // 取消标记、spawn 与 Child 登记必须在同一把锁里完成：否则 cancel
-    // 可能在 spawn 后、登记前看到 None，返回后 worker 又把新子进程放入 map。
-    let (stdin, stdout, stderr) = {
-        let mut slot = state.child.lock();
-        if state.cancelled.load(Ordering::Acquire) {
-            return Err("阅读分析已取消".into());
-        }
-        let mut child = command
-            .spawn()
-            .map_err(|_| "启动本机 Codex CLI 失败".to_string())?;
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-        *slot = Some(child);
-        (stdin, stdout, stderr)
-    };
+    let proc::ChildPipes { stdin, stdout, stderr } = state.spawn(&mut command).map_err(|failure| match failure {
+        proc::SpawnFailure::Cancelled => "阅读分析已取消".to_string(),
+        proc::SpawnFailure::Io(_) => "启动本机 Codex CLI 失败".to_string(),
+    })?;
     let stdout_drain = stdout.map(|pipe| drain_jsonl(pipe, MAX_JSONL_LINE_BYTES));
-    let stderr_drain = stderr.map(|pipe| drain_bounded(pipe, MAX_DRAIN_STDERR));
+    let stderr_drain = stderr.map(|pipe| proc::drain_bounded(pipe, MAX_DRAIN_STDERR));
     let stdin_writer = stdin.map(|input| write_prompt(input, prompt.to_owned()));
 
-    let status = wait_for_child_with_timeout(state, timeout);
+    let status = state.wait(timeout);
     let stdout_result = join_jsonl_drain(stdout_drain);
-    let stderr_result = join_drain(stderr_drain);
+    let stderr_result = proc::join_drain(stderr_drain, PIPE_JOIN_TIMEOUT);
     let prompt_written = stdin_writer.map(join_writer).unwrap_or(true);
     match status {
-        WaitOutcome::Cancelled => Err("阅读分析已取消".into()),
-        WaitOutcome::TimedOut => Err("阅读分析超过 240 秒，已终止".into()),
-        WaitOutcome::Failed => Err(classify_cli_failure(&stderr_result)),
-        WaitOutcome::Exited(status) if !status.success() => {
+        ChildOutcome::Cancelled => Err("阅读分析已取消".into()),
+        ChildOutcome::TimedOut => Err("阅读分析超过 240 秒，已终止".into()),
+        ChildOutcome::Failed(_) => Err(classify_cli_failure(&stderr_result)),
+        ChildOutcome::Exited(status) if !status.success() => {
             Err(classify_cli_failure(&stderr_result))
         }
-        WaitOutcome::Exited(_) if state.cancelled.load(Ordering::Acquire) => {
+        ChildOutcome::Exited(_) if state.is_cancelled() => {
             Err("阅读分析已取消".into())
         }
         // CLI 正常退出却没读完 prompt：答案不能当作针对完整请求的结果。
-        WaitOutcome::Exited(_) if !prompt_written => Err("写入 Codex 阅读请求失败".into()),
-        WaitOutcome::Exited(_) => {
+        ChildOutcome::Exited(_) if !prompt_written => Err("写入 Codex 阅读请求失败".into()),
+        ChildOutcome::Exited(_) => {
             let metadata = fs::metadata(&answer_path)
                 .map_err(|_| "Codex 未生成阅读分析结果".to_string())?;
             if metadata.len() > MAX_ANSWER_BYTES as u64 {
@@ -636,98 +469,6 @@ fn join_jsonl_drain(handle: Option<Receiver<JsonlDrainResult>>) -> JsonlDrainRes
         .unwrap_or_default()
 }
 
-fn drain_bounded<R>(mut reader: R, limit: usize) -> Receiver<Vec<u8>>
-where
-    R: Read + Send + 'static,
-{
-    let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
-        let mut output = Vec::with_capacity(limit.min(8192));
-        let mut buffer = [0u8; 8192];
-        loop {
-            match reader.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(count) => {
-                    if output.len() < limit {
-                        let remaining = limit - output.len();
-                        output.extend_from_slice(&buffer[..count.min(remaining)]);
-                    }
-                    // 即使超过上限也继续读到 EOF，避免子进程阻塞在 pipe。
-                }
-                Err(_) => break,
-            }
-        }
-        let _ = sender.send(output);
-    });
-    receiver
-}
-
-fn join_drain(handle: Option<Receiver<Vec<u8>>>) -> Vec<u8> {
-    handle
-        .and_then(|drain| drain.recv_timeout(PIPE_JOIN_TIMEOUT).ok())
-        .unwrap_or_default()
-}
-
-enum WaitOutcome {
-    Exited(ExitStatus),
-    Cancelled,
-    TimedOut,
-    Failed,
-}
-
-fn wait_for_child_with_timeout(state: &Arc<RequestState>, timeout: Duration) -> WaitOutcome {
-    let started = Instant::now();
-    loop {
-        if state.cancelled.load(Ordering::Acquire) {
-            terminate_child(state);
-            return WaitOutcome::Cancelled;
-        }
-
-        let poll = {
-            let mut slot = state.child.lock();
-            let Some(child) = slot.as_mut() else {
-                if state.cancelled.load(Ordering::Acquire) {
-                    return WaitOutcome::Cancelled;
-                }
-                return WaitOutcome::Failed;
-            };
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    // 🔴 正常退出也要回收进程组。CLI 自己退出不代表它
-                    //    启动的孙进程也结束了 —— 遗留下来的孙进程持有
-                    //    stdout/stderr 管道，既让 drain 线程一直挂着，
-                    //    也让它们在下一轮请求里继续占着进程表。
-                    //    必须在 try_wait 之后立刻做：此时根进程刚被
-                    //    wait 掉，PGID 仍被这个组占着，负 PID 只会
-                    //    命中本组的成员。
-                    let exited_pid = child.id() as libc::pid_t;
-                    slot.take();
-                    reap_process_group(exited_pid);
-                    Ok(Some(status))
-                }
-                Ok(None) => Ok(None),
-                Err(_) => Err(()),
-            }
-        };
-        match poll {
-            Ok(Some(status)) => return WaitOutcome::Exited(status),
-            Ok(None) => {}
-            Err(()) => {
-                state.cancelled.store(true, Ordering::Release);
-                terminate_child(state);
-                return WaitOutcome::Failed;
-            }
-        }
-
-        if started.elapsed() >= timeout {
-            state.cancelled.store(true, Ordering::Release);
-            terminate_child(state);
-            return WaitOutcome::TimedOut;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-}
-
 /// 只根据有限 stderr 的关键词分类失败，不把 CLI 原文回传给前端。
 fn classify_cli_failure(stderr: &[u8]) -> String {
     let text = String::from_utf8_lossy(stderr).to_ascii_lowercase();
@@ -750,52 +491,6 @@ fn classify_cli_failure(stderr: &[u8]) -> String {
         return "Codex 网络连接失败".into();
     }
     "Codex 阅读分析进程失败".into()
-}
-
-/// 在锁内 kill + wait。Child 句柄属于请求状态，因此取消命令和 worker
-/// 不会同时调用 wait；输出 drain 线程仍然持续读到 EOF，避免 pipe 卡死。
-fn terminate_child(state: &Arc<RequestState>) {
-    let mut slot = state.child.lock();
-    let Some(child) = slot.as_mut() else {
-        return;
-    };
-    kill_process_group(child);
-    let _ = child.wait();
-    *slot = None;
-}
-
-/// 终止本请求独占的 process group。负 PID 只匹配同 PGID，不能误杀其他
-/// Codex/Node 实例；Child.kill 作为非 Unix 或 kill 失败时的根进程兜底。
-fn kill_process_group(child: &mut Child) {
-    #[cfg(unix)]
-    {
-        let pid = child.id() as libc::pid_t;
-        if pid > 0 {
-            // SAFETY: pid 来自当前 Child，且 process_group(0) 在 spawn 时
-            // 令它成为本请求的 PGID；负值仅向该组广播 SIGKILL。
-            unsafe {
-                let _ = libc::kill(-pid, libc::SIGKILL);
-            }
-        }
-    }
-    let _ = child.kill();
-}
-
-/// 根进程已经退出后回收它的进程组。
-///
-/// 组内可能还留着 CLI 启动的孙进程。只向该 PGID 广播，不碰别的组；
-/// 组已空时 `kill` 返回 ESRCH，忽略即可。
-fn reap_process_group(pid: libc::pid_t) {
-    #[cfg(unix)]
-    if pid > 0 {
-        // SAFETY: pid 是本请求子进程的 pid，也就是 spawn 时 process_group(0)
-        // 建立的 PGID；负值只向该组广播，不会命中其它进程组。
-        unsafe {
-            let _ = libc::kill(-pid, libc::SIGKILL);
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = pid;
 }
 
 struct OwnedTempDir {
@@ -868,6 +563,7 @@ mod tests {
     use super::test_support::{fake_cli, fake_state};
     use super::*;
     use std::fs::OpenOptions;
+    use std::time::Instant;
 
     const SCHEMA: &str = "{}";
 
@@ -945,12 +641,11 @@ wait
         let worker_session = Arc::clone(&session);
         let handle = thread::spawn(move || worker_session.run("prompt", &worker_state));
         let start = Instant::now();
-        while state.child.lock().is_none() {
+        while !state.has_child() {
             assert!(start.elapsed() < Duration::from_secs(5));
             thread::sleep(Duration::from_millis(10));
         }
-        state.cancelled.store(true, Ordering::Release);
-        terminate_child(&state);
+        state.cancel();
         let error = handle.join().unwrap().unwrap_err();
         assert!(error.contains("取消"));
         let _ = fs::remove_file(executable);
@@ -975,8 +670,8 @@ wait
         let temp = OwnedTempDir::new().unwrap();
         let mut command = Command::new(&executable);
         command.current_dir(&temp.path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        prepare_process_group(&mut command);
-        *state.child.lock() = Some(command.spawn().unwrap());
+        proc::own_process_group(&mut command);
+        state.adopt(command.spawn().unwrap());
         // The short-timeout assertion is about killing the process group, not
         // whether a shell happened to get scheduled before the timeout. Hold
         // the fake CLI at a readiness barrier, then release it after its
@@ -989,18 +684,17 @@ wait
                 }
             }
             if Instant::now() >= ready_deadline {
-                state.cancelled.store(true, Ordering::Release);
-                terminate_child(&state);
+                state.cancel();
                 panic!("fake CLI 未在超时前写入 readiness PID");
             }
             thread::sleep(Duration::from_millis(10));
         };
         fs::write(temp.path.join("go"), b"go").unwrap();
         let started = Instant::now();
-        let outcome = wait_for_child_with_timeout(&state, Duration::from_millis(800));
-        assert!(matches!(outcome, WaitOutcome::TimedOut));
+        let outcome = state.wait(Duration::from_millis(800));
+        assert!(matches!(outcome, ChildOutcome::TimedOut));
         assert!(started.elapsed() < Duration::from_secs(5));
-        assert!(state.child.lock().is_none());
+        assert!(!state.has_child());
         let child_pid = fs::read_to_string(temp.path.join("child.pid"))
             .unwrap()
             .trim()
@@ -1039,7 +733,7 @@ sleep 300
         let worker_session = Arc::clone(&session);
         let handle = thread::spawn(move || worker_session.run("prompt", &worker_state));
         let start = Instant::now();
-        while state.child.lock().is_none() {
+        while !state.has_child() {
             assert!(start.elapsed() < Duration::from_secs(5));
             thread::sleep(Duration::from_millis(10));
         }
@@ -1072,7 +766,7 @@ sleep 300
         .unwrap_err();
         assert_eq!(error, "阅读分析超过 240 秒，已终止");
         assert!(started.elapsed() < Duration::from_secs(10));
-        assert!(state.child.lock().is_none());
+        assert!(!state.has_child());
         let _ = fs::remove_file(executable);
     }
 
@@ -1135,7 +829,7 @@ printf '%s' '{"answer":"理解完成"}' > answer.json
         assert!(cancel_request(id));
         assert!(reserve_request(id).is_err());
         assert!(cancel_request(id));
-        request_markers().lock().remove(id);
+        requests().forget_marker(id);
         assert!(reserve_request(id).is_ok());
         release_request(id);
     }

@@ -17,6 +17,7 @@ pub mod tabular;
 mod docs;
 pub mod media;
 pub mod paths;
+mod proc;
 pub mod store;
 pub mod session_trash;
 pub mod codex_runner;

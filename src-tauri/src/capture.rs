@@ -11,8 +11,9 @@
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use crate::proc;
 use std::process::{Command, Stdio, ExitStatus};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_CAPTURE: AtomicU64 = AtomicU64::new(1);
@@ -39,24 +40,12 @@ impl Drop for CaptureTemp {
 }
 
 fn wait_capture(command: &mut Command, timeout: Duration) -> Result<ExitStatus, String> {
-    #[cfg(unix)] { use std::os::unix::process::CommandExt; command.process_group(0); }
+    proc::own_process_group(command);
     let mut child = command.spawn().map_err(|e| format!("调用截图进程失败：{e}"))?;
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(status),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
-            outcome => {
-                #[cfg(unix)] unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(match outcome {
-                    Err(error) => format!("等待截图进程失败：{error}"),
-                    _ => "截图超时，已终止；请检查屏幕录制权限后重试".into(),
-                });
-            }
-        }
-    }
+    proc::wait_or_kill(&mut child, timeout, || false).map_err(|failure| match failure {
+        proc::WaitFailure::Io(error) => format!("等待截图进程失败：{error}"),
+        _ => "截图超时，已终止；请检查屏幕录制权限后重试".into(),
+    })
 }
 
 /// 截屏。`out` 为 None 时截整个主屏；给了 `region` 就只截那一块
@@ -176,7 +165,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn hung_capture_is_bounded() {
-        let start = Instant::now();
+        let start = std::time::Instant::now();
         let mut command = Command::new("/bin/sh");
         command.args(["-c", "sleep 30"]).stdout(Stdio::null()).stderr(Stdio::null());
         assert!(wait_capture(&mut command, Duration::from_millis(40)).unwrap_err().contains("超时"));

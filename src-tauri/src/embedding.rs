@@ -21,8 +21,7 @@ use tokenizers::tokenizer::{
     TruncationParams, TruncationStrategy,
 };
 
-#[cfg(unix)]
-use std::os::unix::process::CommandExt;
+use crate::proc;
 
 pub const EMBEDDING_DIMENSION: usize = 384;
 pub const EMBEDDING_MODEL_ID: &str =
@@ -208,15 +207,7 @@ impl RunningHelper {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
-        #[cfg(unix)]
-        unsafe {
-            command.pre_exec(|| {
-                if libc::setpgid(0, 0) != 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
+        proc::own_process_group(&mut command);
 
         let mut child = command.spawn().map_err(EmbeddingError::Process)?;
         let stdout = child.stdout.take().ok_or_else(|| {
@@ -254,7 +245,7 @@ impl RunningHelper {
     }
 
     fn kill(&mut self) {
-        kill_process_group(&mut self.child);
+        proc::kill_process_group(&mut self.child);
     }
 
     fn stderr_message(&self) -> String {
@@ -328,17 +319,6 @@ fn drain_stderr<R: Read>(mut reader: R, capture: Arc<Mutex<Vec<u8>>>) {
         let remaining = EMBEDDING_MAX_RESPONSE_BYTES.saturating_sub(target.len());
         target.extend_from_slice(&buffer[..read.min(remaining)]);
     }
-}
-
-fn kill_process_group(child: &mut Child) {
-    #[cfg(unix)]
-    unsafe {
-        let pid = child.id() as libc::pid_t;
-        if pid > 0 {
-            let _ = libc::kill(-pid, libc::SIGKILL);
-        }
-    }
-    let _ = child.kill();
 }
 
 /// Paths to one local helper and its immutable model resources.

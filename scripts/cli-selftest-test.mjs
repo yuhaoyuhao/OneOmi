@@ -926,15 +926,10 @@ console.log("\n通道协议自检\n");
   child.kill('SIGKILL');
 }
 
-// ── 25. 静态守卫：PowerShell 转义与 codex 沙箱 ──
-//    Windows 分支跑不到本机，只能静态验：路径是拼进命令串的，
-//    引号规则用错就是命令注入；沙箱参数被改回 bypass 就是两道闸全撤。
+// ── 25. 静态守卫：codex 沙箱 ──
+//    沙箱参数被改回 bypass 就是两道闸全撤。引号转义的运行时行为见下面的 shq 用例。
 {
   const chat = readFileSync(join(HERE, 'chat.mjs'), 'utf8');
-  ok('🔴 PowerShell 用两个单引号转义单引号',
-    chat.includes(`function psq(s)`) && chat.includes(`replace(/'/g, "''")`));
-  ok('claude 的 Windows 分支用 psq 而不是 shq', chat.includes('${psq(ctx.resume)}'));
-  ok('codex 的路径按平台选引号（q = psq/shq）', chat.includes('${q(ctx.dir || HOME)}'));
   ok('🔴 codex 不再用 dangerously-bypass-approvals-and-sandbox',
     !chat.includes('dangerously-bypass-approvals-and-sandbox'));
   ok('codex 走受限沙箱', chat.includes('CODEX_SANDBOX = "--sandbox workspace-write"'));
@@ -980,7 +975,7 @@ console.log("\n通道协议自检\n");
   ok('护栏注释写明硬拦截只有 claude 有', chat.includes('只有 claude 有**硬拦截**'));
   ok('派活有硬超时（不会永久卡住 watch）',
     chat.includes('ONEOMI_AGENT_TIMEOUT_MS') && chat.includes('signalTree("SIGKILL")')
-      && chat.includes('detached: process.platform !== "win32"'));
+      && chat.includes('detached: true'));
 }
 
 // ── 文件名约定：与 Rust 共用同一份 resources/agent-channel.json ──

@@ -169,7 +169,8 @@ pub fn run_isolated(mode: &str, path: &str, quality: &str) -> Result<Value, Stri
         "oneomi-cad-{}-{stamp}.json",
         std::process::id()
     ));
-    let mut child = std::process::Command::new(exe)
+    let mut command = std::process::Command::new(exe);
+    command
         .arg("--oneomi-cad-worker")
         .arg(mode)
         .arg(path)
@@ -177,28 +178,19 @@ pub fn run_isolated(mode: &str, path: &str, quality: &str) -> Result<Value, Stri
         .arg(&result_path)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    crate::proc::own_process_group(&mut command);
+    let mut child = command
         .spawn()
         .map_err(|error| format!("启动 CAD 转换进程失败：{error}"))?;
-    let deadline = std::time::Instant::now() + CAD_WORKER_TIMEOUT;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = std::fs::remove_file(&result_path);
-                return Err("CAD 转换超过 10 分钟，已中止".into());
-            }
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = std::fs::remove_file(&result_path);
-                return Err(format!("等待 CAD 转换进程失败：{error}"));
-            }
+    let status = match crate::proc::wait_or_kill(&mut child, CAD_WORKER_TIMEOUT, || false) {
+        Ok(status) => status,
+        Err(failure) => {
+            let _ = std::fs::remove_file(&result_path);
+            return Err(match failure {
+                crate::proc::WaitFailure::Io(error) => format!("等待 CAD 转换进程失败：{error}"),
+                _ => "CAD 转换超过 10 分钟，已中止".into(),
+            });
         }
     };
     let raw = std::fs::read_to_string(&result_path).ok();

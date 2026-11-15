@@ -5,15 +5,14 @@
 //! then executes the bundled Vision helper. The helper's JSON is validated a
 //! second time before it is returned to the front end.
 
+use crate::proc;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::Manager;
 
 const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
@@ -21,7 +20,6 @@ const MAX_IMAGE_PIXELS: u64 = 6_000_000;
 const MAX_LINES: usize = 50_000;
 const MAX_LINE_CHARS: usize = 4_000;
 const MAX_HELPER_STDOUT: usize = 4 * 1024 * 1024;
-const MAX_HELPER_STDERR: usize = 64 * 1024;
 const HELPER_TIMEOUT: Duration = Duration::from_secs(45);
 const BASE64_LIMIT: usize = (MAX_IMAGE_BYTES * 4 / 3) + 8;
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(1);
@@ -61,12 +59,6 @@ impl Drop for OwnedImageTemp {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
     }
-}
-
-#[derive(Debug)]
-struct DrainResult {
-    bytes: Vec<u8>,
-    truncated: bool,
 }
 
 /// Ask the bundled Vision helper to recognize one rasterized PDF page.
@@ -221,54 +213,20 @@ fn run_helper_with_timeout(
     expected_size: (u32, u32),
     timeout: Duration,
 ) -> Result<PdfOcrResult, String> {
-    let mut command = Command::new(helper);
-    command
-        .arg(image)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    let mut child = command
-        .spawn()
-        .map_err(|_| "启动 PDF OCR helper 失败".to_string())?;
-    let stdout = child.stdout.take().map(|pipe| drain_bounded(pipe, MAX_HELPER_STDOUT));
-    let stderr = child.stderr.take().map(|pipe| drain_bounded(pipe, MAX_HELPER_STDERR));
-
-    let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < timeout => {
-                thread::sleep(Duration::from_millis(20));
-            }
-            Ok(None) => {
-                terminate_child(&mut child);
-                join_drain(stdout);
-                join_drain(stderr);
-                return Err("PDF OCR 超时（超过 45 秒），已终止".into());
-            }
-            Err(_) => {
-                terminate_child(&mut child);
-                join_drain(stdout);
-                join_drain(stderr);
-                return Err("读取 PDF OCR helper 状态失败".into());
-            }
-        }
-    };
-
-    let output = join_drain(stdout);
-    let error = join_drain(stderr);
-    if output.truncated {
+    // 多读一个字节：恰好等于上限的输出是完整的，超过才算截断。
+    let output = proc::run_captured(Command::new(helper).arg(image), timeout, MAX_HELPER_STDOUT + 1)
+        .map_err(|failure| match failure {
+            proc::RunFailure::Spawn(_) => "启动 PDF OCR helper 失败".to_string(),
+            proc::RunFailure::Wait(proc::WaitFailure::Io(_)) => "读取 PDF OCR helper 状态失败".to_string(),
+            proc::RunFailure::Wait(_) => "PDF OCR 超时（超过 45 秒），已终止".to_string(),
+        })?;
+    if output.stdout.len() > MAX_HELPER_STDOUT {
         return Err("PDF OCR helper 输出超过大小限制".into());
     }
-    if !status.success() {
-        return Err(helper_error(&error.bytes));
+    if !output.status.success() {
+        return Err(helper_error(&output.stderr));
     }
-    let result: PdfOcrResult = serde_json::from_slice(&output.bytes)
+    let result: PdfOcrResult = serde_json::from_slice(&output.stdout)
         .map_err(|_| "PDF OCR helper 返回格式无效".to_string())?;
     validate_result(&result, expected_size)?;
     Ok(result)
@@ -320,59 +278,6 @@ fn helper_error(stderr: &[u8]) -> String {
         Some(detail) if !detail.is_empty() => format!("PDF OCR helper 执行失败：{detail}"),
         _ => "PDF OCR helper 执行失败".into(),
     }
-}
-
-fn terminate_child(child: &mut Child) {
-    #[cfg(unix)]
-    {
-        let pid = child.id() as libc::pid_t;
-        if pid > 0 {
-            // The helper owns its process group, so a timeout cannot leave a
-            // decoder child holding stdout/stderr pipes open.
-            unsafe {
-                let _ = libc::kill(-pid, libc::SIGKILL);
-            }
-        }
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-fn drain_bounded<R>(mut reader: R, limit: usize) -> JoinHandle<DrainResult>
-where
-    R: Read + Send + 'static,
-{
-    thread::spawn(move || {
-        let cap = limit.saturating_add(1);
-        let mut bytes = Vec::with_capacity(limit.min(8192));
-        let mut truncated = false;
-        let mut buffer = [0u8; 8192];
-        loop {
-            match reader.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(count) => {
-                    if bytes.len() < cap {
-                        let remaining = cap - bytes.len();
-                        bytes.extend_from_slice(&buffer[..count.min(remaining)]);
-                    }
-                    if bytes.len() > limit {
-                        truncated = true;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-        DrainResult { bytes, truncated }
-    })
-}
-
-fn join_drain(handle: Option<JoinHandle<DrainResult>>) -> DrainResult {
-    handle
-        .and_then(|thread| thread.join().ok())
-        .unwrap_or(DrainResult {
-            bytes: Vec::new(),
-            truncated: false,
-        })
 }
 
 #[cfg(test)]
@@ -443,16 +348,18 @@ mod tests {
         assert!(result.unwrap_err().contains("超时"));
     }
 
+    /// 截断判定依赖「多读一个字节」：恰好等于上限的输出不得被判为截断。
     #[test]
-    fn drain_bounded_flags_truncation_only_above_the_limit() {
-        let exact = vec![9u8; 64];
-        let result = drain_bounded(std::io::Cursor::new(exact.clone()), 64).join().unwrap();
-        assert!(!result.truncated, "恰好等于上限不应判为截断");
-        assert_eq!(result.bytes, exact);
-
-        let over = vec![9u8; 65];
-        let result = drain_bounded(std::io::Cursor::new(over), 64).join().unwrap();
-        assert!(result.truncated);
-        assert_eq!(result.bytes.len(), 65);
+    fn output_exactly_at_the_limit_is_not_truncated() {
+        let read = |len: usize| {
+            proc::join_drain(
+                Some(proc::drain_bounded(std::io::Cursor::new(vec![9u8; len]), 64 + 1)),
+                proc::PIPE_JOIN_TIMEOUT,
+            )
+            .len()
+        };
+        assert_eq!(read(64), 64, "恰好等于上限应原样保留");
+        assert!(read(65) > 64, "超过上限必须能被识别");
+        assert!(read(10_000) > 64);
     }
 }

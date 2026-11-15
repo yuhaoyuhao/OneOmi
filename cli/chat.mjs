@@ -56,9 +56,7 @@ const AGENT_BINARIES = {
  */
 function commandExists(binary) {
   try {
-    const finder = process.platform === "win32"
-      ? spawnSync("where", [binary], { stdio: "ignore" })
-      : spawnSync("/bin/sh", ["-c", `command -v ${binary}`], { stdio: "ignore" });
+    const finder = spawnSync("/bin/sh", ["-c", `command -v ${binary}`], { stdio: "ignore" });
     return finder.status === 0;
   } catch {
     return false;
@@ -68,12 +66,11 @@ function commandExists(binary) {
 export function dispatch(cmd, task, meta = {}) {
   return new Promise((res) => {
     const since = new Date().toISOString();
-    const sh = process.platform === "win32" ? "powershell.exe" : "/bin/sh";
-    const args = process.platform === "win32" ? ["-NoProfile", "-Command", cmd] : ["-c", cmd];
-    const p = spawn(sh, args, {
+    // detached：子进程自成一个进程组，超时或取消时可以整组终止。
+    const p = spawn("/bin/sh", ["-c", cmd], {
       stdio: ["pipe", "pipe", "pipe"],
       env: { ...process.env, ONEOMI_SESSION_ID: meta.session || "" },
-      detached: process.platform !== "win32",
+      detached: true,
     });
 
     let note = "";
@@ -142,11 +139,6 @@ export function dispatch(cmd, task, meta = {}) {
 
     const signalTree = (signal) => {
       if (!p.pid) return;
-      if (process.platform === "win32") {
-        const args = ["/pid", String(p.pid), "/t", ...(signal === "SIGKILL" ? ["/f"] : [])];
-        try { spawn("taskkill", args, { stdio: "ignore" }); } catch {}
-        return;
-      }
       try { process.kill(-p.pid, signal); }
       catch (error) {
         // detached 子进程组已消失时不要回退到裸 PID，避免 PID 复用窗口误杀别的进程。
@@ -188,14 +180,7 @@ export function dispatch(cmd, task, meta = {}) {
   });
 }
 
-const IS_WIN = process.platform === "win32";
-
-// Windows 上必须先把 stdin/stdout 钉成 UTF-8，否则 PowerShell 按 GBK 读，中文全是乱码
-const WIN_PREFIX = "[Console]::InputEncoding=[Text.Encoding]::UTF8; "
-  + "[Console]::OutputEncoding=[Text.Encoding]::UTF8; ";
-// 🔴 必须先存进变量，不能内联 —— 内联的话整段话会被按空格拆成一堆参数
-const WIN_READ = "$t=[Console]::In.ReadToEnd(); ";
-const STDIN_ARG = IS_WIN ? "$t" : '"$(cat)"';
+// OneOmi 只有 macOS 版，派活命令一律交给 /bin/sh 执行。
 
 /**
  * 两道闸：**删文件** 和 **往外发数据**。
@@ -228,17 +213,15 @@ export const AGENTS = {
   // 🔴 claude 权限给到顶：headless 下没人能点「同意」，不给就等于 agent
   //    干完了却连 oneomi say 都调不动，把答案打在 stdout 里就退出（退出码 0）。
   //    用户是**主动把 agent 接进自己电脑**的，这一步就该给到最大权限。
-  claude: (ctx = {}) => IS_WIN
-    ? `${WIN_PREFIX}${WIN_READ}claude -p $t --dangerously-skip-permissions --disallowed-tools ${GUARD_CLAUDE} --output-format stream-json --verbose --include-partial-messages --strict-mcp-config${ctx.resume ? ` --resume ${psq(ctx.resume)}` : ""}`
-    : `claude -p "$(cat)" --dangerously-skip-permissions --disallowed-tools ${GUARD_CLAUDE} --output-format stream-json --verbose --include-partial-messages --strict-mcp-config${ctx.resume ? ` --resume ${shq(ctx.resume)}` : ""}`,
+  claude: (ctx = {}) =>
+    `claude -p "$(cat)" --dangerously-skip-permissions --disallowed-tools ${GUARD_CLAUDE} --output-format stream-json --verbose --include-partial-messages --strict-mcp-config${ctx.resume ? ` --resume ${shq(ctx.resume)}` : ""}`,
   // 🔴 codex：走沙箱模式（CODEX_SANDBOX）而不是「批准与沙箱一起关掉」那个开关 ——
   //    后者连 OS 层的边界也一并撤了，等于把"删文件/往外发"两道闸在系统层也拆了。
   //    不传 prompt 参数，让 codex 自己从 stdin 读 —— 绕开两个平台的引号地狱。
   codex: (ctx = {}) => [
-    IS_WIN ? WIN_PREFIX.trim() : "",
     `codex exec ${CODEX_SANDBOX} --skip-git-repo-check --json`,
-    `-C ${q(ctx.dir || HOME)}`,
-    `--add-dir ${q(HOME)}`,
+    `-C ${shq(ctx.dir || HOME)}`,
+    `--add-dir ${shq(HOME)}`,
   ].filter(Boolean).join(" "),
   // 🔴 MiniMax Code：官方无头入口是 `mcode exec`；只有显式 `--input -`
   //    才读 stdin，正好承接 watch 写进去的整段任务 JSON（与 codex 同一路数）。
@@ -255,33 +238,29 @@ export const AGENTS = {
   //    --timeout / --max-steps 是官方对批处理的要求：必须有上界，
   //    否则 agent 可能一直跑下去。
   minimax: (ctx = {}) => [
-    IS_WIN ? WIN_PREFIX.trim() : "",
     "mcode exec --input - --permission full --output-format stream-json"
     + " --timeout 10m --max-steps 40",
-    `--cwd ${q(ctx.dir || HOME)}`,
+    `--cwd ${shq(ctx.dir || HOME)}`,
   ].filter(Boolean).join(" "),
-  hermes: () => IS_WIN
-    ? `${WIN_PREFIX}${WIN_READ}hermes -z $t --yolo`
-    : `hermes -z "$(cat)" --yolo`,
+  hermes: () => `hermes -z "$(cat)" --yolo`,
 };
 
 /** 包成单引号字符串，路径里有空格/中文也不会散架。 */
 function shq(s) { return `'${String(s).replace(/'/g, `'\\''`)}'`; }
 
+// shq 的结果会拼进 /bin/sh -c 的命令串，转义错了就是命令注入。
+// 导出给自检直接断言它的运行时行为。
+export { shq as shellQuote, shq };
+
 /**
- * 🔴 PowerShell 的单引号转义是**两个单引号**，不是 POSIX 的 `'\''`。
- *    用 shq 拼出来的 `'/a'\'';evil;'\''/b'` 在 PowerShell 里引号根本不闭合 ——
- *    目录名里的一个单引号就能让分号后面的内容变成独立命令。
- *    这里按 PowerShell 的规则转义，双保险是路径尽量走 -LiteralPath 这类参数。
+ * 经 `oneomi watch` 启动时，分发进程把自己的 pid 放在环境变量里。
+ * 它被 SIGKILL 后来不及转发信号，本进程的父进程会变成别人：这时必须自己退出，
+ * 否则会一直刷心跳、占着在线槽位。直接运行 chat.mjs（没有这个变量）不受影响。
  */
-function psq(s) { return `'${String(s).replace(/'/g, "''")}'`; }
-
-/** 按平台选正确的引号规则 —— 路径都是拼进命令串的，拼错就是命令注入。 */
-function q(s) { return IS_WIN ? psq(s) : shq(s); }
-
-// q 是拼进 /bin/sh -c 字符串的，转义错了就是命令注入。导出让自检能直接
-// 断言它的运行时行为，而不是只 grep 静态字符串（那只能覆盖 Windows 分支）。
-export { q as shellQuote, shq, psq };
+function dispatcherGone() {
+  const dispatcher = Number(process.env.ONEOMI_DISPATCHER_PID);
+  return Number.isInteger(dispatcher) && dispatcher > 0 && process.ppid !== dispatcher;
+}
 
 async function watch({ json, name, agent }) {
   // 🔴 启动自检必须在写心跳之前：没有对应 CLI 时先报错退出，
@@ -348,6 +327,11 @@ async function watch({ json, name, agent }) {
   }
 
   for (;;) {
+    if (dispatcherGone()) {
+      process.stderr.write("[oneomi] 启动本次 watch 的 oneomi 进程已退出，watch 随之结束。\n");
+      cleanup();
+      return;
+    }
     for (const id of sessions()) {
       const lines = readLines(userFile(id));
       const from = seen.get(id) ?? 0;

@@ -453,36 +453,17 @@ pub fn heic_to_jpeg(src: &str, quality: f64) -> Result<(Vec<u8>, u32, u32), Stri
 ///    调用线程；超时后杀掉进程，把错误交还给用户。
 #[cfg(target_os = "macos")]
 fn run_sips(cmd: &mut std::process::Command) -> Result<std::process::Output, String> {
-    use std::io::Read;
-    use std::process::Stdio;
+    use crate::proc::{RunFailure, WaitFailure};
     const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+    // sips 只在 stdout/stderr 打印尺寸与错误信息，1MB 远超正常输出。
+    const MAX_OUTPUT: usize = 1024 * 1024;
 
-    let mut child = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("调用 sips 失败：{e}"))?;
-    let deadline = std::time::Instant::now() + TIMEOUT;
-    loop {
-        if let Some(status) = child.try_wait().map_err(|e| format!("等待 sips 失败：{e}"))? {
-            let mut stdout = Vec::new();
-            let mut stderr = Vec::new();
-            if let Some(mut pipe) = child.stdout.take() {
-                let _ = pipe.read_to_end(&mut stdout);
-            }
-            if let Some(mut pipe) = child.stderr.take() {
-                let _ = pipe.read_to_end(&mut stderr);
-            }
-            return Ok(std::process::Output { status, stdout, stderr });
-        }
-        if std::time::Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!("sips 超过 {} 秒未完成，已终止", TIMEOUT.as_secs()));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    let output = crate::proc::run_captured(cmd, TIMEOUT, MAX_OUTPUT).map_err(|failure| match failure {
+        RunFailure::Spawn(e) => format!("调用 sips 失败：{e}"),
+        RunFailure::Wait(WaitFailure::Io(e)) => format!("等待 sips 失败：{e}"),
+        RunFailure::Wait(_) => format!("sips 超过 {} 秒未完成，已终止", TIMEOUT.as_secs()),
+    })?;
+    Ok(std::process::Output { status: output.status, stdout: output.stdout, stderr: output.stderr })
 }
 
 #[cfg(target_os = "macos")]

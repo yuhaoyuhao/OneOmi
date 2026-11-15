@@ -40,10 +40,6 @@ const cancelledCalls = new Set();
 
 function killProcessTree(child) {
   if (!child.pid) return;
-  if (process.platform === "win32") {
-    try { spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" }); } catch {}
-    return;
-  }
   try { process.kill(-child.pid, "SIGKILL"); }
   catch { try { child.kill("SIGKILL"); } catch {} }
 }
@@ -167,7 +163,7 @@ function runCommand(name, args, {
   return new Promise((res) => {
     const p = spawn(process.execPath, [resolve(join(HERE, ".."), cmd.script), ...argv], {
       stdio: ["pipe", "pipe", "pipe"],
-      detached: process.platform !== "win32",
+      detached: true,
     });
     let out = "", err = "", settled = false;
     const finish = (r) => {

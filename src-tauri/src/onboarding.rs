@@ -7,8 +7,8 @@ use serde_json::{json, Value};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 use tauri::Manager;
 
 const SAMPLE: &str = include_str!("../../examples/阅读与思考.md");
@@ -42,30 +42,11 @@ pub(crate) fn prepare_sample() -> Result<Value, String> {
 fn probe_version(command: &str, args: &[&str]) -> Option<String> {
     let mut probe = Command::new(command);
     codex_runner::apply_enhanced_path(&mut probe);
-    let mut child = probe
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => {
-                let output = child.wait_with_output().ok()?;
-                return Some(String::from_utf8_lossy(&output.stdout).trim().to_string());
-            }
-            Ok(Some(_)) => return None,
-            Ok(None) if started.elapsed() < PROBE_TIMEOUT => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    }
+    let output = crate::proc::run_captured(probe.args(args), PROBE_TIMEOUT, 4096).ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 fn shell_quote(value: &str) -> String {

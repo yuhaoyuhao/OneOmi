@@ -427,7 +427,12 @@ async function main() {
   // 直接转交给对应脚本，stdio 全部继承 —— 不做任何包装
   const code = await new Promise((res, rej) => {
     const argv = [join(HERE, cmd.script), ...(cmd.argv0 ? [cmd.argv0] : []), ...rest];
-    const p = spawn(process.execPath, argv, { stdio: "inherit" });
+    // 子命令靠这个 pid 发现「分发进程被 SIGKILL 了」：那种情况下信号转发不会发生，
+    // 常驻的 watch 会变成没人管的孤儿进程。见 chat.mjs 的 dispatcherGone。
+    const p = spawn(process.execPath, argv, {
+      stdio: "inherit",
+      env: { ...process.env, ONEOMI_DISPATCHER_PID: String(process.pid) },
+    });
     const forward = (signal) => { try { p.kill(signal); } catch {} };
     const onInt = () => forward("SIGINT");
     const onTerm = () => forward("SIGTERM");

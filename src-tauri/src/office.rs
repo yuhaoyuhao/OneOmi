@@ -3,6 +3,7 @@
 //! 这个模块只做阅读转换：LibreOffice 运行在每次请求自己的 profile 和
 //! staging 目录中，源文件只读，最终缓存目录通过 rename 原子发布。
 
+use crate::proc::{self, ChildOutcome};
 use parking_lot::Mutex;
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
@@ -12,11 +13,10 @@ use std::collections::HashMap;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, OnceLock, Weak};
-use std::thread;
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::process::{Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock, Weak};
+use std::time::{Duration, UNIX_EPOCH};
 use tauri::Manager;
 use walkdir::WalkDir;
 use zip::ZipArchive;
@@ -24,12 +24,9 @@ use zip::ZipArchive;
 const CACHE_SCHEMA: &str = "office-preview-v2";
 const OFFICE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const ENGINE_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
-const PIPE_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_STDOUT_BYTES: usize = 1024 * 1024;
 const MAX_STDERR_BYTES: usize = 256 * 1024;
 const MAX_REQUEST_ID_CHARS: usize = 128;
-const REQUEST_MARKER_TTL: Duration = Duration::from_secs(5 * 60);
-const MAX_REQUEST_MARKERS: usize = 256;
 const MAX_WORKBOOK_XML_BYTES: usize = 16 * 1024 * 1024;
 const MAX_OFFICE_CACHE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_OFFICE_CACHE_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -95,46 +92,29 @@ impl OfficeEngine {
     }
 }
 
-struct OfficeRequestState {
-    cancelled: AtomicBool,
-    child: Mutex<Option<Child>>,
+/// 一次 Office 转换的取消标记与子进程槽位。
+type OfficeRequestState = proc::CancellableChild;
+
+static REQUESTS: OnceLock<proc::RequestRegistry<OfficeRequestState>> = OnceLock::new();
+
+fn requests() -> &'static proc::RequestRegistry<OfficeRequestState> {
+    REQUESTS.get_or_init(proc::RequestRegistry::new)
 }
 
-impl OfficeRequestState {
-    fn new() -> Self {
-        Self {
-            cancelled: AtomicBool::new(false),
-            child: Mutex::new(None),
-        }
-    }
-
-    fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
-    }
+fn reserve_request(request_id: &str) -> Result<Arc<OfficeRequestState>, String> {
+    requests().reserve(request_id, OfficeRequestState::new, "相同 requestId 的 Office 任务仍在运行")
 }
 
-#[derive(Clone, Copy)]
-enum RequestMarker {
-    CancelledBeforeStart,
+fn release_request(request_id: &str) {
+    requests().release(request_id);
 }
 
-struct RequestMarkerEntry {
-    marker: RequestMarker,
-    expires_at: Instant,
+fn cancel_request(request_id: &str) {
+    requests().cancel(request_id, |state| state.cancel());
 }
 
-static ACTIVE_REQUESTS: OnceLock<Mutex<HashMap<String, Arc<OfficeRequestState>>>> = OnceLock::new();
-static REQUEST_MARKERS: OnceLock<Mutex<HashMap<String, RequestMarkerEntry>>> = OnceLock::new();
 static CACHE_LOCKS: OnceLock<Mutex<HashMap<String, Weak<Mutex<()>>>>> = OnceLock::new();
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(1);
-
-fn active_requests() -> &'static Mutex<HashMap<String, Arc<OfficeRequestState>>> {
-    ACTIVE_REQUESTS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn request_markers() -> &'static Mutex<HashMap<String, RequestMarkerEntry>> {
-    REQUEST_MARKERS.get_or_init(|| Mutex::new(HashMap::new()))
-}
 
 fn cache_locks() -> &'static Mutex<HashMap<String, Weak<Mutex<()>>>> {
     CACHE_LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -149,68 +129,6 @@ fn cache_lock(key: &str) -> Arc<Mutex<()>> {
     let lock = Arc::new(Mutex::new(()));
     locks.insert(key.to_string(), Arc::downgrade(&lock));
     lock
-}
-
-fn prune_request_markers(markers: &mut HashMap<String, RequestMarkerEntry>) {
-    let now = Instant::now();
-    markers.retain(|_, entry| entry.expires_at > now);
-}
-
-fn mark_cancelled_before_start(request_id: &str) {
-    let mut markers = request_markers().lock();
-    prune_request_markers(&mut markers);
-    if markers.len() >= MAX_REQUEST_MARKERS {
-        if let Some(oldest) = markers
-            .iter()
-            .min_by_key(|(_, entry)| entry.expires_at)
-            .map(|(id, _)| id.clone())
-        {
-            markers.remove(&oldest);
-        }
-    }
-    markers.insert(
-        request_id.to_string(),
-        RequestMarkerEntry {
-            marker: RequestMarker::CancelledBeforeStart,
-            expires_at: Instant::now() + REQUEST_MARKER_TTL,
-        },
-    );
-}
-
-fn reserve_request(request_id: &str) -> Result<Arc<OfficeRequestState>, String> {
-    let mut active = active_requests().lock();
-    let mut markers = request_markers().lock();
-    prune_request_markers(&mut markers);
-    if markers
-        .get(request_id)
-        .map(|entry| matches!(entry.marker, RequestMarker::CancelledBeforeStart))
-        .unwrap_or(false)
-    {
-        return Err("该 requestId 已在任务启动前取消".into());
-    }
-    if active.contains_key(request_id) {
-        return Err("相同 requestId 的 Office 任务仍在运行".into());
-    }
-    let state = Arc::new(OfficeRequestState::new());
-    active.insert(request_id.to_string(), Arc::clone(&state));
-    Ok(state)
-}
-
-fn release_request(request_id: &str) {
-    active_requests().lock().remove(request_id);
-}
-
-fn cancel_request(request_id: &str) {
-    let state = {
-        let active = active_requests().lock();
-        active.get(request_id).cloned()
-    };
-    if let Some(state) = state {
-        state.cancelled.store(true, Ordering::Release);
-        terminate_child(&state);
-    } else {
-        mark_cancelled_before_start(request_id);
-    }
 }
 
 fn validate_request_id(request_id: &str) -> Result<(), String> {
@@ -768,45 +686,13 @@ fn is_executable_file(path: &Path) -> bool {
 }
 
 fn probe_engine_version(path: &Path) -> Result<String, String> {
-    let mut command = Command::new(path);
-    command
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    prepare_process_group(&mut command);
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("启动版本探测失败：{error}"))?;
-    let stdout = child
-        .stdout
-        .take()
-        .map(|reader| spawn_drain(reader, MAX_STDOUT_BYTES));
-    let stderr = child
-        .stderr
-        .take()
-        .map(|reader| spawn_drain(reader, MAX_STDERR_BYTES));
-    let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < ENGINE_PROBE_TIMEOUT => {
-                thread::sleep(Duration::from_millis(20));
-            }
-            Ok(None) => {
-                kill_child(&mut child);
-                let _ = child.wait();
-                return Err("版本探测超时".into());
-            }
-            Err(error) => {
-                kill_child(&mut child);
-                let _ = child.wait();
-                return Err(format!("等待版本探测失败：{error}"));
-            }
-        }
-    };
-    let stdout = join_drain(stdout);
-    let stderr = join_drain(stderr);
+    let output = proc::run_captured(Command::new(path).arg("--version"), ENGINE_PROBE_TIMEOUT, MAX_STDOUT_BYTES)
+        .map_err(|failure| match failure {
+            proc::RunFailure::Spawn(error) => format!("启动版本探测失败：{error}"),
+            proc::RunFailure::Wait(proc::WaitFailure::Io(error)) => format!("等待版本探测失败：{error}"),
+            proc::RunFailure::Wait(_) => "版本探测超时".to_string(),
+        })?;
+    let proc::Captured { status, stdout, stderr } = output;
     if !status.success() {
         return Err(format!(
             "退出码 {}：{}",
@@ -827,13 +713,6 @@ struct ProcessOutput {
     status: ExitStatus,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
-}
-
-enum WaitOutcome {
-    Exited(ExitStatus),
-    Cancelled,
-    TimedOut,
-    Failed(String),
 }
 
 fn run_soffice(
@@ -863,151 +742,30 @@ fn run_soffice(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    prepare_process_group(&mut command);
 
-    let (stdout, stderr) = {
-        let mut child_slot = state.child.lock();
-        if state.is_cancelled() {
-            return Err("Office 预览已取消".into());
-        }
-        let mut child = command
-            .spawn()
-            .map_err(|error| format!("启动 LibreOffice 失败：{error}"))?;
-        let stdout = child
-            .stdout
-            .take()
-            .map(|reader| spawn_drain(reader, MAX_STDOUT_BYTES));
-        let stderr = child
-            .stderr
-            .take()
-            .map(|reader| spawn_drain(reader, MAX_STDERR_BYTES));
-        *child_slot = Some(child);
-        (stdout, stderr)
-    };
+    let pipes = state.spawn(&mut command).map_err(|failure| match failure {
+        proc::SpawnFailure::Cancelled => "Office 预览已取消".to_string(),
+        proc::SpawnFailure::Io(error) => format!("启动 LibreOffice 失败：{error}"),
+    })?;
+    let stdout = pipes.stdout.map(|reader| proc::drain_bounded(reader, MAX_STDOUT_BYTES));
+    let stderr = pipes.stderr.map(|reader| proc::drain_bounded(reader, MAX_STDERR_BYTES));
 
-    let outcome = wait_for_child(state, OFFICE_TIMEOUT);
-    let stdout = join_drain(stdout);
-    let stderr = join_drain(stderr);
+    let outcome = state.wait(OFFICE_TIMEOUT);
+    let stdout = proc::join_drain(stdout, proc::PIPE_JOIN_TIMEOUT);
+    let stderr = proc::join_drain(stderr, proc::PIPE_JOIN_TIMEOUT);
     match outcome {
-        WaitOutcome::Exited(status) => Ok(ProcessOutput {
+        ChildOutcome::Exited(status) => Ok(ProcessOutput {
             status,
             stdout,
             stderr,
         }),
-        WaitOutcome::Cancelled => Err("Office 预览已取消".into()),
-        WaitOutcome::TimedOut => Err(format!(
+        ChildOutcome::Cancelled => Err("Office 预览已取消".into()),
+        ChildOutcome::TimedOut => Err(format!(
             "LibreOffice 转换超过 {} 秒，已终止",
             OFFICE_TIMEOUT.as_secs()
         )),
-        WaitOutcome::Failed(error) => Err(format!("等待 LibreOffice 失败：{error}")),
+        ChildOutcome::Failed(error) => Err(format!("等待 LibreOffice 失败：{error}")),
     }
-}
-
-fn wait_for_child(state: &Arc<OfficeRequestState>, timeout: Duration) -> WaitOutcome {
-    let started = Instant::now();
-    loop {
-        if state.is_cancelled() {
-            terminate_child(state);
-            return WaitOutcome::Cancelled;
-        }
-        let poll = {
-            let mut child_slot = state.child.lock();
-            let Some(child) = child_slot.as_mut() else {
-                return if state.is_cancelled() {
-                    WaitOutcome::Cancelled
-                } else {
-                    WaitOutcome::Failed("转换子进程句柄丢失".into())
-                };
-            };
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    child_slot.take();
-                    Ok(Some(status))
-                }
-                Ok(None) => Ok(None),
-                Err(error) => Err(error.to_string()),
-            }
-        };
-        match poll {
-            Ok(Some(status)) => return WaitOutcome::Exited(status),
-            Ok(None) => {}
-            Err(error) => {
-                state.cancelled.store(true, Ordering::Release);
-                terminate_child(state);
-                return WaitOutcome::Failed(error);
-            }
-        }
-        if started.elapsed() >= timeout {
-            state.cancelled.store(true, Ordering::Release);
-            terminate_child(state);
-            return WaitOutcome::TimedOut;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-}
-
-fn terminate_child(state: &OfficeRequestState) {
-    let mut child_slot = state.child.lock();
-    if let Some(child) = child_slot.as_mut() {
-        kill_child(child);
-        let _ = child.wait();
-        *child_slot = None;
-    }
-}
-
-fn kill_child(child: &mut Child) {
-    #[cfg(unix)]
-    {
-        let pid = child.id() as libc::pid_t;
-        if pid > 0 {
-            // The process group is created by prepare_process_group, so this
-            // cannot kill another LibreOffice request.
-            unsafe {
-                let _ = libc::kill(-pid, libc::SIGKILL);
-            }
-        }
-    }
-    let _ = child.kill();
-}
-
-#[cfg(unix)]
-fn prepare_process_group(command: &mut Command) {
-    use std::os::unix::process::CommandExt;
-    command.process_group(0);
-}
-
-#[cfg(not(unix))]
-fn prepare_process_group(_command: &mut Command) {}
-
-fn spawn_drain<R>(mut reader: R, limit: usize) -> mpsc::Receiver<Vec<u8>>
-where
-    R: Read + Send + 'static,
-{
-    let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
-        let mut output = Vec::new();
-        let mut buffer = [0u8; 8192];
-        loop {
-            match reader.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(count) => {
-                    if output.len() < limit {
-                        let remaining = limit - output.len();
-                        output.extend_from_slice(&buffer[..count.min(remaining)]);
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-        let _ = sender.send(output);
-    });
-    receiver
-}
-
-fn join_drain(receiver: Option<mpsc::Receiver<Vec<u8>>>) -> Vec<u8> {
-    receiver
-        .and_then(|receiver| receiver.recv_timeout(PIPE_JOIN_TIMEOUT).ok())
-        .unwrap_or_default()
 }
 
 fn convert_to_pdf(
@@ -1540,6 +1298,8 @@ fn display_process_text(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::thread;
+    use std::time::Instant;
     use std::os::unix::fs::PermissionsExt;
 
     fn test_root(label: &str) -> PathBuf {
@@ -1685,7 +1445,7 @@ exit 0
             )
         });
         let started = Instant::now();
-        while state.child.lock().is_none() {
+        while !state.has_child() {
             assert!(started.elapsed() < Duration::from_secs(5));
             thread::sleep(Duration::from_millis(10));
         }
