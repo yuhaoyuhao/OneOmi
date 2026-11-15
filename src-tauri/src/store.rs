@@ -461,6 +461,28 @@ pub fn write_text_checked(
     })
 }
 
+/// 只记录界面状态的数据文件：阅读位置、阅读设置、打开的标签、首次引导进度。
+/// 它们不含用户写下的内容，每次滚动或调整布局都会改写，留历史版本没有用处，
+/// 也没有任何界面读取这些版本。用户内容（标注、标签、侧栏分组、检查记录）照常留快照。
+const NO_SNAPSHOT_DATA_FILES: &[&str] = &[
+    "workspace-session.json",
+    "reader-settings.json",
+    "reading-progress.json",
+    "onboarding.json",
+];
+
+fn keeps_snapshots(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else { return true; };
+    if !NO_SNAPSHOT_DATA_FILES.contains(&name) {
+        return true;
+    }
+    // 只豁免数据目录里的这几个文件；用户自己的同名文件照常留快照。
+    match (paths::data_dir(), path.parent()) {
+        (Ok(data), Some(parent)) => parent != data,
+        _ => true,
+    }
+}
+
 fn write_with_snapshot_locked(path: &Path, bytes: &[u8]) -> Result<Option<String>, String> {
     let existing = match std::fs::File::open(path) {
         Ok(file) => {
@@ -483,7 +505,7 @@ fn write_with_snapshot_locked(path: &Path, bytes: &[u8]) -> Result<Option<String
     if let Some(old) = existing.as_ref() {
         let old_fp = fingerprint(old);
         let new_fp = fingerprint(bytes);
-        if old_fp != new_fp && !old.is_empty() {
+        if old_fp != new_fp && !old.is_empty() && keeps_snapshots(path) {
             let dir = snapshot_dir(path)?;
             std::fs::create_dir_all(&dir).map_err(|e| format!("建快照目录失败：{e}"))?;
             // 🔴 用**毫秒**而不是秒。秒级时间戳下，同一秒内的两次写会
@@ -668,6 +690,33 @@ mod tests {
         assert!(write_with_fingerprint(&path, b"overwrite", "").is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"second");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// 界面状态文件改写时不留快照；同目录的用户内容文件照常留。
+    /// 数据目录之外的同名文件不受豁免。
+    #[test]
+    fn ui_state_files_in_the_data_dir_keep_no_snapshots() {
+        let data = paths::data_dir().unwrap();
+        let state = data.join("reading-progress.json");
+        let content = data.join("snapshot-policy-probe.json");
+        for path in [&state, &content] {
+            std::fs::write(path, b"{\"v\":1}").unwrap();
+        }
+        assert_eq!(write_with_snapshot(&state, b"{\"v\":2}").unwrap(), None, "界面状态文件不该留快照");
+        assert_eq!(std::fs::read(&state).unwrap(), b"{\"v\":2}", "内容仍必须写入");
+        let saved = write_with_snapshot(&content, b"{\"v\":2}").unwrap().expect("用户内容文件应留快照");
+        assert_eq!(std::fs::read(&saved).unwrap(), b"{\"v\":1}");
+
+        let outside = scratch("policy").join("reading-progress.json");
+        std::fs::write(&outside, b"mine v1").unwrap();
+        let outside_saved = write_with_snapshot(&outside, b"mine v2").unwrap().expect("数据目录之外的同名文件应留快照");
+        assert_eq!(std::fs::read(&outside_saved).unwrap(), b"mine v1");
+
+        std::fs::remove_file(&state).unwrap();
+        std::fs::remove_file(&content).unwrap();
+        std::fs::remove_dir_all(snapshot_dir(&content).unwrap()).unwrap();
+        std::fs::remove_dir_all(snapshot_dir(&outside).unwrap()).unwrap();
+        std::fs::remove_dir_all(outside.parent().unwrap()).unwrap();
     }
 
     fn scratch(tag: &str) -> PathBuf {

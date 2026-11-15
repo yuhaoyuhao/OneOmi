@@ -430,8 +430,11 @@ pub fn write_app_data(name: String, content: String, expected_fingerprint: Optio
         }
     };
     // prune 遍历快照目录可能超过锁的 60s stale 阈值，必须在数据锁释放后执行。
-    store::prune_snapshots(&path, 20).ok();
-    store::prune_global().ok();
+    // 只有这次写入真的新增了快照才需要清理；没有新增时快照总量不变。
+    if snapshot.is_some() {
+        store::prune_snapshots(&path, 20).ok();
+        store::prune_global().ok();
+    }
     Ok(json!({
         "name": name,
         "bytes": bytes.len(),

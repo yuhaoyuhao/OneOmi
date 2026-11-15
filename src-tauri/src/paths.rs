@@ -32,11 +32,23 @@ pub fn check_data_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(test))]
+fn default_data_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(DATA_DIR))
+}
+
+/// 单元测试没有设置 `ONEOMI_HOME` 时落到每个进程独立的临时目录，
+/// 绝不碰用户真实的 `~/.oneomi`：测试会在数据目录里建锁、写快照、删文件。
+#[cfg(test)]
+fn default_data_dir() -> Option<PathBuf> {
+    Some(std::env::temp_dir().join(format!("oneomi-test-home-{}", std::process::id())))
+}
+
 /// `~/.oneomi`（或 `ONEOMI_HOME` 指定的测试目录）。
 pub fn data_dir() -> Result<PathBuf, String> {
     let base = std::env::var_os("ONEOMI_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(DATA_DIR)))
+        .or_else(default_data_dir)
         .ok_or_else(|| "无法确定 HOME 或 ONEOMI_HOME".to_string())?;
     std::fs::create_dir_all(&base).map_err(|e| format!("创建数据目录失败：{e}"))?;
     // 数据目录里是聊天、标注、知识库与 AI 结果；默认 0755 会让同机其他
