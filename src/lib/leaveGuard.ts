@@ -7,7 +7,7 @@
  * （notice 或确认框）。新增一个带草稿的面板 = 加一个 PanelId，不用改调用方。
  */
 
-export type PanelId = "editor" | "annotations" | "cards" | "readingAi";
+export type PanelId = "editor" | "annotations" | "cards" | "readingAi" | "readerNotes";
 
 /** file：切文件/关标签/跳页；app：关闭应用，连卡片与阅读 AI 一起算。 */
 export type LeaveScope = "file" | "app";
@@ -29,7 +29,7 @@ interface PanelState {
   busy: boolean;
 }
 
-const PANELS: PanelId[] = ["editor", "annotations", "cards", "readingAi"];
+const PANELS: PanelId[] = ["editor", "annotations", "cards", "readingAi", "readerNotes"];
 
 export class LeaveGuard {
   private readonly panels: Record<PanelId, PanelState> = {
@@ -37,6 +37,7 @@ export class LeaveGuard {
     annotations: { dirty: false, busy: false },
     cards: { dirty: false, busy: false },
     readingAi: { dirty: false, busy: false },
+    readerNotes: { dirty: false, busy: false },
   };
 
   report(panel: PanelId, patch: Partial<PanelState>): void {
@@ -59,10 +60,10 @@ export class LeaveGuard {
     if (includeCards && p.readingAi.busy) {
       return { kind: "blocked", notice: "阅读 AI 仍在处理，请先在面板中取消，再关闭应用。" };
     }
-    if (p.editor.busy || p.annotations.busy || p.cards.busy) {
+    if (p.editor.busy || p.annotations.busy || p.cards.busy || p.readerNotes.busy) {
       return { kind: "blocked", notice: "正在保存，请稍后再切换文件。" };
     }
-    const dirty = p.editor.dirty || p.annotations.dirty || (includeCards && (p.cards.dirty || p.readingAi.dirty));
+    const dirty = p.editor.dirty || p.annotations.dirty || p.readerNotes.dirty || (includeCards && (p.cards.dirty || p.readingAi.dirty));
     if (!dirty) return { kind: "allow" };
     return {
       kind: "confirm",

@@ -11,7 +11,7 @@
 import { readFileSync, writeFileSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { fieldArray, readDataJson, snapshotFile } from "./common.mjs";
+import { acquireDataFileLock, fieldArray, readDataJson, snapshotFile } from "./common.mjs";
 
 // 🔴 stdout 只出 JSON —— 任何未捕获异常都往 stderr 走。
 //    Node 默认会把未捕获异常连堆栈一起打进 stderr，那对 agent 是噪音；
@@ -116,6 +116,8 @@ function main() {
       process.exit(1);
     }
 
+    const releaseLock = dryRun ? null : acquireDataFileLock(TAGS_FILE);
+    if (releaseLock) process.once("exit", releaseLock);
     const t = readTags();
     const next = { version: t.version, tags: [...t.tags], files: { ...t.files } };
     const applied = [];
@@ -147,8 +149,13 @@ function main() {
         }
         if (!next.tags.includes(tag)) next.tags.push(tag);
       }
-      next.files[path] = { ...cur, ...st, tags: want.filter((t) => typeof t === "string" && t.trim()) };
-      applied.push({ path, tags: next.files[path].tags });
+      const tags = want.filter((t) => typeof t === "string" && t.trim());
+      if (tags.length === 0) {
+        skipped.push({ path, why: "没有有效标签（全是空串或非字符串）" });
+        continue;
+      }
+      next.files[path] = { ...cur, ...st, tags };
+      applied.push({ path, tags });
     }
 
     if (next.tags.length > MAX_TAGS) {

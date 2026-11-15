@@ -119,6 +119,20 @@ ok("空字符串得到空列表", progress.parseStore("").records.length === 0);
 }
 
 {
+  const store = progress.parseStore(JSON.stringify([{
+    path: "/anchor.md", title: "anchor.md", progress: 0.4, at: 1,
+    anchorText: "  读到这一段  ", anchorOffset: 1.7,
+  }]));
+  ok("段落锚点文字保留并去空白", store.records[0].anchorText === "读到这一段");
+  ok("段内偏移被夹到 0~1", store.records[0].anchorOffset === 1);
+  const bad = progress.parseStore(JSON.stringify([{
+    path: "/bad-anchor.md", title: "bad", progress: 0.1, at: 1,
+    anchorText: 7, anchorOffset: "abc",
+  }]));
+  ok("非法锚点字段被丢弃", bad.records[0].anchorText === undefined && bad.records[0].anchorOffset === undefined);
+}
+
+{
   // 缺 title 时用文件名兜底，否则列表里是一条空白
   const content = JSON.stringify([{ path: "/dir/deep/note.md", progress: 0.3, at: 1 }]);
   const store = progress.parseStore(content);
@@ -126,6 +140,24 @@ ok("空字符串得到空列表", progress.parseStore("").records.length === 0);
 }
 
 console.log("\n阅读进度 · 写入与淘汰");
+
+{
+  const writes = [];
+  const initial = { path: "/recent.md", title: "recent", kind: "markdown", progress: 0.8, at: 200 };
+  const module = loadModule("src/lib/readingProgress.ts", {
+    readAppData: async () => ({ exists: true, content: JSON.stringify({ records: [initial] }) }),
+    writeAppData: async (_name, content) => { writes.push(JSON.parse(content)); },
+  }, hookReactForProgressTests());
+  await module.restoreWorkspaceReading({ ...initial, progress: 0.1, at: 100 });
+  let records = await module.flushReadingProgress();
+  ok("旧现场不覆盖较新的阅读位置", records[0].progress === 0.8 && writes.length === 0);
+  await module.restoreWorkspaceReading({ path: "/restored.md", title: "restored", kind: "markdown", progress: 0.6, at: 300 });
+  const hook = module.useReadingProgress();
+  hook.record({ path: "/recent.md", title: "recent", kind: "markdown", progress: 0.9 });
+  records = await module.flushReadingProgress();
+  ok("退出前立即提交尚在去抖中的位置", records.find(item => item.path === "/recent.md").progress === 0.9 && writes.length === 1);
+  ok("恢复与退出仍保留其他打开文件的位置", records.some(item => item.path === "/restored.md" && item.progress === 0.6));
+}
 
 {
   // The first flush may happen before app_data finishes reading. It must wait
@@ -360,6 +392,19 @@ ok("已知字体 id 保留", settings.coerceSettings({ mdFontFamily: "song" }).m
   ok("行距保留到一位小数", settings.coerceSettings({ mdLineHeight: 1.75 }).mdLineHeight === 1.75);
 }
 
+{
+  const low = settings.coerceSettings({ readingWidth: 1 });
+  ok("过窄栏宽被抬到下限", low.readingWidth === settings.READING_WIDTH_MIN);
+  const high = settings.coerceSettings({ readingWidth: 9999 });
+  ok("过宽栏宽被压到上限", high.readingWidth === settings.READING_WIDTH_MAX);
+  const nan = settings.coerceSettings({ readingWidth: "abc" });
+  ok("非数字栏宽回落默认", nan.readingWidth === settings.DEFAULT_READER_SETTINGS.readingWidth);
+  const snapped = settings.coerceSettings({ readingWidth: 781 });
+  ok("栏宽按步长取整", snapped.readingWidth === 780, `实际 ${snapped.readingWidth}`);
+  ok("书页底色只接受已知值", settings.coerceSettings({ epubColorMode: "unknown" }).epubColorMode === "follow");
+  ok("纸白书页底色保留", settings.coerceSettings({ epubColorMode: "paper" }).epubColorMode === "paper");
+}
+
 console.log("\n阅读设置 · 字体表");
 
 ok(`提供了 ${settings.READER_FONTS.length} 种字体`, settings.READER_FONTS.length === 10, `实际 ${settings.READER_FONTS.length}`);
@@ -368,10 +413,11 @@ ok("每种字体都有 label 与 font-family 栈", settings.READER_FONTS.every((
 ok("未知 id 的 fontById 回落第一项", settings.fontById("不存在").id === settings.READER_FONTS[0].id);
 
 {
-  const css = settings.settingsToCss(settings.coerceSettings({ mdFontSize: 20, mdFontFamily: "kai", mdLineHeight: 1.9 }));
+  const css = settings.settingsToCss(settings.coerceSettings({ mdFontSize: 20, mdFontFamily: "kai", mdLineHeight: 1.9, readingWidth: 820 }));
   ok("字号以 CSS 变量注入", css["--reader-font-size"] === "20px", JSON.stringify(css));
   ok("字体栈以 CSS 变量注入", typeof css["--reader-font-family"] === "string" && css["--reader-font-family"].length > 0);
   ok("行距以 CSS 变量注入", css["--reader-line-height"] === "1.9");
+  ok("栏宽以 CSS 变量注入", css["--reader-width"] === "820px", JSON.stringify(css));
 }
 
 console.log(`\n${pass} 通过 · ${fail} 失败`);

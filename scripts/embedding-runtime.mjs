@@ -9,13 +9,15 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync
 import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import {
+  EMBEDDING_DIMENSION as DIMENSION,
+  EMBEDDING_MODEL_ID as MODEL_ID,
+  EMBEDDING_MODEL_REVISION as MODEL_REVISION,
+  EMBEDDING_MODEL_SHA256 as MODEL_SHA256,
+  EMBEDDING_TOKENIZER_SHA256 as TOKENIZER_SHA256,
+} from "./embedding-pins.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const MODEL_ID = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2";
-const MODEL_REVISION = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42";
-const MODEL_SHA256 = "783fea82d71a58179b830a4dbd2d58447e640609e98eedf9ffa12622d375a672";
-const TOKENIZER_SHA256 = "2c3387be76557bd40970cec13153b3bbf80407865484b209e655e5e4729076b8";
-const DIMENSION = 384;
 
 function fail(message) {
   console.error(`embedding-runtime: ${message}`);

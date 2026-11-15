@@ -12,8 +12,8 @@
 import { spawn, spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import {
-  HOME, HEARTBEAT_MS, ONLINE_FILE, beat, clearBusy, currentSession, isOnline,
-  normalize, pidAlive, readLines, readOnline, say, sessions, userFile, writeBusy,
+  HOME, HEARTBEAT_MS, ONLINE_FILE, acquireWatchSlot, beat, clearBusy, currentSession,
+  normalize, readLines, say, sessions, userFile, writeBusy,
 } from "./channel.mjs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,6 +34,8 @@ const DISPATCH_TIMEOUT_MS = (() => {
   if (Number.isFinite(env) && env > 0) return env * 1000;
   return 600_000;
 })();
+
+let activeDispatch = null;
 
 /**
  * 🔴 用户的话一律当**数据**传，绝不拼进指令 —— 走 stdin，不进命令行参数，
@@ -100,12 +102,15 @@ export function dispatch(cmd, task, meta = {}) {
     let finished = false;
     let watchdog = null;
     let killer = null;
+    let closedResolve;
+    const closed = new Promise((resolve) => { closedResolve = resolve; });
     const done = (code) => {
       if (finished) return;
       finished = true;
       clearInterval(timer);
       if (watchdog) clearTimeout(watchdog);
       if (killer) clearTimeout(killer);
+      if (activeDispatch?.closed === closed) activeDispatch = null;
       clearBusy();
       res({ code, note });
     };
@@ -119,8 +124,14 @@ export function dispatch(cmd, task, meta = {}) {
       // 让 close/watchdog 负责结算并在此之前继续保留 BUSY。
       signalTree("SIGTERM");
     });
-    p.on("error", (e) => { process.stderr.write(`派活失败: ${e.message}\n`); note = e.message; done(1); });
+    p.on("error", (e) => {
+      process.stderr.write(`派活失败: ${e.message}\n`);
+      note = e.message;
+      done(1);
+      closedResolve();
+    });
     p.on("close", (code) => {
+      closedResolve();
       if (timedOut) {
         // shell 可能先退出但后台后代仍持有管道。即使 close 已到，
         // 也要等 watchdog 的 SIGKILL 发出后再清 BUSY，避免并发改同一会话。
@@ -144,6 +155,8 @@ export function dispatch(cmd, task, meta = {}) {
         }
       }
     };
+    const handle = { closed, terminate: signalTree };
+    activeDispatch = handle;
 
     // 🔴 超时就自己收摊，绝不等一个可能永远不来的 close；shell 与其后代同组终止。
     let timedOut = false;
@@ -225,6 +238,7 @@ export const AGENTS = {
     IS_WIN ? WIN_PREFIX.trim() : "",
     `codex exec ${CODEX_SANDBOX} --skip-git-repo-check --json`,
     `-C ${q(ctx.dir || HOME)}`,
+    `--add-dir ${q(HOME)}`,
   ].filter(Boolean).join(" "),
   // 🔴 MiniMax Code：官方无头入口是 `mcode exec`；只有显式 `--input -`
   //    才读 stdin，正好承接 watch 写进去的整段任务 JSON（与 codex 同一路数）。
@@ -270,21 +284,6 @@ function q(s) { return IS_WIN ? psq(s) : shq(s); }
 export { q as shellQuote, shq, psq };
 
 async function watch({ json, name, agent }) {
-  // 🔴 在线身份是**一个槽位**，判重靠 pid 而不是名字：
-  //    两个同名 watch 进程（两个 --agent claude）各自记 seen，
-  //    同一条消息会被派两遍活。名字相同不代表是同一个进程。
-  //    owner 进程已死（pid 不在了）就当槽位空着，接管。
-  const other = readOnline();
-  const takenByOther = other
-    && other.pid !== process.pid
-    && (other.pid == null || pidAlive(other.pid));
-  if (!json && isOnline() && takenByOther) {
-    process.stderr.write(
-      `已有 agent 在线（${other.name ?? "未知"}，pid ${other.pid ?? "?"}），本次退出。\n`,
-    );
-    process.exit(0);
-  }
-
   // 🔴 启动自检必须在写心跳之前：没有对应 CLI 时先报错退出，
   //    否则 App 会显示"已接入"，但每条消息都派不出去。
   if (!json) {
@@ -298,6 +297,12 @@ async function watch({ json, name, agent }) {
     }
   }
 
+  const slot = json ? null : acquireWatchSlot(name);
+  if (!json && !slot) {
+    process.stderr.write("已有 agent 在线，本次 watch 不重复接入。\n");
+    process.exit(0);
+  }
+
   // 🔴 observer（--json）不写心跳：那个文件只有一份，写上去就把真的 agent 挤掉了，
   //    而 observer 只会打印、不会回话，占着"在线"名不副实。
   const hb = json ? null : setInterval(() => beat(name), HEARTBEAT_MS);
@@ -307,12 +312,31 @@ async function watch({ json, name, agent }) {
   const seen = new Map();
   for (const id of sessions()) seen.set(id, readLines(userFile(id)).length);
 
+  let shuttingDown = false;
   const cleanup = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     clearInterval(hb);
     // 🔴 退出时必须**删**文件，不能写"我走了"——在线判据是 at，
     //    写一句反而把心跳续上了，OneOmi 会以为 agent 还在。
     try { rmSync(ONLINE_FILE, { force: true }); } catch {}
-    process.exit(0);
+    const active = activeDispatch;
+    if (!active) {
+      slot?.release();
+      process.exit(0);
+      return;
+    }
+    process.stderr.write("[oneomi] 正在停止 agent…\n");
+    active.terminate("SIGTERM");
+    // close 只代表组首领退出，后台后代可能仍握着管道；退出路径必须固定补一次组级 SIGKILL。
+    setTimeout(() => {
+      active.terminate("SIGKILL");
+      setTimeout(() => {
+        clearBusy();
+        slot?.release();
+        process.exit(0);
+      }, 250);
+    }, 1_000);
   };
   process.on("SIGINT", cleanup);
   process.on("SIGTERM", cleanup);

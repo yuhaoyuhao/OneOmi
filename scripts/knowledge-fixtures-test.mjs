@@ -142,6 +142,9 @@ for (const item of manifest.cases) {
 // 能照着做的提示，并跳过 PDF 用例（仍然记一次失败：那部分确实没验到）。
 const missingTools = ["pdfinfo", "pdftotext"].filter((tool) => spawnSync(tool, ["-v"], { encoding: "utf8" }).error?.code === "ENOENT");
 const popplerReady = missingTools.length === 0;
+// 开发机默认跳过（可见地跳过，不伪装成通过）；发布/CI 设置
+// ONEOMI_REQUIRE_POPPLER=1 后，缺工具就是失败。
+const requirePoppler = process.env.ONEOMI_REQUIRE_POPPLER === "1" || process.argv.includes("--require-poppler");
 
 const expectedPdfs = [
   ["pdf/native-lumen-observatory.pdf", [true, true, true]],
@@ -151,10 +154,14 @@ const expectedPdfs = [
 ];
 
 if (!popplerReady) {
+  skipped += 1;
   console.log(`\n  ⚠ 缺少 poppler-utils：${missingTools.join(", ")} 不存在（ENOENT）。`);
-  console.log("    PDF 页数与「哪些页有文字层」这组用例无法运行 —— 这是环境缺失，不是夹具回归。");
+  console.log("    PDF 页数与「哪些页有文字层」这组用例已跳过 —— 这是环境缺失，不是夹具回归。");
   console.log("    安装后重跑：brew install poppler");
-  fail += 1;
+  if (requirePoppler) {
+    console.log("    ONEOMI_REQUIRE_POPPLER=1：要求 PDF 用例必须运行，计为失败。");
+    fail += 1;
+  }
 } else {
   for (const [relativePath, expectedTextPages] of expectedPdfs) {
     const pdfPath = join(FIXTURE_ROOT, relativePath);

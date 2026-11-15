@@ -92,8 +92,10 @@ export const FONT_SIZE_MIN = 12;
 export const FONT_SIZE_MAX = 28;
 export const FONT_SIZE_STEP = 1;
 /** 任何设置改动都不立即写盘，攒一小段再存。名字里不带 FONT_SIZE 是因为
- *  字号、行距、字体、复位走的都是同一条防抖路径。 */
+ *  字号、行距、字体、栏宽、复位走的都是同一条防抖路径。 */
 export const SETTINGS_DEBOUNCE_MS = 400;
+
+export type EpubColorMode = "follow" | "paper";
 
 export interface ReaderSettings {
   /** 预览正文字号，单位 px */
@@ -102,6 +104,14 @@ export interface ReaderSettings {
   mdFontFamily: string;
   /** 行高倍数，正文 1.6~2 之间比较舒服 */
   mdLineHeight: number;
+  /**
+   * 正文栏宽上限，单位 px。
+   * 🔴 这是**上限**不是固定宽度：窗口更窄时正文必须还能跟着变窄，
+   *    否则 900px 最小窗口 + 侧栏会出现横向滚动。
+   */
+  readingWidth: number;
+  /** EPUB 书页底色：跟随界面主题，或始终用纸白。 */
+  epubColorMode: EpubColorMode;
 }
 
 export const LINE_HEIGHT_MIN = 1.2;
@@ -110,10 +120,16 @@ export const LINE_HEIGHT_MAX = 2.2;
 //    行距就会从 1.75 跳到 1.8，像是被改动过。
 export const LINE_HEIGHT_STEP = 0.05;
 
+export const READING_WIDTH_MIN = 520;
+export const READING_WIDTH_MAX = 1100;
+export const READING_WIDTH_STEP = 20;
+
 export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   mdFontSize: 16,
   mdFontFamily: "system",
   mdLineHeight: 1.75,
+  readingWidth: 760,
+  epubColorMode: "follow",
 };
 
 const SETTINGS_FILE = "reader-settings.json";
@@ -128,6 +144,8 @@ export function coerceSettings(raw: unknown): ReaderSettings {
   const size = Number(source.mdFontSize);
   const family = typeof source.mdFontFamily === "string" ? source.mdFontFamily : "";
   const lineHeight = Number(source.mdLineHeight);
+  const width = Number(source.readingWidth);
+  const colorMode = source.epubColorMode === "paper" ? "paper" : "follow";
   return {
     mdFontSize: Number.isFinite(size)
       ? Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, Math.round(size)))
@@ -138,6 +156,10 @@ export function coerceSettings(raw: unknown): ReaderSettings {
     mdLineHeight: Number.isFinite(lineHeight)
       ? Math.min(LINE_HEIGHT_MAX, Math.max(LINE_HEIGHT_MIN, Math.round(lineHeight * 100) / 100))
       : DEFAULT_READER_SETTINGS.mdLineHeight,
+    readingWidth: Number.isFinite(width)
+      ? Math.min(READING_WIDTH_MAX, Math.max(READING_WIDTH_MIN, Math.round(width / READING_WIDTH_STEP) * READING_WIDTH_STEP))
+      : DEFAULT_READER_SETTINGS.readingWidth,
+    epubColorMode: colorMode,
   };
 }
 
@@ -148,6 +170,7 @@ export function settingsToCss(settings: ReaderSettings): React.CSSProperties {
     ["--reader-font-size" as string]: `${settings.mdFontSize}px`,
     ["--reader-font-family" as string]: fontById(settings.mdFontFamily).stack,
     ["--reader-line-height" as string]: String(settings.mdLineHeight),
+    ["--reader-width" as string]: `${settings.readingWidth}px`,
   };
 }
 

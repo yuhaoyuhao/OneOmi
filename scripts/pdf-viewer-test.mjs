@@ -847,6 +847,20 @@ ok("勾选后文字层页面也执行 OCR，并统计为 OCR 来源",
   && /OCR\s*2/.test(host.querySelector(".omi-pdf-ocr-stats")?.textContent ?? ""),
   `ocrCalls=${ocrBeforeAll}→${state.ocrCalls.length} stats=${host.querySelector(".omi-pdf-ocr-stats")?.textContent ?? "无"}`);
 
+/* ── 打印定时器不能被跳页清掉 ─────────────────────────── */
+await render({ path: "/outlined.pdf", page: 1, onPageChange: () => {} });
+const printCalls = [];
+const fakePrintWindow = { document: { write() {}, close() {} }, focus() {}, print: () => { printCalls.push(true); } };
+const realWindowOpen = dom.window.open;
+dom.window.open = () => fakePrintWindow;
+await act(async () => { host.querySelector("button[aria-label='打印']")?.click(); await tick(); });
+await act(async () => { host.querySelector(".omi-pdf-nav button[title='目录']")?.click(); await tick(); });
+for (let i = 0; i < 3; i += 1) await act(async () => { await tick(); });
+await act(async () => { [...host.querySelectorAll(".omi-pdf-outline-link")].find((node) => node.textContent === "第二章")?.click(); await tick(); });
+await act(async () => { await new Promise((resolve) => setTimeout(resolve, 450)); });
+ok("打印后立刻跳页不会取消 print() 定时器", printCalls.length === 1, `print 调用 ${printCalls.length} 次`);
+dom.window.open = realWindowOpen;
+
 await render({ path: "/locked.pdf" });
 const unmountPasswordTask = state.passwordTasks.at(-1);
 const loadingDestroysBeforeUnmount = state.loadingDestroys;

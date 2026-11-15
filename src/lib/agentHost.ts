@@ -17,6 +17,7 @@ import { makeGlb } from "./glb";
 export interface AgentHostDeps {
   open(path: string): Promise<boolean>;
   goto(page: number): void | Promise<void>;
+  authorize?(paths: string[], access: "read" | "read-write"): Promise<boolean>;
 }
 
 export interface AppRequest {
@@ -50,12 +51,24 @@ function requireToken(token?: string) {
   if (token !== TOKEN) throw new Error("内部调用令牌不匹配");
 }
 
+async function authorizePaths(
+  deps: AgentHostDeps,
+  paths: string[],
+  access: "read" | "read-write",
+): Promise<boolean> {
+  if (!deps.authorize) return true;
+  return deps.authorize(paths, access);
+}
+
 /** 把宿主能力挂到 window。返回卸载函数，只会撤掉自己装的那一组钩子。 */
 export function installAgentHost(deps: AgentHostDeps): () => void {
   const w = window as any;
   const open = async (path: string, token?: string) => {
     requireToken(token);
-    try { return await deps.open(path); } catch { return false; }
+    try {
+      if (!await authorizePaths(deps, [path], "read")) return false;
+      return await deps.open(path);
+    } catch { return false; }
   };
   const goto = (page: number, token?: string) => {
     requireToken(token);
@@ -87,7 +100,12 @@ async function handleAppRequest(deps: AgentHostDeps, req: AppRequest): Promise<b
   }
   if (req.op === "convert-cad") {
     try {
-      await convertCadToGlb(String(req.from), String(req.out));
+      const paths = [String(req.from), String(req.out)];
+      if (!await authorizePaths(deps, paths, "read-write")) {
+        await api.writeDebugLog(`convert-cad 被拒绝：路径未经用户授权：${paths.join(" -> ")}`);
+        return false;
+      }
+      await convertCadToGlb(paths[0], paths[1]);
       return true;
     } catch (e) {
       await api.writeDebugLog(`convert-cad 失败: ${String(e)}`);
@@ -96,7 +114,12 @@ async function handleAppRequest(deps: AgentHostDeps, req: AppRequest): Promise<b
   }
   if (req.op === "convert") {
     try {
-      return await viewerConvert(String(req.from), String(req.to), String(req.out));
+      const paths = [String(req.from), String(req.out)];
+      if (!await authorizePaths(deps, paths, "read-write")) {
+        await api.writeDebugLog(`convert 被拒绝：路径未经用户授权：${paths.join(" -> ")}`);
+        return false;
+      }
+      return await viewerConvert(paths[0], String(req.to), paths[1]);
     } catch (e) {
       await api.writeDebugLog(`convert 失败: ${String(e)}`);
       return false;

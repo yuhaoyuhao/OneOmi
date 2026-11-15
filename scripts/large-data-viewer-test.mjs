@@ -265,6 +265,8 @@ if (searchInput) {
 }
 ok("搜索明确限制在当前页", host.textContent?.includes("当前页 1 个匹配") === true
   && host.textContent?.includes("不会扫描全文") === true);
+ok("搜索命中渲染为高亮并标记当前项", host.querySelectorAll("pre.code-view mark").length === 1
+  && host.querySelector("pre.code-view mark[data-current]")?.textContent === "😀");
 await act(async () => { button("下一页")?.click(); });
 await settle();
 ok("下一页使用后端 nextOffset", state.calls.at(-1)?.args.offset === 5);
@@ -278,6 +280,26 @@ await act(async () => { button("下一页")?.click(); });
 await settle();
 ok("文本 fingerprint 变化后不会混用旧页", host.textContent?.includes("B 下一页文本") === true
   && state.calls.at(-1)?.args.offset === 5);
+
+console.log("\nLargeTextViewer 搜索高亮与变长折叠\n");
+state.handler = async (command, args) => {
+  if (command !== "text_page") throw new Error(`未处理的命令：${command}`);
+  return { text: "İİ needle 和 needle", nextOffset: 20, eof: true, size: 20, encoding: "UTF-8", fingerprint: `${args.path}:fold` };
+};
+const markScrolls = [];
+dom.window.HTMLElement.prototype.scrollIntoView = function scrollIntoView() { markScrolls.push(this); };
+await act(async () => { root.render(React.createElement(LargeTextViewer, { path: "/data/fold.txt" })); });
+await settle();
+const foldInput = host.querySelector('input[aria-label="当前页搜索"]');
+await act(async () => { setInput(foldInput, "needle"); });
+const marks = () => [...host.querySelectorAll("pre.code-view mark")];
+ok("İ 之后的命中仍按原文偏移高亮", marks().length === 2 && marks().every((node) => node.textContent === "needle"),
+  marks().map((node) => node.textContent).join(","));
+ok("当前命中带 data-current 并滚入视野", host.querySelector("pre.code-view mark[data-current]") === marks()[0] && markScrolls.length > 0);
+await act(async () => { button("下一个")?.click(); });
+ok("下一个把 data-current 移到第二处并滚动", host.querySelector("pre.code-view mark[data-current]") === marks()[1]
+  && markScrolls.at(-1) === marks()[1]);
+delete dom.window.HTMLElement.prototype.scrollIntoView;
 
 console.log("\n文本 Viewer 异步切换\n");
 const textDeferred = new Map();

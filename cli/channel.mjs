@@ -11,7 +11,7 @@
 //   app-request.json / app-result.json   goto 等应用请求
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, appendFileSync,
-         writeFileSync, statSync, rmSync, utimesSync } from "node:fs";
+         writeFileSync, statSync, rmSync, renameSync, utimesSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -20,12 +20,15 @@ export const HOME = process.env.ONEOMI_HOME ?? join(homedir(), ".oneomi");
 export const USER_PREFIX = "chat-user-";
 export const AGENT_PREFIX = "chat-agent-";
 export const ONLINE_FILE = join(HOME, "agent-online.json");
+export const ONLINE_LOCK = join(HOME, "agent-online.lock");
 export const BUSY_FILE = join(HOME, "agent-busy.json");
 export const CONTROL_REQUEST = join(HOME, "agent-control-request.json");
 export const CONTROL_LOCK = join(HOME, "agent-control.lock");
 export const CONTROL_RESULT_PREFIX = "agent-control-result-";
 export const APP_REQUEST = join(HOME, "app-request.json");
 export const APP_RESULT = join(HOME, "app-result.json");
+export const APP_REQUEST_PREFIX = "app-request-";
+export const APP_RESULT_PREFIX = "app-result-";
 
 export const HEARTBEAT_MS = 5_000;
 export const STALE_MS = 15_000;   // 超过这个没刷新就算离线
@@ -78,9 +81,48 @@ let firstBeatAt = null;
 export function beat(name, { role = "agent" } = {}) {
   ensureHome();
   if (!firstBeatAt) firstBeatAt = nowIso();
-  writeFileSync(ONLINE_FILE, JSON.stringify({
+  const temporary = `${ONLINE_FILE}.${process.pid}.${randomUUID()}.tmp`;
+  writeFileSync(temporary, JSON.stringify({
     name, role, pid: process.pid, since: firstBeatAt, at: nowIso(),
   }, null, 2));
+  renameSync(temporary, ONLINE_FILE);
+}
+
+/** 在线槽位用原子 mkdir 获取；心跳只负责活性，不再承担互斥。 */
+export function acquireWatchSlot(name) {
+  ensureHome();
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      mkdirSync(ONLINE_LOCK);
+      const token = randomUUID();
+      writeFileSync(join(ONLINE_LOCK, LOCK_OWNER), JSON.stringify({
+        pid: process.pid, token, name, at: nowIso(),
+      }, null, 2));
+      let released = false;
+      return {
+        release() {
+          if (released) return;
+          released = true;
+          try {
+            const owner = JSON.parse(readFileSync(join(ONLINE_LOCK, LOCK_OWNER), "utf8"));
+            if (owner?.token === token) rmSync(ONLINE_LOCK, { recursive: true, force: true });
+          } catch { /* 已被回收 */ }
+        },
+      };
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      let owner = null;
+      try { owner = JSON.parse(readFileSync(join(ONLINE_LOCK, LOCK_OWNER), "utf8")); } catch { /* no owner */ }
+      if (owner && Number.isInteger(owner.pid) && pidAlive(owner.pid)) return null;
+      let recent = false;
+      if (!owner) {
+        try { recent = Date.now() - statSync(ONLINE_LOCK).mtimeMs < 10_000; } catch { /* gone */ }
+      }
+      if (recent) return null;
+      try { rmSync(ONLINE_LOCK, { recursive: true, force: true }); } catch { /* raced */ }
+    }
+  }
+  return null;
 }
 
 export function writeBusy(state) {
@@ -181,7 +223,10 @@ export function isStaleLock(now = Date.now()) {
 }
 
 let lockHeld = false;
+let lockToken = null;
+let lockHeartbeat = null;
 let signalHooked = false;
+const appRequestCleanups = new Set();
 
 /**
  * 🔴 拿到的锁必须在**信号**上也还回去。
@@ -192,7 +237,13 @@ let signalHooked = false;
 function releaseControlLock() {
   if (!lockHeld) return;
   lockHeld = false;
-  try { rmSync(CONTROL_LOCK, { recursive: true, force: true }); } catch {}
+  if (lockHeartbeat) clearInterval(lockHeartbeat);
+  lockHeartbeat = null;
+  try {
+    const owner = JSON.parse(readFileSync(join(CONTROL_LOCK, LOCK_OWNER), "utf8"));
+    if (owner?.token === lockToken) rmSync(CONTROL_LOCK, { recursive: true, force: true });
+  } catch { /* 锁已被别的进程回收 */ }
+  lockToken = null;
 }
 
 function hookSignalCleanup() {
@@ -201,6 +252,9 @@ function hookSignalCleanup() {
   const CODES = { SIGINT: 2, SIGTERM: 15, SIGHUP: 1 };   // 128 + 信号号
   for (const [sig, no] of Object.entries(CODES)) {
     process.on(sig, () => {
+      for (const cleanup of appRequestCleanups) {
+        try { cleanup(); } catch { /* 清理失败也要继续释放锁 */ }
+      }
       releaseControlLock();
       process.exit(128 + no);
     });
@@ -222,9 +276,21 @@ export async function acquireControlLock({ timeout = 15_000, deadline = Date.now
         try { rmSync(CONTROL_LOCK, { recursive: true, force: true }); } catch {}
         throw new Error("OneOmi 控制通道忙（拿锁已超过等待时限），请求未发送");
       }
+      lockToken = randomUUID();
+      const renew = () => {
+        if (!lockHeld || !lockToken) return;
+        try {
+          const current = JSON.parse(readFileSync(join(CONTROL_LOCK, LOCK_OWNER), "utf8"));
+          if (current?.token !== lockToken) return;
+          writeFileSync(join(CONTROL_LOCK, LOCK_OWNER),
+            JSON.stringify({ pid: process.pid, token: lockToken, at: nowIso() }, null, 2));
+        } catch { /* 锁已被回收 */ }
+      };
       writeFileSync(join(CONTROL_LOCK, LOCK_OWNER),
-        JSON.stringify({ pid: process.pid, at: nowIso() }, null, 2));
+        JSON.stringify({ pid: process.pid, token: lockToken, at: nowIso() }, null, 2));
       lockHeld = true;
+      lockHeartbeat = setInterval(renew, 10_000);
+      lockHeartbeat.unref?.();
       hookSignalCleanup();
       return;
     } catch (e) {
@@ -261,8 +327,16 @@ export async function submitControlRequest(request, { timeout = 15_000 } = {}) {
 
   const id = randomUUID();
   const resultFile = join(HOME, `${CONTROL_RESULT_PREFIX}${id}.json`);
+  const invalidate = () => {
+    try { writeFileSync(CONTROL_REQUEST, "{}"); } catch {}
+  };
+  appRequestCleanups.add(invalidate);
   try {
-    writeFileSync(CONTROL_REQUEST, JSON.stringify({ ...request, id, at: nowIso() }));
+    const temporary = `${CONTROL_REQUEST}.${process.pid}.tmp`;
+    writeFileSync(temporary, JSON.stringify({
+      ...request, id, at: nowIso(), atUnix: Date.now(),
+    }));
+    renameSync(temporary, CONTROL_REQUEST);
     while (Date.now() < deadline) {
       let result;
       try { result = JSON.parse(readFileSync(resultFile, "utf8")); }
@@ -275,8 +349,9 @@ export async function submitControlRequest(request, { timeout = 15_000 } = {}) {
     }
     throw new Error("OneOmi 没有响应。请确认新版 OneOmi 正在运行，并先 snapshot 看看当前状态再重试。");
   } finally {
+    appRequestCleanups.delete(invalidate);
     // 先把请求作废，再放锁 —— 顺序反了会重放
-    try { writeFileSync(CONTROL_REQUEST, "{}"); } catch {}
+    invalidate();
     try { rmSync(resultFile, { force: true }); } catch {}
     releaseControlLock();
   }
@@ -297,24 +372,37 @@ export async function submitControlRequest(request, { timeout = 15_000 } = {}) {
  */
 export async function submitAppRequest(req, { timeout = 30_000 } = {}) {
   ensureHome();
-  try { rmSync(APP_RESULT, { force: true }); } catch {}
+  hookSignalCleanup();
+  const id = randomUUID();
   const at = nowIso();
-  const invalidate = () => { try { writeFileSync(APP_REQUEST, "{}"); } catch {} };
-  writeFileSync(APP_REQUEST, JSON.stringify({ at, ...req }, null, 2));
+  const requestFile = join(HOME, `${APP_REQUEST_PREFIX}${id}.json`);
+  const resultFile = join(HOME, `${APP_RESULT_PREFIX}${id}.json`);
+  const temporary = `${requestFile}.${process.pid}.tmp`;
+  writeFileSync(temporary, JSON.stringify({ id, at, atUnix: Date.now(), ...req }, null, 2));
+  renameSync(temporary, requestFile);
+  const invalidate = () => {
+    try { rmSync(requestFile, { force: true }); } catch {}
+    try { rmSync(resultFile, { force: true }); } catch {}
+  };
+  appRequestCleanups.add(invalidate);
 
-  const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) {
-    await sleep(400);
-    if (!existsSync(APP_RESULT)) continue;
-    let doc;
-    try { doc = JSON.parse(readFileSync(APP_RESULT, "utf8")); } catch { continue; }
-    if (doc?.at !== at) continue;              // 上一次的回执，继续等
-    return doc;
+  try {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
+      await sleep(200);
+      if (!existsSync(resultFile)) continue;
+      try {
+        const doc = JSON.parse(readFileSync(resultFile, "utf8"));
+        if (doc?.id === id) return doc;
+      } catch { /* 还在写 */ }
+    }
+    const msg = `OneOmi 没在 ${Math.round(timeout / 1000)} 秒内响应 —— 它八成没开着。`;
+    const e = new Error(msg);
+    e.code = 2;
+    e.pending = true;
+    throw e;
+  } finally {
+    appRequestCleanups.delete(invalidate);
+    invalidate();
   }
-  invalidate();
-  const msg = `OneOmi 没在 ${Math.round(timeout / 1000)} 秒内响应 —— 它八成没开着。`;
-  const e = new Error(msg);
-  e.code = 2;          // 保持既有退出码：2 = 等待回执超时
-  e.pending = true;    // 调用方若要 JSON 输出，用它区分"还没等到"
-  throw e;
 }

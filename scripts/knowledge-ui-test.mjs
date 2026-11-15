@@ -163,6 +163,12 @@ ok("explicit start sends the prepared evidence to AI", text().includes("检查�
 ok("saved understanding clears the draft guard without changing the words", state.draft === false && host.querySelector("textarea#knowledge-check-understanding")?.value === "我理解为准备检查预算不足的材料。");
 await setRevisionText("修订后的理解：先观察条件，再行动。");
 ok("unsaved revision protects the panel draft", state.draft === true);
+const retrieveBeforeGuard = state.retrieveCalls;
+await act(async () => { button("准备证据")?.click(); await tick(); });
+await flush();
+ok("unsaved revision blocks re-preparation instead of being silently cleared",
+  text().includes("有未保存的修订") && state.retrieveCalls === retrieveBeforeGuard
+  && host.querySelector(".omi-knowledge-revision textarea")?.value === "修订后的理解：先观察条件，再行动。");
 await act(async () => { button("保存修订")?.click(); await tick(); });
 await flush();
 ok("user revision is saved next to the check without changing its history", state.savedRevisions.length === 1 && state.savedRevisions[0].checkId === state.savedChecks[0].id);

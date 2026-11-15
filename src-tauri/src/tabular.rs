@@ -1196,14 +1196,17 @@ fn text_page_impl(path: String, offset: u64, max_bytes: Option<usize>) -> Result
             break;
         }
     }
+    let mut decode_len = cursor;
     if cursor == 0 && !bytes.is_empty() {
-        cursor = text_unit_len(identity.encoding, &bytes).min(bytes.len());
+        decode_len = text_unit_len(identity.encoding, &bytes).min(bytes.len());
+        // UTF-16 末尾落单的字节不可解码：丢弃并推进到文件尾，避免返回不前进的空页。
+        cursor = if decode_len == 0 { bytes.len() } else { decode_len };
     }
     let next_offset = (start + cursor as u64).min(identity.size);
     let (text, _) = identity
         .encoding
         .encoding()
-        .decode_without_bom_handling(&bytes[..cursor]);
+        .decode_without_bom_handling(&bytes[..decode_len]);
     ensure_unchanged(&identity)?;
     Ok(json!({
         "text": text.into_owned(),
@@ -1419,6 +1422,35 @@ mod tests {
         let gb_page = text_page_impl(gb_path.to_string_lossy().into_owned(), 1, Some(4)).unwrap();
         assert_eq!(gb_page["encoding"], "GB18030");
         assert_eq!(gb_page["text"], "中文");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn utf16_trailing_odd_byte_reaches_eof_instead_of_stalling() {
+        let (dir, _) = scratch("utf16-odd");
+        for (name, bom, le) in [("le.txt", [0xFFu8, 0xFE], true), ("be.txt", [0xFE, 0xFF], false)] {
+            let path = dir.join(name);
+            let mut bytes = bom.to_vec();
+            for unit in "a".encode_utf16() {
+                bytes.extend_from_slice(&if le { unit.to_le_bytes() } else { unit.to_be_bytes() });
+            }
+            bytes.push(0x41);
+            fs::write(&path, &bytes).unwrap();
+            let size = bytes.len() as u64;
+
+            let first = text_page_impl(path.to_string_lossy().into_owned(), 0, Some(4096)).unwrap();
+            assert_eq!(first["text"], "a");
+            assert_eq!(first["eof"], false);
+            let tail = text_page_impl(
+                path.to_string_lossy().into_owned(),
+                first["nextOffset"].as_u64().unwrap(),
+                Some(4096),
+            )
+            .unwrap();
+            assert_eq!(tail["text"], "");
+            assert_eq!(tail["nextOffset"], size);
+            assert_eq!(tail["eof"], true);
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 

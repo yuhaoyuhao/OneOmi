@@ -216,3 +216,57 @@
   .omi-knowledge-document-main { flex-basis: calc(100% - 12px); }
   .omi-knowledge-document-status { max-width: none; }
 }
+
+.omi-knowledge-flow {
+  display: flex;
+  gap: 7px;
+  margin: 11px 0 13px;
+}
+.omi-knowledge-flow span {
+  flex: 1;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-sunken);
+  color: var(--text-faint);
+  font-size: 10px;
+  text-align: center;
+}
+.omi-knowledge-flow span.is-current { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.omi-knowledge-flow span.is-done { color: var(--text-dim); }
+.omi-knowledge-advanced { margin: 8px 0; font-size: 10.5px; color: var(--text-faint); }
+.omi-knowledge-advanced summary,
+.omi-knowledge-preview-details summary,
+.omi-knowledge-document-more summary { cursor: pointer; }
+.omi-knowledge-advanced .omi-knowledge-exclusions { margin-top: 8px; }
+.omi-knowledge-preview-details { margin: 8px 0; }
+.omi-knowledge-preview-details summary { padding: 5px 0; color: var(--text-dim); font-size: 10.5px; }
+.omi-knowledge-document-more { position: relative; }
+.omi-knowledge-document-more summary { padding: 2px 5px; border: 1px solid var(--border); border-radius: 5px; color: var(--text-faint); font-size: 9px; list-style: none; }
+.omi-knowledge-document-more summary::-webkit-details-marker { display: none; }
+.omi-knowledge-document-more select { margin-top: 4px; }
+.omi-knowledge-settings {
+  margin: 10px 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--bg-sunken) 70%, transparent);
+}
+.omi-knowledge-settings > summary {
+  padding: 9px 11px;
+  color: var(--text-dim);
+  font-size: 11px;
+  cursor: pointer;
+}
+.omi-knowledge-settings > summary span { margin-left: 6px; color: var(--text-faint); font-size: 9.5px; }
+.omi-knowledge-settings > section { margin: 0 10px 10px; }
+.omi-reading-quick {
+  height: 31px;
+  padding: 0 11px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  cursor: pointer;
+}
+.omi-reading-quick:disabled { opacity: .45; cursor: default; }

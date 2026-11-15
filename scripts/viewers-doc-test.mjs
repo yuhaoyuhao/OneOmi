@@ -127,6 +127,44 @@ ok("Markdown 阅读态点击图片打开灯箱", host.querySelector('[role="dial
 await act(async () => { host.querySelector('[role="dialog"]')?.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
 ok("关闭图片灯箱后返回阅读页", host.querySelector('[role="dialog"]') === null && host.querySelector(".markdown-reader img") !== null);
 
+console.log("\nMarkdown 文内查找\n");
+
+{
+  await show("/data/find.md", { text: "# 一级\n\n## 正文一\n\n## 正文二\n" });
+  const findEntry = () => [...host.querySelectorAll(".markdown-reader-toolbar button")].find((button) => button.textContent === "查找");
+  ok("Markdown 阅读态有查找入口", Boolean(findEntry()));
+  await act(async () => { findEntry()?.click(); });
+  const input = host.querySelector('input[aria-label="在 Markdown 正文中查找"]');
+  ok("查找栏默认聚焦输入框", input !== null && dom.window.document.activeElement === input);
+  const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")?.set;
+  await act(async () => {
+    setter?.call(input, "正文");
+    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  });
+  ok("查找显示命中总数", host.querySelector(".markdown-findbar-count")?.textContent?.includes("1 / 2"),
+    host.querySelector(".markdown-findbar-count")?.textContent);
+  await act(async () => { input.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  ok("回车切到下一处命中", host.querySelector(".markdown-findbar-count")?.textContent?.includes("2 / 2"),
+    host.querySelector(".markdown-findbar-count")?.textContent);
+  await act(async () => { input.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  ok("Esc 关闭查找栏", host.querySelector(".markdown-findbar") === null);
+}
+
+{
+  await show("/data/fold.md", { text: "## İİ needle\n" });
+  const findEntry = () => [...host.querySelectorAll(".markdown-reader-toolbar button")].find((button) => button.textContent === "查找");
+  await act(async () => { findEntry()?.click(); });
+  const input = host.querySelector('input[aria-label="在 Markdown 正文中查找"]');
+  const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")?.set;
+  await act(async () => {
+    setter?.call(input, "needle");
+    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  });
+  ok("İ 等变长小写不再让命中偏移错位", host.querySelector(".markdown-findbar-count")?.textContent?.includes("1 / 1"),
+    host.querySelector(".markdown-findbar-count")?.textContent);
+  await act(async () => { input.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+}
+
 console.log("\nMarkdown 阅读大纲\n");
 
 /* ── 8. 大纲侧栏：入口、目录、跳转、滚动高亮、重建 ── */
@@ -332,6 +370,10 @@ ok("CSV 读取失败后不再有 spinner", !host.querySelector(".spin"));
   const commented = injectPreviewGuard('<!doctype html><!--<meta charset="utf-8">--><html><head><meta charset="utf-8"></head><body></body></html>');
   ok("注释里的 charset 不会把 guard 吞进注释",
     commented.indexOf("Content-Security-Policy") > commented.indexOf("-->") && commented.indexOf("Content-Security-Policy") > commented.indexOf("<head>"));
+  const headInComment = injectPreviewGuard('<!doctype html><html><!-- <head> --><head><meta charset="utf-8"><title>x</title></head><body></body></html>');
+  ok("注释里的 <head> 不会把 guard 吞进注释",
+    headInComment.indexOf("Content-Security-Policy") > headInComment.indexOf("-->") && headInComment.indexOf("Content-Security-Policy") < headInComment.indexOf("<body>"),
+    headInComment.slice(0, 160));
   const headerOnly = injectPreviewGuard("<header>导航</header><p>正文</p>");
   ok("<header> 不会被当成 <head> 注入锚点", headerOnly.indexOf("Content-Security-Policy") < headerOnly.indexOf("<header>"), headerOnly.slice(0, 80));
 

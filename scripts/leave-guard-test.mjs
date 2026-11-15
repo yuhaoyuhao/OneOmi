@@ -26,6 +26,14 @@ console.log("\nLeaveGuard\n");
 
 {
   const g = new LeaveGuard();
+  g.report("readerNotes", { dirty: true });
+  ok("阅读笔记草稿拦切文件与退出", g.evaluate("file").kind === "confirm" && g.evaluate("app").kind === "confirm");
+  g.report("readerNotes", { busy: true });
+  ok("阅读笔记保存中不能切文件", g.evaluate("file").kind === "blocked");
+}
+
+{
+  const g = new LeaveGuard();
   ok("全空时 file/app 都放行", g.evaluate("file").kind === "allow" && g.evaluate("app").kind === "allow");
   ok("全空时 anyPending 为 false", g.anyPending() === false);
 }

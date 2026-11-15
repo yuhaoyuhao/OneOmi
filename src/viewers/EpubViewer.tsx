@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import createDOMPurify from "dompurify";
+import type { ReaderSettingsApi } from "../lib/readerSettings";
 
 type EpubChapter = { id: string; title: string; href: string };
 type EpubTocNode = { title: string; href: string; children: EpubTocNode[] };
@@ -15,14 +16,23 @@ type EpubMeta = {
   warnings?: string[];
 };
 type EpubChapterResult = { html: string; href: string; skipped: number; warnings?: string[] };
-type EpubSearchHit = { chapter: number; href: string; title: string; excerpt: string };
+type EpubSearchHit = { chapter: number; href: string; title: string; excerpt: string; occurrence?: number };
 type EpubSearchResult = { hits: EpubSearchHit[]; truncated: boolean };
+type EpubFindRequest = { query: string; occurrence: number; href: string };
+type EpubPalette = { background: string; color: string; link: string };
+type SavedScroll = { top: number; anchorText?: string; anchorOffset?: number };
 
 export interface EpubViewerProps {
   path: string;
   page?: number;
   onPageCount?: (n: number) => void;
   onPageChange?: (n: number) => void;
+  /** App 的共享阅读设置；不传时使用本组件自带的字体与字号控件。 */
+  reader?: ReaderSettingsApi;
+  /** reader.settings.mdFontFamily 对应的字体栈，由 App 解析后传入。 */
+  fontStack?: string;
+  /** 跟随应用主题，避免暗色界面里出现一块纯白书页。 */
+  theme?: "system" | "light" | "dark";
 }
 
 const POSITION_PREFIX = "oneomi:epub-position:";
@@ -31,6 +41,8 @@ const DEFAULT_FONT = "Georgia, 'Times New Roman', serif";
 const DEFAULT_SIZE = 18;
 const MIN_SIZE = 12;
 const MAX_SIZE = 30;
+const DEFAULT_LINE_HEIGHT = 1.72;
+const DEFAULT_READING_WIDTH = 760;
 
 function errorText(error: unknown): string {
   return String((error as { message?: unknown } | null)?.message ?? error);
@@ -60,6 +72,43 @@ function safeStorageSet(key: string, value: string): void {
 function safePosition(path: string, count: number): number | null {
   const saved = Number(safeStorageGet(`${POSITION_PREFIX}${path}`));
   return Number.isFinite(saved) && saved >= 1 ? clampPage(saved, count) : null;
+}
+
+export function parseSavedScroll(raw: string | null): SavedScroll {
+  if (!raw) return { top: 0 };
+  try {
+    const parsed = JSON.parse(raw) as Partial<SavedScroll> | number;
+    // 旧版本只存一个数字字符串；JSON.parse("123") 合法，必须单独接住。
+    if (typeof parsed === "number") return Number.isFinite(parsed) && parsed >= 0 ? { top: parsed } : { top: 0 };
+    if (!parsed || typeof parsed !== "object") return { top: 0 };
+    const top = Number(parsed.top);
+    if (!Number.isFinite(top) || top < 0) return { top: 0 };
+    return {
+      top,
+      ...(typeof parsed.anchorText === "string" && parsed.anchorText.trim()
+        ? { anchorText: parsed.anchorText.trim().slice(0, 160) }
+        : {}),
+      ...(typeof parsed.anchorOffset === "number" && Number.isFinite(parsed.anchorOffset)
+        ? { anchorOffset: Math.min(1, Math.max(0, parsed.anchorOffset)) }
+        : {}),
+    };
+  } catch {
+    // 旧版本只存了一个数字；保留它作为回退，不把用户的位置丢掉。
+    const legacy = Number(raw);
+    return Number.isFinite(legacy) && legacy >= 0 ? { top: legacy } : { top: 0 };
+  }
+}
+
+function readSavedScroll(key: string): SavedScroll {
+  return parseSavedScroll(safeStorageGet(key));
+}
+
+function paletteFor(mode: "follow" | "paper", theme: "system" | "light" | "dark", systemDark: boolean): EpubPalette {
+  if (mode === "paper") return { background: "#fffdf7", color: "#373a34", link: "#3569a8" };
+  const dark = theme === "dark" || (theme === "system" && systemDark);
+  return dark
+    ? { background: "#1b1d1a", color: "#e5e8df", link: "#a1be8f" }
+    : { background: "#ffffff", color: "#373a34", link: "#3569a8" };
 }
 
 const epubPurify = createDOMPurify(window);
@@ -106,11 +155,20 @@ function chapterIndexForHref(chapters: EpubChapter[], href: string): number {
   return chapters.findIndex((chapter) => pathPart(chapter.href) === target);
 }
 
-function flattenToc(nodes: EpubTocNode[], depth = 0): Array<EpubTocNode & { depth: number }> {
+const MAX_TOC_NODES = 10_000;
+const MAX_TOC_DEPTH = 64;
+
+function flattenToc(nodes: EpubTocNode[]): Array<EpubTocNode & { depth: number }> {
   const flattened: Array<EpubTocNode & { depth: number }> = [];
-  for (const node of nodes) {
+  const pending = nodes.slice().reverse().map((node) => ({ node, depth: 0 }));
+  while (pending.length && flattened.length < MAX_TOC_NODES) {
+    const { node, depth } = pending.pop()!;
     flattened.push({ ...node, depth });
-    flattened.push(...flattenToc(node.children ?? [], depth + 1));
+    if (depth + 1 >= MAX_TOC_DEPTH) continue;
+    const children = node.children ?? [];
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      pending.push({ node: children[index], depth: depth + 1 });
+    }
   }
   return flattened;
 }
@@ -145,6 +203,7 @@ function TocBranch({
   onSelect: (href: string) => void;
   level: number;
 }) {
+  if (level > MAX_TOC_DEPTH) return null;
   const active = pathPart(node.href) === pathPart(currentHref);
   return (
     <div role="treeitem" aria-level={level} aria-selected={active}>
@@ -176,11 +235,13 @@ function TocBranch({
   );
 }
 
-export function EpubViewer({ path, page, onPageCount, onPageChange }: EpubViewerProps) {
+export function EpubViewer({ path, page, onPageCount, onPageChange, reader, fontStack, theme = "system" }: EpubViewerProps) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const generationRef = useRef(0);
   const chapterRequestRef = useRef(0);
   const pendingFragmentRef = useRef("");
+  const pendingFindRef = useRef<EpubFindRequest | null>(null);
+  const frameReadyRef = useRef(false);
   const pagePropRef = useRef(page);
   const onPageCountRef = useRef(onPageCount);
   const onPageChangeRef = useRef(onPageChange);
@@ -204,11 +265,48 @@ export function EpubViewer({ path, page, onPageCount, onPageChange }: EpubViewer
   const [fontFamily, setFontFamily] = useState(DEFAULT_FONT);
   const [fontSize, setFontSize] = useState(DEFAULT_SIZE);
   const [coverFailed, setCoverFailed] = useState(false);
+  const [systemDark, setSystemDark] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-color-scheme: dark)").matches
+      : false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [chapterReloadKey, setChapterReloadKey] = useState(0);
+  const [searchIndex, setSearchIndex] = useState(0);
+  const [submittedQuery, setSubmittedQuery] = useState("");
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const currentChapter = meta?.chapters[currentPage - 1] ?? null;
   const frameToken = useMemo(() => crypto.randomUUID(), [chapter]);
   const safeHtml = useMemo(() => (chapter ? sanitizeChapterHtml(chapter.html) : ""), [chapter]);
   const tocFlat = useMemo(() => flattenToc(meta?.toc ?? []), [meta?.toc]);
+
+  const activeFontFamily = reader ? (fontStack ?? DEFAULT_FONT) : fontFamily;
+  const activeFontSize = reader ? reader.settings.mdFontSize : fontSize;
+  const activeLineHeight = reader ? reader.settings.mdLineHeight : DEFAULT_LINE_HEIGHT;
+  const activeWidth = reader ? reader.settings.readingWidth : DEFAULT_READING_WIDTH;
+  const colorMode = reader?.settings.epubColorMode ?? "follow";
+  const palette = useMemo(
+    () => paletteFor(colorMode, theme, systemDark),
+    [colorMode, theme, systemDark],
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (event: MediaQueryListEvent) => setSystemDark(event.matches);
+    media.addEventListener?.("change", onChange);
+    return () => media.removeEventListener?.("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    const onReaderCommand = (event: Event) => {
+      const command = (event as CustomEvent<string>).detail;
+      if (command === "search") setShowSearch(true);
+      if (command === "outline") setShowToc(true);
+    };
+    window.addEventListener("oneomi:reader-command", onReaderCommand);
+    return () => window.removeEventListener("oneomi:reader-command", onReaderCommand);
+  }, []);
 
   const choosePage = useCallback((nextPage: number, fragment = "") => {
     if (!meta) return;
@@ -238,10 +336,14 @@ export function EpubViewer({ path, page, onPageCount, onPageChange }: EpubViewer
     setError(null);
     setChapterError(null);
     setHits([]);
+    setSearchIndex(0);
     setSearchError(null);
+    setActionError(null);
     setLoading(true);
     setChapterLoading(false);
     setCoverFailed(false);
+    pendingFindRef.current = null;
+    frameReadyRef.current = false;
     void (async () => {
       try {
         const result = await invoke<EpubMeta>("epub_open", { path });
@@ -261,7 +363,7 @@ export function EpubViewer({ path, page, onPageCount, onPageChange }: EpubViewer
       }
     })();
     return () => { generationRef.current += 1; };
-  }, [path]);
+  }, [path, reloadKey]);
 
   // Fetch only the selected spine document.  The request token is separate so
   // a fast chapter click cannot overwrite a later chapter in the same book.
@@ -270,6 +372,7 @@ export function EpubViewer({ path, page, onPageCount, onPageChange }: EpubViewer
     const generation = generationRef.current;
     const request = chapterRequestRef.current + 1;
     chapterRequestRef.current = request;
+    frameReadyRef.current = false;
     setChapter(null);
     setChapterError(null);
     setChapterLoading(true);
@@ -284,7 +387,7 @@ export function EpubViewer({ path, page, onPageCount, onPageChange }: EpubViewer
         if (generationRef.current === generation && chapterRequestRef.current === request) setChapterLoading(false);
       }
     })();
-  }, [currentChapter, meta, path]);
+  }, [currentChapter, meta, path, chapterReloadKey]);
 
   useEffect(() => {
     if (!meta || page == null) return;
@@ -294,22 +397,52 @@ export function EpubViewer({ path, page, onPageCount, onPageChange }: EpubViewer
 
   const handleFrameLoad = useCallback(() => {
     if (!currentChapter) return;
-    const savedScroll = Number(safeStorageGet(`${SCROLL_PREFIX}${path}:${currentChapter.href}`));
-    frameRef.current?.contentWindow?.postMessage({ type: "oneomi-epub-init", token: frameToken, fontFamily, fontSize, fragment: pendingFragmentRef.current, scrollTop: savedScroll }, "*");
-  }, [currentChapter, fontFamily, fontSize, path, frameToken]);
+    frameReadyRef.current = true;
+    const saved = readSavedScroll(`${SCROLL_PREFIX}${path}:${currentChapter.href}`);
+    const pending = pendingFindRef.current;
+    const find = pending && pathPart(pending.href) === pathPart(currentChapter.href) ? pending : null;
+    if (pending && !find) pendingFindRef.current = null;
+    frameRef.current?.contentWindow?.postMessage({
+      type: "oneomi-epub-init",
+      token: frameToken,
+      fontFamily: activeFontFamily,
+      fontSize: activeFontSize,
+      lineHeight: activeLineHeight,
+      readingWidth: activeWidth,
+      palette,
+      fragment: pendingFragmentRef.current,
+      scrollTop: saved.top,
+      anchorText: saved.anchorText ?? "",
+      anchorOffset: saved.anchorOffset ?? 0,
+      find,
+    }, "*");
+    if (find) pendingFindRef.current = null;
+  }, [activeFontFamily, activeFontSize, activeLineHeight, activeWidth, currentChapter, frameToken, palette, path]);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent<unknown>) => {
       if (event.source !== frameRef.current?.contentWindow || !event.data || typeof event.data !== "object") return;
       const data = event.data;
       if (!("type" in data)) return;
-      if (data.type === "oneomi-epub-ready") { handleFrameLoad(); return; }
+      if (data.type === "oneomi-epub-ready") {
+        handleFrameLoad();
+        return;
+      }
       if (!("token" in data) || data.token !== frameToken) return;
       if (data.type === "oneomi-epub-link" && "href" in data && typeof data.href === "string") chooseHref(data.href);
       else if (data.type === "oneomi-epub-external" && "url" in data && typeof data.url === "string" && /^https?:\/\//i.test(data.url)) {
         void invoke<void>("open_url", { url: data.url }).catch((cause) => setChapterError(`外链打开失败：${errorText(cause)}`));
       } else if (data.type === "oneomi-epub-scroll" && "top" in data && typeof data.top === "number" && Number.isFinite(data.top) && data.top >= 0 && currentChapter) {
-        safeStorageSet(`${SCROLL_PREFIX}${path}:${currentChapter.href}`, String(Math.round(data.top)));
+        const saved: SavedScroll = {
+          top: Math.round(data.top),
+          ...("anchorText" in data && typeof data.anchorText === "string" && data.anchorText.trim()
+            ? { anchorText: data.anchorText.trim().slice(0, 160) }
+            : {}),
+          ...("anchorOffset" in data && typeof data.anchorOffset === "number" && Number.isFinite(data.anchorOffset)
+            ? { anchorOffset: Math.min(1, Math.max(0, data.anchorOffset)) }
+            : {}),
+        };
+        safeStorageSet(`${SCROLL_PREFIX}${path}:${currentChapter.href}`, JSON.stringify(saved));
       }
     };
     window.addEventListener("message", onMessage);
@@ -317,14 +450,24 @@ export function EpubViewer({ path, page, onPageCount, onPageChange }: EpubViewer
   }, [chooseHref, currentChapter, frameToken, handleFrameLoad, path]);
 
   useEffect(() => {
-    frameRef.current?.contentWindow?.postMessage({ type: "oneomi-epub-style", token: frameToken, fontFamily, fontSize }, "*");
-  }, [fontFamily, fontSize, frameToken]);
+    frameRef.current?.contentWindow?.postMessage({
+      type: "oneomi-epub-style",
+      token: frameToken,
+      fontFamily: activeFontFamily,
+      fontSize: activeFontSize,
+      lineHeight: activeLineHeight,
+      readingWidth: activeWidth,
+      palette,
+    }, "*");
+  }, [activeFontFamily, activeFontSize, activeLineHeight, activeWidth, frameToken, palette]);
+
 
   const submitSearch = async (event: FormEvent) => {
     event.preventDefault();
     const value = query.trim();
     if (!value) {
       setHits([]);
+      setSubmittedQuery("");
       setSearchError(null);
       return;
     }
@@ -334,7 +477,9 @@ export function EpubViewer({ path, page, onPageCount, onPageChange }: EpubViewer
     try {
       const result = await invoke<EpubSearchResult>("epub_search", { path, query: value });
       if (generationRef.current !== generation) return;
+      setSubmittedQuery(value);
       setHits(Array.isArray(result?.hits) ? result.hits : []);
+      setSearchIndex(0);
       setSearchTruncated(Boolean(result?.truncated));
     } catch (cause) {
       if (generationRef.current === generation) setSearchError(errorText(cause));
@@ -343,9 +488,25 @@ export function EpubViewer({ path, page, onPageCount, onPageChange }: EpubViewer
     }
   };
 
-  const onSearchHit = (hit: EpubSearchHit) => {
-    chooseHref(hit.href);
-    setShowSearch(false);
+  const jumpToSearchHit = useCallback((hit: EpubSearchHit, index: number) => {
+    const searchText = submittedQuery.trim();
+    if (!searchText || !meta) return;
+    setSearchIndex(index);
+    const request = { query: searchText, occurrence: Math.max(0, Math.round(hit.occurrence ?? 0)), href: hit.href };
+    pendingFindRef.current = request;
+    const targetIndex = chapterIndexForHref(meta.chapters, hit.href);
+    if (targetIndex >= 0 && targetIndex + 1 === currentPage && !chapterLoading && chapter && frameReadyRef.current) {
+      frameRef.current?.contentWindow?.postMessage({ type: "oneomi-epub-find", token: frameToken, ...request }, "*");
+      pendingFindRef.current = null;
+      return;
+    }
+    if (targetIndex >= 0 && targetIndex + 1 !== currentPage) chooseHref(hit.href);
+  }, [chapter, chapterLoading, chooseHref, currentPage, frameToken, meta, submittedQuery]);
+
+  const stepSearchHit = (delta: number) => {
+    if (!hits.length) return;
+    const next = (searchIndex + delta + hits.length) % hits.length;
+    jumpToSearchHit(hits[next], next);
   };
 
   const printChapter = () => {
@@ -360,10 +521,23 @@ export function EpubViewer({ path, page, onPageCount, onPageChange }: EpubViewer
   if (loading) return <div className="center-msg"><span className="spin" />正在打开 EPUB…</div>;
   if (error) {
     return (
-      <div className="center-msg" role="alert" style={{ maxWidth: 620, margin: "0 auto" }}>
+      <div className="center-msg task-error" role="alert" style={{ maxWidth: 620, margin: "0 auto" }}>
         <h2>EPUB 打开失败</h2>
         <p className="hint">{error}</p>
         <p className="hint" style={{ fontSize: 12 }}>受 DRM 或加密保护的 EPUB 不会被当作普通 ZIP 假装打开。</p>
+        <p className="task-error-hint">文件本身没有被修改。可以先重试，或用系统程序确认文件是否可读。</p>
+        <div className="task-error-actions">
+          <button type="button" className="tb-btn primary" onClick={() => setReloadKey((value) => value + 1)}>重试</button>
+          <button type="button" className="tb-btn" onClick={() => {
+            setActionError(null);
+            void invoke<void>("open_external", { path }).catch((cause) => setActionError(`用默认程序打开失败：${errorText(cause)}`));
+          }}>用默认程序打开</button>
+          <button type="button" className="tb-btn" onClick={() => {
+            setActionError(null);
+            void invoke<void>("reveal_in_finder", { path }).catch((cause) => setActionError(`在访达中显示失败：${errorText(cause)}`));
+          }}>在访达中显示</button>
+        </div>
+        {actionError && <p className="hint" role="status">{actionError}</p>}
       </div>
     );
   }
@@ -380,20 +554,25 @@ export function EpubViewer({ path, page, onPageCount, onPageChange }: EpubViewer
         <button type="button" className="tool-btn" style={toolbarButton} onClick={() => moveChapter(1)} disabled={currentPage >= meta.chapters.length}>下一章</button>
         <span className="hint" style={{ fontSize: 11.5, whiteSpace: "nowrap" }}>{currentPage} / {meta.chapters.length}</span>
         <span style={{ flex: "1 1 16px" }} />
-        <label className="hint" style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11.5 }}>
-          字体
-          <select className="tool-btn" value={fontFamily} onChange={(event) => setFontFamily(event.target.value)} aria-label="阅读字体">
-            <option value={DEFAULT_FONT}>衬线</option>
-            <option value="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">无衬线</option>
-            <option value="'PingFang SC', 'Hiragino Sans GB', sans-serif">黑体</option>
-            <option value="'STKaiti', KaiTi, serif">楷体</option>
-          </select>
-        </label>
-        <label className="hint" style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11.5 }}>
-          字号
-          <input type="range" min={MIN_SIZE} max={MAX_SIZE} value={fontSize} onChange={(event) => setFontSize(Number(event.target.value))} aria-label="阅读字号" />
-          <span>{fontSize}px</span>
-        </label>
+        {!reader && (
+          <>
+            <label className="hint" style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11.5 }}>
+              字体
+              <select className="tool-btn" value={fontFamily} onChange={(event) => setFontFamily(event.target.value)} aria-label="阅读字体">
+                <option value={DEFAULT_FONT}>衬线</option>
+                <option value="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">无衬线</option>
+                <option value="'PingFang SC', 'Hiragino Sans GB', sans-serif">黑体</option>
+                <option value="'STKaiti', KaiTi, serif">楷体</option>
+              </select>
+            </label>
+            <label className="hint" style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11.5 }}>
+              字号
+              <input type="range" min={MIN_SIZE} max={MAX_SIZE} value={fontSize} onChange={(event) => setFontSize(Number(event.target.value))} aria-label="阅读字号" />
+              <span>{fontSize}px</span>
+            </label>
+          </>
+        )}
+        {reader && <span className="hint" style={{ fontSize: 11.5 }}>字体、字号、行距与栏宽在工具栏「Aa」里统一设置</span>}
         <button type="button" className="tool-btn" style={toolbarButton} onClick={() => setShowSearch((value) => !value)} aria-pressed={showSearch}>搜索</button>
         <button type="button" className="tool-btn" style={toolbarButton} onClick={printChapter} disabled={!chapter}>打印本章</button>
       </div>
@@ -406,14 +585,30 @@ export function EpubViewer({ path, page, onPageCount, onPageChange }: EpubViewer
           </form>
           {searchError && <p role="alert" className="hint" style={{ margin: "6px 0 0" }}>{searchError}</p>}
           {hits.length > 0 && (
-            <div style={{ maxHeight: 190, overflow: "auto", marginTop: 6 }}>
-              {hits.map((hit, index) => (
-                <button key={`${hit.href}:${index}`} type="button" className="tool-btn" onClick={() => onSearchHit(hit)} style={{ ...panelButton, borderRadius: 5 }}>
-                  <strong>{hit.title || `第 ${hit.chapter} 章`}</strong>
-                  <span style={{ display: "block", marginTop: 2, color: "var(--text-dim)", whiteSpace: "normal" }}>{hit.excerpt}</span>
-                </button>
-              ))}
-            </div>
+            <>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6 }}>
+                <button type="button" className="tool-btn" aria-label="上一处匹配"
+                  disabled={searchIndex <= 0} onClick={() => stepSearchHit(-1)}>↑</button>
+                <span className="hint" style={{ fontSize: 11.5, fontVariantNumeric: "tabular-nums" }} role="status" aria-live="polite">
+                  {searchIndex + 1} / {hits.length}
+                </span>
+                <button type="button" className="tool-btn" aria-label="下一处匹配"
+                  disabled={searchIndex >= hits.length - 1} onClick={() => stepSearchHit(1)}>↓</button>
+                <span className="hint" style={{ fontSize: 11 }}>跳到命中文字并高亮</span>
+              </div>
+              <div style={{ maxHeight: 190, overflow: "auto", marginTop: 6 }}>
+                {hits.map((hit, index) => (
+                  <button key={`${hit.href}:${index}`} type="button"
+                    className={`tool-btn${index === searchIndex ? " on" : ""}`}
+                    aria-current={index === searchIndex ? "true" : undefined}
+                    onClick={() => jumpToSearchHit(hit, index)}
+                    style={{ ...panelButton, borderRadius: 5 }}>
+                    <strong>{hit.title || `第 ${hit.chapter} 章`}</strong>
+                    <span style={{ display: "block", marginTop: 2, color: "var(--text-dim)", whiteSpace: "normal" }}>{hit.excerpt}</span>
+                  </button>
+                ))}
+              </div>
+            </>
           )}
           {searchTruncated && <p className="hint" style={{ margin: "6px 0 0", fontSize: 11.5 }}>结果已到上限，先显示前 {hits.length} 条。</p>}
           {!searchBusy && query.trim() && !searchError && hits.length === 0 && <p className="hint" style={{ margin: "6px 0 0" }}>没有找到匹配内容。</p>}
@@ -448,7 +643,20 @@ export function EpubViewer({ path, page, onPageCount, onPageChange }: EpubViewer
           </div>
           <div style={{ flex: 1, minHeight: 0, padding: "10px 12px 18px", overflow: "hidden", background: "var(--bg)" }}>
             {chapterLoading && <div className="center-msg"><span className="spin" />正在读取章节…</div>}
-            {chapterError && !chapterLoading && <div className="center-msg" role="alert"><h2>章节读取失败</h2><p className="hint">{chapterError}</p></div>}
+            {chapterError && !chapterLoading && (
+              <div className="center-msg task-error" role="alert">
+                <h2>章节读取失败</h2>
+                <p className="hint">{chapterError}</p>
+                <div className="task-error-actions">
+                  <button type="button" className="tb-btn primary" onClick={() => setChapterReloadKey((value) => value + 1)}>重试本章</button>
+                  <button type="button" className="tb-btn" onClick={() => {
+                    setActionError(null);
+                    void invoke<void>("open_external", { path }).catch((cause) => setActionError(`用默认程序打开失败：${errorText(cause)}`));
+                  }}>用默认程序打开</button>
+                </div>
+                {actionError && <p className="hint" role="status">{actionError}</p>}
+              </div>
+            )}
             {!chapterLoading && !chapterError && chapter && (
               <iframe
                 key={`${path}:${currentChapter.href}`}
@@ -457,7 +665,7 @@ export function EpubViewer({ path, page, onPageCount, onPageChange }: EpubViewer
                 sandbox="allow-scripts allow-modals"
                 srcDoc={safeHtml}
                 onLoad={handleFrameLoad}
-                style={{ display: "block", width: "100%", height: "100%", minHeight: 420, border: "1px solid var(--border)", borderRadius: 5, background: "#fff" }}
+                style={{ display: "block", width: "100%", height: "100%", minHeight: 0, border: "1px solid var(--border)", borderRadius: 5, background: palette.background }}
               />
             )}
           </div>

@@ -24,8 +24,48 @@
   align-items: center;
   gap: 12px;
   padding: 6px 14px;
-  color: var(--text-faint);
-  font-size: 11px;
+  /* 进度是正文旁边的辅助信息，不是装饰。--text-faint 在浅色底上只有
+     约 3:1，长时间阅读时很难看清；--text-dim 达到普通文字对比度。 */
+  color: var(--text-dim);
+  font-size: 11.5px;
+}
+
+.markdown-findbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-sunken);
+}
+.markdown-findbar input {
+  flex: 1 1 180px;
+  min-width: 120px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+  color: var(--text);
+  font-size: 12px;
+}
+.markdown-findbar input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.markdown-findbar-count {
+  min-width: 72px;
+  color: var(--text-dim);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.markdown-findbar-count.is-empty { color: var(--danger); }
+
+.markdown-reader ::highlight(oneomi-md-find) {
+  background: color-mix(in srgb, #f4c84a 46%, transparent);
+  color: inherit;
+}
+.markdown-reader ::highlight(oneomi-md-find-active) {
+  background: var(--accent);
+  color: #fff;
 }
 .markdown-reading-status > span { flex: none; }
 .markdown-reading-track {

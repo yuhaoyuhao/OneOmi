@@ -12,6 +12,7 @@ import type {
   Document,
   DocumentSummary,
   ExtractionUpsert,
+  Evidence,
   CheckResponse,
   CheckTask,
   CheckAssemblyPreview,
@@ -184,6 +185,7 @@ export const api = {
 
   listSessions: () => invoke<{ sessions: string[] }>("list_sessions"),
   readConversation: (id: string) => invoke<{ messages: ChatMessage[] }>("read_conversation", { id }),
+  deleteSession: (id: string) => invoke<{ id: string; moved: string[] }>("delete_session", { id }),
   userSay: (id: string | null, text: string, context?: any) =>
     invoke<{ id: string; message: ChatMessage }>("user_say", { id, text, context }),
   agentStatus: () => invoke<{ online: boolean; info: any }>("agent_status"),
@@ -237,6 +239,9 @@ export const api = {
     invoke<string>("knowledge_scope", { sourcePath, libraryIds }),
   knowledgeRetrieve: (input: RetrievalRequest) =>
     invoke<RetrievalPacket>("knowledge_retrieve", { input }),
+  knowledgeSearchText: (input: { query: string; libraryIds: string[]; maxResults: number }) =>
+    invoke<{ query: string; status: "ready" | "noIndex" | "stale"; results: Evidence[]; indexedDocuments: number;
+      staleDocuments: Array<{ path: string; expectedHash: string; actualHash: string | null }> }>("knowledge_search_text", { input }),
   knowledgeCheck: (task: CheckTask) =>
     invoke<CheckResponse>("knowledge_check", { task }),
   previewKnowledgeCheck: (task: CheckTask) =>

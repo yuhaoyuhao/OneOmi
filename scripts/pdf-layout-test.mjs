@@ -73,5 +73,18 @@ ok("页的 fit 比例只有一处实现",
   (viewer.match(/pageFitScale\(/g) ?? []).length === 3,
   `pageFitScale 出现 ${(viewer.match(/pageFitScale\(/g) ?? []).length} 次（定义 1 + 调用 2）`);
 
+// 阅读时点哪都是翻页/选字，不能一碰就弹灯箱；放大必须是显式按钮。
+ok("单击页面不再直接打开整页灯箱",
+  !viewer.includes("onClick={openPageShot}"),
+  "页面容器仍然绑定了 openPageShot");
+ok("整页预览是显式、可键盘到达的按钮",
+  viewer.includes("整页预览") && viewer.includes("openPageShot(visiblePage || page)"));
+ok("缩放区分适宽、整页与实际大小",
+  viewer.includes("适宽") && viewer.includes("整页") && viewer.includes("实际")
+  && viewer.includes("fitMode") && viewer.includes("actualPercent"));
+ok("缩放百分比按实际倍率显示，而不是相对适宽的倍率",
+  viewer.includes("fitMetrics?.width") && viewer.includes("aria-valuetext"),
+  "缩放读数仍然把适宽当成 100%");
+
 if (fail > 0) { console.error(`\n${pass} 通过 · ${fail} 失败`); process.exitCode = 1; }
 else console.log(`\n${pass} 通过 · 0 失败`);

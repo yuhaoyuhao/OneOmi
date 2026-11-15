@@ -1,4 +1,13 @@
-# OneOmi 图标 · D 深色金属
+# OneOmi 图标 · B 选区
+
+正式图标采用 B 版。纸白底上的深色文档保留折角，一条翡翠绿的选区越过纸边，表示把选中的原文交给 Agent。选区加宽以适应 Dock 和标题栏的小尺寸；底板只留一层浅倒角。
+
+- [用户选择与初稿](../design-demos/direction-approved.md)
+- 矢量源稿：[oneomi-icon-selection.svg](oneomi-icon-selection.svg)，1024 × 1024，透明外边距。
+- 应用内标题栏和 favicon 共用 [128 px PNG](../public/oneomi-icon.png)。Tauri 使用 [macOS ICNS](../src-tauri/icons/icon.icns) 和 `src-tauri/icons/` 下的 PNG。
+- 当前导出：用 `rsvg-convert` 将 SVG 渲染到 1024 px，再用 Lanczos 缩放生成各尺寸 PNG。ICNS 收录 16、32、128、256、512 点的标准与 Retina PNG。
+
+## 历史版本：D 深色金属
 
 用户在四版设计中选择 D：深灰金属底板、银色立体书页、内侧绿色玻璃细节。
 

@@ -171,38 +171,51 @@ async function main() {
     //    这里要轮询等它生效。等不到就说实话，而不是拿一个还没加载完
     //    的快照去回答"当前是空"，那会让 agent 以为文件打不开。
     await submitControlRequest({ op: "open", path: file });
-    const deadline = Date.now() + 12_000;
+    const openDeadline = Date.now() + 12_000;
     let snap = null;
     for (;;) {
-      snap = await submitControlRequest({ op: "snapshot", path: file, png: opts.png });
+      snap = await submitControlRequest({ op: "snapshot", path: file });
       if (snap.context?.path === file) break;
-      if (Date.now() > deadline) {
+      if (Date.now() > openDeadline) {
         const got = snap.context?.path;
         throw new Error(
           got
-            ? `OneOomi 打开了别的文件（${got}），12 秒内没切到 ${file}。`
-            : `OneOomi 在 12 秒内没有打开 ${file}。确认它是文件而不是目录，且没有卡在对话框上。`,
+            ? `OneOmi 打开了别的文件（${got}），12 秒内没切到 ${file}。`
+            : `OneOmi 在 12 秒内没有打开 ${file}。确认它是文件而不是目录，且没有卡在对话框上。`,
         );
       }
       await new Promise((r) => setTimeout(r, 250));
     }
     const kind = snap.context?.kind ?? "unknown";
+    const warnings = [];
+    if (opts.page && kind !== "paged") {
+      warnings.push(`.${file.split(".").pop()} 是「${kind}」类，没有分页，--page 已忽略`);
+    }
+    if (opts.page && kind === "paged" && snap.context?.page !== opts.page) {
+      const moved = await submitAppRequest({ op: "goto", page: opts.page });
+      if (!moved.ok) throw new Error(moved.detail || `无法跳到第 ${opts.page} 页`);
+      const pageDeadline = Date.now() + 8_000;
+      for (;;) {
+        snap = await submitControlRequest({ op: "snapshot" });
+        if (snap.context?.page === opts.page) break;
+        if (Date.now() > pageDeadline) {
+          throw new Error(`已请求跳到第 ${opts.page} 页，但 8 秒内没有切到该页`);
+        }
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    }
+    if (opts.png) snap = await submitControlRequest({ op: "snapshot", png: true });
     const out = {
       file,
-      kind,
+      kind: snap.context?.kind ?? kind,
       pageCount: snap.context?.pageCount ?? null,
-      page: opts.page ?? snap.context?.page ?? null,
+      page: snap.context?.page ?? null,
       selection: snap.context?.selection ?? null,
       controls: snap.controls ?? [],
       viewer: snap.viewer ?? null,
-      warnings: [],
+      warnings,
+      textHint: "see 返回的是界面状态；正文/表格文字请用 oneomi convert --to md 或 --to txt 导出。",
     };
-
-    // 🔴 非 paged 的格式没有分页，硬给 page 只会让 agent 以为是自己弄错了
-    if (opts.page && kind !== "paged") {
-      out.warnings.push(`.${file.split(".").pop()} 是「${kind}」类，没有分页，--page 已忽略`);
-    }
-
     process.stdout.write(JSON.stringify(saveImage({ ...out, ...(snap.image ? { image: snap.image } : {}) }, opts.out), null, 2) + "\n");
     return;
   }

@@ -419,7 +419,7 @@ export function AnnotatedMarkdown({
           const selected = document.getSelection();
           selected?.removeAllRanges();
           selected?.addRange(range);
-          setFocusNotice("已定位问答出处。引用依据是发送时的摘录，原文内容不会被 AI 修改。");
+          setFocusNotice("已定位到原文中的对应摘录。");
           return;
         }
         offset = end;

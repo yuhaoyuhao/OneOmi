@@ -9,7 +9,7 @@
 // 🔴 本文件不允许 import channel.mjs —— 它被 channel 之外的脚本引用，
 //    一旦反向依赖，那些脚本就会连带把通道拉起来。
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -260,6 +260,53 @@ export function readDataJson(file, label = basename(file)) {
       `${label} 不是合法 JSON（${e.message}）。已停止，没有写入 —— `
       + "先修好或手工挪走这个文件，别让下一次写操作把它清空。",
     );
+  }
+}
+
+const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const pidAlive = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
+};
+
+/**
+ * 与 Rust `store::lock_app_data` 共用同一把目录锁。
+ * CLI 的 read-modify-write 必须整段持锁，rename 本身只能防半截文件。
+ */
+export function acquireDataFileLock(file, { timeout = 5_000 } = {}) {
+  const dir = join(dirname(file), `.${basename(file)}.lock`);
+  const token = randomUUID();
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    try {
+      mkdirSync(dir);
+      writeFileSync(join(dir, "owner"), JSON.stringify({ pid: process.pid, token, at: Date.now() }));
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        try {
+          const owner = JSON.parse(readFileSync(join(dir, "owner"), "utf8"));
+          if (owner?.token === token) rmSync(dir, { recursive: true, force: true });
+        } catch { /* 锁已被回收 */ }
+      };
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      let stale = false;
+      try {
+        const owner = JSON.parse(readFileSync(join(dir, "owner"), "utf8"));
+        const age = Date.now() - Number(owner?.at ?? 0);
+        stale = !pidAlive(Number(owner?.pid)) || !Number.isFinite(age) || age > 60_000;
+      } catch {
+        try { stale = Date.now() - statSync(dir).mtimeMs > 60_000; } catch { stale = true; }
+      }
+      if (stale) {
+        rmSync(dir, { recursive: true, force: true });
+        continue;
+      }
+      if (Date.now() >= deadline) throw new Error(`${basename(file)} 正被另一个进程修改，请稍后重试`);
+      sleepSync(50);
+    }
   }
 }
 

@@ -1,0 +1,57 @@
+.shortcuts-mask {
+  position: fixed;
+  inset: 0;
+  /* 从命令面板或设置里打开时，可能正压在知识库（170）之上。 */
+  z-index: 190;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(20, 23, 18, 0.35);
+  backdrop-filter: blur(6px);
+}
+
+.shortcuts-dialog {
+  width: min(650px, 100%);
+  max-height: min(84vh, 700px);
+  overflow: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background: var(--bg-raised);
+  box-shadow: var(--shadow);
+  outline: none;
+}
+
+.shortcuts-dialog header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 22px 24px 18px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+
+.shortcuts-dialog header p { margin: 0 0 6px; color: var(--accent); font-family: var(--mono); font-size: 10px; letter-spacing: .12em; }
+.shortcuts-dialog header h1 { margin: 0 0 5px; font-size: 23px; font-weight: 500; }
+.shortcuts-dialog header span { color: var(--text-faint); font-size: 11.5px; }
+.shortcuts-dialog header button { width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--text-faint); font-size: 20px; cursor: pointer; }
+.shortcuts-dialog header button:hover { background: var(--bg-hover); color: var(--text); }
+
+.shortcuts-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 30px; padding: 22px 24px; }
+.shortcuts-grid section { min-width: 0; }
+.shortcuts-grid h2 { margin: 0 0 8px; color: var(--text-faint); font-size: 10px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.shortcut-row { min-height: 31px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); font-size: 11.5px; color: var(--text-dim); }
+.shortcut-row kbd { flex: 0 0 auto; color: var(--text); border: 1px solid var(--border); background: var(--bg-sunken); padding: 3px 6px; }
+
+.shortcuts-dialog footer { position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: 13px 24px; border-top: 1px solid var(--border); background: var(--bg-sunken); color: var(--text-faint); font-size: 10.5px; }
+.shortcuts-dialog footer button { height: 29px; padding: 0 13px; border: 1px solid var(--accent); border-radius: 7px; background: var(--accent); color: #fff; font-size: 11px; cursor: pointer; }
+
+@media (max-width: 560px) {
+  .shortcuts-mask { padding: 10px; }
+  .shortcuts-grid { grid-template-columns: minmax(0, 1fr); padding: 18px; }
+  .shortcuts-dialog header, .shortcuts-dialog footer { padding-left: 18px; padding-right: 18px; }
+}

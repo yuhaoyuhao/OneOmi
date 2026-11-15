@@ -24,6 +24,14 @@
 
 1.9.0 版重做阅读预览：Office 改由随包 LibreOffice 渲染分页，EPUB 2/3 可读正文、目录与脚注，密码 PDF 与 300MiB 级文件可打开；同时把内置预览收缩到 PLY、STEP/BREP 与 ZIP，其余格式给出明确说明页。详见 [1.9.0 变更记录](CHANGES-1.9.0.md) 与 [预览验收记录](docs/preview-validation-2026-10-23.md)。
 
+1.9.5 是 1.9.0 的加固版：修复 agent 协议、进程取消、数据写入、PDF/EPUB/CAD 资源上限与构建发布链的问题，阅读主流程不变。详见 [1.9.5 变更记录](CHANGES-1.9.5.md)。安装包仍为 macOS arm64 本地 ad-hoc 签名，尚未完成 Developer ID 签名与 Apple 公证。
+
+1.9.6 是交互体验版：新增全局命令面板、统一 AI 入口和标题栏主导航，重做首次引导、Agent 接入向导、会话管理与未发送草稿恢复；侧栏和我的笔记支持批量操作，长任务补充等待时长、取消与重试，知识库加入与理解检查改为渐进展开。详见 [1.9.6 变更记录](CHANGES-1.9.6.md)。
+
+1.9.7 是阅读体验修复版：统一 Markdown、PDF、EPUB 的栏宽与 EPUB 阅读设置，修复小窗口裁切和暗色书页，新增 Markdown 文内查找、EPUB 精确搜索高亮与段落锚点续读，并把 PDF 缩放拆成适宽/整页/实际大小。详见 [1.9.7 变更记录](CHANGES-1.9.7.md)。
+
+1.9.9 版新增本地正文搜索、与原文并排的文档笔记侧栏、笔记及会话回收站，并在重启时恢复打开的标签、阅读位置和布局。正文搜索使用已建立的本地知识库索引，不调用模型。详见 [1.9.9 变更记录](CHANGES-1.9.9.md)。
+
 打开本地文件——常见格式都有专门查看器，其余文本按代码着色；同时把一个能看见你正在看什么的 agent 接进来。
 
 ```bash
@@ -104,7 +112,7 @@ oneomi versions rm <id>               # 只删副本
 
 在 OneOmi 右侧面板说话。接进来的 agent 会收到这句话，连同你正看着的上下文。
 
-命令行接入需要本机安装 Node.js 20 或更新版本。源码运行时可直接使用仓库里的 `cli/oneomi.mjs`；DMG 安装包会把同一套 CLI/MCP 脚本放在 App 资源目录中：
+命令行接入需要本机安装 Node.js 20 或更新版本（从源码构建桌面端与跑测试需要 Node.js 22.22.2+，见「开发」）。源码运行时可直接使用仓库里的 `cli/oneomi.mjs`；DMG 安装包会把同一套 CLI/MCP 脚本放在 App 资源目录中：
 
 ```bash
 node /Applications/OneOmi.app/Contents/Resources/cli/oneomi.mjs watch --agent claude    # Claude Code
@@ -112,6 +120,8 @@ node /Applications/OneOmi.app/Contents/Resources/cli/oneomi.mjs watch --agent co
 node /Applications/OneOmi.app/Contents/Resources/cli/oneomi.mjs watch --agent minimax   # MiniMax Code（需安装 mcode CLI）
 node /Applications/OneOmi.app/Contents/Resources/cli/oneomi.mjs watch --agent hermes    # Hermes
 ```
+
+`oneomi see` 返回的是界面状态（当前文件、页码、选区、可见查看器），**不返回文档全文**；需要正文请用 `oneomi convert`。
 
 MiniMax Code 通过官方 `mcode exec` 无头入口接入。`watch` 把整段任务从 stdin 交给 `mcode exec --input -`，不需要额外的 MCP 配置。
 
@@ -142,7 +152,7 @@ OneOmi.app
 |---|---|---|
 | 对话流 | `~/.oneomi/chat-user-<id>.jsonl`<br>`~/.oneomi/chat-agent-<id>.jsonl` | 用户发言 / agent 回复 |
 | 控制通道 | `agent-control-request.json`<br>`agent-control-result-<id>.json` | snapshot / click / goto / viewer |
-| 应用请求 | `app-request.json` → `app-result.json` | 跳页等 |
+| 应用请求 | `app-request-<uuid>.json` → `app-result-<uuid>.json`（兼容旧的 `app-request.json`） | 跳页等 |
 
 **为什么不用 socket**：文件是所有 agent 的公约数。Hermes / Codex / Claude Code 未必都支持 MCP，但都能读文件。对"用户主动把 agent 接进自己电脑"这个前提来说，少一个监听端口就少一个攻击面。
 
@@ -182,7 +192,7 @@ HTML 文件同理（`read_html_inlined`）。相对路径里的 `..` 会在字�
 
 也就是说，删文件与外发数据这两类红线，只有 claude 是硬拦的；codex 有文件系统沙箱但同样不拦外发；**minimax 与 hermes 只剩提示词层面的约束**，完全依赖 agent 自身的判断。
 
-## ## 格式转换
+## 格式转换
 
 `oneomi convert` 的能力随源格式而异：
 
@@ -209,13 +219,27 @@ HTML 文件同理（`read_html_inlined`）。相对路径里的 `..` 会在字�
 
 ## 开发
 
+桌面端只支持 macOS arm64，构建前需要：
+
+- Node.js >= 22.22.2（`jsdom@30` 的 engines 下限；只跑随包 CLI 时 Node 20+ 即可）
+- Rust >= 1.90（`rust-toolchain.toml` 跟随 stable，MSRV 由 `Cargo.toml` 强制）
+- Xcode Command Line Tools（`swiftc`、`clang++`、`otool`、`codesign`）
+- poppler（仅测试 PDF 夹具需要：`brew install poppler`；设 `ONEOMI_REQUIRE_POPPLER=1` 可让缺失直接失败）
+- python3 + openpyxl（仅 `test:office-runtime` 生成 xlsx 夹具需要；缺失时测试明确 SKIP）
+- OCCT 头文件（`src-tauri/vendor/occt/include` 或 `.scratch/occt-src/...`）与 `vendor/occt` 下的 dylib
+- `vendor/embedding`（离线 embedding 模型、分词器与 ONNX Runtime，不入库；用 `scripts/embedding-runtime.mjs` 生成）
+
 ```bash
 npm install
-npm run tauri:dev      # 开发模式
-npm run tauri:build    # 打包 .app / .dmg
+npm run prepare:assets   # 检查 OCCT / embedding / LibreOffice，缺什么直接报可操作错误
+npm run tauri:dev        # 开发模式
+npm run tauri:build      # 本地 ad-hoc 签名 .app / .dmg，仅供本机运行
+npm run release:macos    # 正式发布：Developer ID + hardened runtime + 公证
 ```
 
-Office 阅读需要 LibreOffice。开发时会查找 `ONEOMI_OFFICE_BIN`、系统安装和本机运行时；打包前 `scripts/prepare-office-runtime.mjs` 将本机 LibreOffice.app 复制到应用资源中，保留原许可证，不联网下载安装。可用 `ONEOMI_OFFICE_RUNTIME=/绝对路径/LibreOffice.app` 指定来源。当前 arm64 验收运行时约 414MB；缺少引擎时明确说明并提供重试和外部打开。
+`npm run tauri:build` 使用 ad-hoc 签名，**不可分发**。正式发布需要设置 `ONEOMI_SIGN_IDENTITY`，以及 `ONEOMI_NOTARY_PROFILE` 或 `ONEOMI_APPLE_ID` / `ONEOMI_APPLE_TEAM_ID` / `ONEOMI_APPLE_PASSWORD`；`npm run release:macos -- --dry-run` 只校验参数并打印将执行的步骤。发布脚本先跑 `postbuild.mjs --release` 验证签名与 hardened runtime，公证后再跑 `--notarized` 验证 stapler 票据与 Gatekeeper 评估。
+
+Office 阅读需要 LibreOffice。开发时会查找 `ONEOMI_OFFICE_BIN`、系统安装和本机运行时；打包前 `scripts/prepare-office-runtime.mjs` 将本机 LibreOffice.app 复制到应用资源中，保留原许可证，不联网下载安装。暂存缓存以整棵 `.app` 的内容摘要为键，复制后重新摘要校验；可用 `ONEOMI_OFFICE_RUNTIME=/绝对路径/LibreOffice.app` 指定来源。当前 arm64 验收运行时约 414MB；缺少引擎时明确说明并提供重试和外部打开。
 
 ### 目录
 

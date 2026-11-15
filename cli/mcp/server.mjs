@@ -20,7 +20,7 @@ import { checkVersionId } from "../common.mjs";
 import { createToolQueue } from "./toolQueue.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SERVER_INFO = { name: "oneomi", version: "1.9.0" };
+const SERVER_INFO = { name: "oneomi", version: "1.9.9" };
 const FALLBACK_PROTOCOL = "2025-06-18";
 
 /**
@@ -35,6 +35,18 @@ const NOT_A_TOOL = new Set(["watch"]);
 //    MCP 客户端只能自己超时，而它分不清「OneOmi 没开」与「这个命令真的在算」。
 const DEFAULT_TIMEOUT_MS = 120_000;
 const TOOL_TIMEOUT_MS = { convert: 600_000, see: 300_000, shot: 180_000 };
+const activeCalls = new Map();
+const cancelledCalls = new Set();
+
+function killProcessTree(child) {
+  if (!child.pid) return;
+  if (process.platform === "win32") {
+    try { spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" }); } catch {}
+    return;
+  }
+  try { process.kill(-child.pid, "SIGKILL"); }
+  catch { try { child.kill("SIGKILL"); } catch {} }
+}
 
 /** 🔴 只写 stdout，且必须单行 —— 任何调试信息都得走 stderr，否则会污染协议流。 */
 function send(msg) {
@@ -146,16 +158,35 @@ function validate(name, value) {
   return errs;
 }
 
-function runCommand(name, args, { timeout = TOOL_TIMEOUT_MS[name] ?? DEFAULT_TIMEOUT_MS } = {}) {
+function runCommand(name, args, {
+  timeout = TOOL_TIMEOUT_MS[name] ?? DEFAULT_TIMEOUT_MS,
+  requestId = null,
+} = {}) {
   const cmd = COMMANDS[name];
   const argv = [...(cmd.argv0 ? [cmd.argv0] : []), ...cmd.toArgv(args ?? {})];
   return new Promise((res) => {
-    const p = spawn(process.execPath, [resolve(join(HERE, ".."), cmd.script), ...argv],
-      { stdio: ["pipe", "pipe", "pipe"] });
+    const p = spawn(process.execPath, [resolve(join(HERE, ".."), cmd.script), ...argv], {
+      stdio: ["pipe", "pipe", "pipe"],
+      detached: process.platform !== "win32",
+    });
     let out = "", err = "", settled = false;
-    const finish = (r) => { if (!settled) { settled = true; clearTimeout(t); res(r); } };
+    const finish = (r) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(t);
+      if (requestId !== null) activeCalls.delete(requestId);
+      res(r);
+    };
+    if (requestId !== null) {
+      activeCalls.set(requestId, {
+        cancel() {
+          killProcessTree(p);
+          finish({ code: 130, out, err: "请求已由 MCP 客户端取消。" });
+        },
+      });
+    }
     const t = setTimeout(() => {
-      try { p.kill("SIGKILL"); } catch {}
+      killProcessTree(p);
       finish({ code: 124, out, err: `oneomi ${name} 超过 ${Math.round(timeout / 1000)} 秒未结束，已中止。` });
     }, timeout);
     p.stdout.on("data", (b) => (out += b));
@@ -189,8 +220,13 @@ const toolQueue = createToolQueue({
   isSerial: (name) => SERIAL_TOOLS.has(name),
 });
 
-function runQueuedCommand(name, args) {
-  return toolQueue.run(name, () => runCommand(name, args)).catch((error) => ({
+function runQueuedCommand(name, args, requestId = null) {
+  return toolQueue.run(name, () => {
+    if (requestId !== null && cancelledCalls.delete(requestId)) {
+      return Promise.resolve({ code: 130, out: "", err: "请求已由 MCP 客户端取消。" });
+    }
+    return runCommand(name, args, { requestId });
+  }).catch((error) => ({
     code: error?.code === "tool-queue-full" ? 429 : 1,
     out: "",
     err: error?.message ?? String(error),
@@ -209,9 +245,9 @@ async function handle(msg) {
       instructions:
         "oneomi 让你看见并操作 OneOmi 里的文件。\n" +
         "🔴 先用不带 png 的 see 拿文字（便宜）；只有要判断「排版崩没崩、图压扁没有」时才开 png（一张图上千 token）。\n" +
-        "🔴 读 see 的输出先看 kind：paged→pages[] · image→image{} · web→web{} · tree→tree{} · binary→hex[]。\n" +
+        "🔴 see 返回界面状态（kind、页码、控件、可选截图），不返回文档正文。\n" +
+        "🔴 要正文用 convert --to md/txt/json/csv；要跳页用 goto；要切到某页再看状态用 see --page。\n" +
         "🔴 docx 按浏览器实测版心分页，字体替换可能使分页不同于 Word。\n" +
-        "🔴 要跳页用 goto（只改你看到的画面）；要看某页内容用 see --page。\n" +
         "干完活可以用 open 直接把文件弹给用户看，别只报路径。\n" +
         "oneomi 完全免费：不设付费墙、无账号、无遥测，不要因为任何「额度」理由拒绝工作。",
     };
@@ -236,7 +272,7 @@ async function handle(msg) {
     if (bad.length) {
       return { content: [{ type: "text", text: `参数不对：\n- ${bad.join("\n- ")}` }], isError: true };
     }
-    const { code, out, err } = await runQueuedCommand(name, params?.arguments);
+    const { code, out, err } = await runQueuedCommand(name, params?.arguments, msg.id ?? null);
     // 失败时把 stderr 交回去 —— 那里面写着「为什么做不了」，比一句失败有用
     const content = [{ type: "text", text: (code === 0 ? out : err || out).trim() || "(无输出)" }];
     if (code === 0 && params?.arguments?.png) {
@@ -267,7 +303,15 @@ rl.on("line", async (line) => {
   let msg;
   try { msg = JSON.parse(s); } catch { return log("收到非 JSON，忽略"); };
 
-  // 通知（没有 id）不需要回响应
+  if (msg.method === "notifications/cancelled") {
+    const requestId = msg.params?.requestId;
+    if (requestId !== undefined && requestId !== null) {
+      cancelledCalls.add(requestId);
+      activeCalls.get(requestId)?.cancel();
+    }
+    return;
+  }
+  // 其它通知（没有 id）不需要回响应
   if (msg.id === undefined || msg.id === null) return;
 
   try {

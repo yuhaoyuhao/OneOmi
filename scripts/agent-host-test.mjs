@@ -186,6 +186,28 @@ ok("pdf 提取抛错 → 失败并写调试日志",
   ok("BIN 块内容在前、0 补齐在后", g[binStart] === 1 && g[binStart + 2] === 3 && g[binStart + 3] === 0);
 }
 
+// 宿主路径授权：未授权的 open/convert 不能落到真实文件操作。
+{
+  const authCalls = [];
+  let opened = 0;
+  let allowed = false;
+  const authDispose = hostA.installAgentHost({
+    open: async () => { opened += 1; return true; },
+    goto: () => {},
+    authorize: async (paths, access) => { authCalls.push({ paths, access }); return allowed; },
+  });
+  ok("未授权的 open 被拒绝且不调用宿主", (await window.__oneomiOpen("/secret/a.md", token)) === false
+    && authCalls.at(-1)?.access === "read" && opened === 0);
+  written.length = 0;
+  debugLog.length = 0;
+  ok("未授权的 convert 被拒绝且不写文件",
+    (await window.__oneomiAppRequest({ op: "convert", from: "/secret/a.docx", to: "md", out: "/secret/a" }, token)) === false
+    && written.length === 0 && debugLog.some((line) => line.includes("路径未经用户授权")));
+  allowed = true;
+  ok("用户授权后 open 正常执行", (await window.__oneomiOpen("/secret/a.md", token)) === true && opened === 1);
+  authDispose();
+}
+
 // LeaveGuard/导航取消必须让 app goto 返回失败，而不是把异常吞成成功。
 debugLog.length = 0;
 const cancelGotoDispose = hostA.installAgentHost({ open: async () => true, goto: async () => { throw new Error("跳页已取消"); } });

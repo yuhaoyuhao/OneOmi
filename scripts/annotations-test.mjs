@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { createHash } from "node:crypto";
 import vm from "node:vm";
 import ts from "typescript";
 import React, { act } from "react";
@@ -23,15 +24,25 @@ const ok = (name, condition, detail = "") => {
   }
 };
 
-const state = { content: null, writes: [], failWrite: false, holdWrite: null };
+const state = { content: null, trashContent: null, writes: [], writeAttempts: 0, failOnAttempt: null, holdWrite: null };
+const fingerprint = (content) => content === null ? "" : createHash("sha256").update(content).digest("hex");
 const fakeApi = {
-  readAppData: async () => ({ name: "annotations.json", content: state.content, exists: state.content !== null }),
-  writeAppData: async (_name, content) => {
+  readAppData: async (name) => {
+    const content = name === "annotations.json" ? state.content : state.trashContent;
+    return { name, content, fingerprint: content === null ? undefined : fingerprint(content), exists: content !== null };
+  },
+  writeAppData: async (name, content, expectedFingerprint) => {
     if (state.holdWrite) await state.holdWrite;
-    if (state.failWrite) throw new Error("模拟写入失败");
-    state.writes.push(content);
-    state.content = content;
-    return { name: "annotations.json", bytes: content.length, fingerprint: "test", snapshot: null };
+    state.writeAttempts += 1;
+    if (state.failWrite || state.failOnAttempt === state.writeAttempts) throw new Error("模拟写入失败");
+    const current = name === "annotations.json" ? state.content : state.trashContent;
+    if (expectedFingerprint !== undefined && expectedFingerprint !== null && expectedFingerprint !== fingerprint(current)) {
+      throw new Error("数据已被其他操作修改，请重新加载后重试");
+    }
+    state.writes.push({ name, content });
+    if (name === "annotations.json") state.content = content;
+    else state.trashContent = content;
+    return { name, bytes: content.length, fingerprint: fingerprint(content), snapshot: null };
   },
 };
 
@@ -60,14 +71,19 @@ const {
   AnnotationStorageError,
   createAnnotation,
   deleteAnnotation,
+  readAnnotationTrash,
   readAnnotations,
+  restoreAnnotationFromTrash,
   subscribeAnnotations,
   updateAnnotation,
 } = annotationModule;
 
 console.log("\nAnnotation storage\n");
 state.content = null;
+state.trashContent = null;
 state.writes.length = 0;
+state.writeAttempts = 0;
+state.failOnAttempt = null;
 ok("空存储读为空数组", (await readAnnotations()).length === 0);
 
 const first = await createAnnotation({ path: "/doc.md", quote: "跨节点", start: 0, end: 3, prefix: "", suffix: "后文", note: "想法", isCard: true, color: "card" });
@@ -77,7 +93,20 @@ ok("创建保存 version 1", JSON.parse(state.content).version === 1 && JSON.par
 ok("并行写入保留两个标注", (await readAnnotations("/doc.md")).length === 2);
 const updated = await updateAnnotation(first.id, { note: "更新后的想法", isCard: false });
 ok("更新 note/card", updated?.note === "更新后的想法" && updated?.isCard === false);
+let staleUpdateError = null;
+try { await updateAnnotation(first.id, { note: "不应覆盖" }, "旧想法"); } catch (error) { staleUpdateError = error; }
+ok("侧栏保存使用旧笔记时拒绝覆盖新内容", staleUpdateError instanceof AnnotationStorageError && (await readAnnotations())[0].note === "更新后的想法");
 ok("删除只删除目标标注", await deleteAnnotation(second.id) && (await readAnnotations()).length === 1);
+ok("删除会保留可恢复副本", (await readAnnotationTrash()).length === 1 && (await readAnnotationTrash())[0].annotation.id === second.id);
+ok("回收站恢复不会覆盖现有标注", (await restoreAnnotationFromTrash(second.id))?.id === second.id && (await readAnnotations()).length === 2 && (await readAnnotationTrash()).length === 0);
+
+// The second write (main document) can fail after the trash copy succeeds.
+// The implementation must roll the trash copy back and leave the annotation.
+state.failOnAttempt = state.writeAttempts + 2;
+let secondWriteError = null;
+try { await deleteAnnotation(second.id); } catch (error) { secondWriteError = error; }
+state.failOnAttempt = null;
+ok("主数据第二次写入失败时删除整体回滚", String(secondWriteError).includes("模拟写入失败") && (await readAnnotations()).length === 2 && (await readAnnotationTrash()).length === 0);
 
 state.content = "{bad json";
 const writesBeforeCorrupt = state.writes.length;
@@ -333,6 +362,7 @@ ok('选区问答捕获跨节点原文与标题路径', aiLaunches[0]?.source.quo
 ok('打开问答不会自动写入标注', state.writes.length === writesBeforeAsk);
 await render({ path: '/ai.md', html: aiHtml, focusSource: aiLaunches[0].source, onReadingAi: launchAi });
 ok('AI 出处可重新定位到选区', dom.window.getSelection()?.toString() === aiLaunches[0].source.quote);
+ok('出处定位使用中性提示，不把搜索或笔记跳转说成 AI 发送', host.textContent.includes('已定位到原文中的对应摘录。') && !host.textContent.includes('发送时的摘录'));
 await render({ path: '/ai.md', html: '<p>原文已经被完全替换</p>', focusSource: aiLaunches[0].source });
 ok('原文变化时 AI 出处不错误定位', host.textContent.includes('无法可靠定位'));
 const understandingAnnotation = { ...sameAnnotation, id: 'ai-understanding', path: '/understanding.md', note: '这是我的原始理解' };

@@ -242,6 +242,20 @@ console.log("\n通道协议自检\n");
   ok("dry-run 不落盘",
     JSON.parse(readFileSync(join(HOME, "tags.json"), "utf8")).files[path].tags.join() === "工作");
 
+  // 🔴 回归：全无效标签（空串/非字符串）不能当成应用成功写入 tags:[]
+  {
+    const b = join(HOME, "b.txt");
+    const rEmpty = runTag("apply", JSON.stringify({ [b]: [""] }));
+    ok("🔴 全空串标签计入 skipped 而非 applied",
+      rEmpty.ok === false && rEmpty.applied?.length === 0 && rEmpty.skipped?.length === 1,
+      JSON.stringify(rEmpty));
+    const rNum = runTag("apply", JSON.stringify({ [b]: [123] }));
+    ok("🔴 非字符串标签同样被拒", rNum.ok === false && rNum.applied?.length === 0,
+      JSON.stringify(rNum));
+    ok("🔴 没有写入 tags:[] 的空条目",
+      !JSON.parse(readFileSync(join(HOME, "tags.json"), "utf8")).files[b]);
+  }
+
   // 🔴 回归：标签数量超上限只是**建议**，不该让 agent 以为写失败而重试。
   //    之前 warnings 非空就 exit 1 + ok:false，于是同一个 plan 被应用两遍。
   {
@@ -367,26 +381,24 @@ console.log("\n通道协议自检\n");
 // 假 App：只写回执，不写产物 —— 复现"中途写盘失败却仍回 ok"的形态。
 // 必须是独立进程：convert 是子进程，回执要由另一个进程写它才看得见。
 {
-  const APP_REQUEST = join(HOME, 'app-request.json');
-  const APP_RESULT = join(HOME, 'app-result.json');
   const src = join(HOME, 'phantom.pdf');
   writeFileSync(src, '%PDF-1.4 假的 PDF 头\n');
   const badOut = join(HOME, 'phantom-out.md');
   rmSync(badOut, { force: true });
-  rmSync(APP_RESULT, { force: true });
-  writeFileSync(APP_REQUEST, '{}');
 
   const fakeAppPath = join(HOME, 'phantom-app.mjs');
   writeFileSync(fakeAppPath, [
-    "import { readFileSync, writeFileSync } from 'node:fs';",
-    `const reqPath = ${JSON.stringify(APP_REQUEST)};`,
-    `const resPath = ${JSON.stringify(APP_RESULT)};`,
+    "import { readFileSync, writeFileSync, readdirSync } from 'node:fs';",
+    "import { join } from 'node:path';",
+    `const home = ${JSON.stringify(HOME)};`,
     "const timer = setInterval(() => {",
+    "  const name = readdirSync(home).find((entry) => /^app-request-[A-Za-z0-9-]+\\.json$/.test(entry));",
+    "  if (!name) return;",
     "  let req = null;",
-    "  try { req = JSON.parse(readFileSync(reqPath, 'utf8')); } catch { return; }",
-    "  if (!req?.op) return;",
+    "  try { req = JSON.parse(readFileSync(join(home, name), 'utf8')); } catch { return; }",
+    "  if (!req?.op || !req.id) return;",
     "  clearInterval(timer);",
-    "  writeFileSync(resPath, JSON.stringify({ at: req.at, ok: true, detail: null }, null, 2));",
+    "  writeFileSync(join(home, `app-result-${req.id}.json`), JSON.stringify({ id: req.id, at: req.at, ok: true, detail: null }, null, 2));",
     "  process.exit(0);",
     "}, 40);",
     "setTimeout(() => process.exit(0), 20000);",
@@ -491,6 +503,29 @@ console.log("\n通道协议自检\n");
     && goodPrune.json?.keep === 1, JSON.stringify(goodPrune.json));
 }
 
+// ── 16b. versions：restore 的读-改-写必须持数据文件锁 ──
+{
+  const target = join(HOME, 'sidebar.json');
+  writeFileSync(target, JSON.stringify({ v: 9 }));
+  const saved = runCliJson('versions.mjs', ['save']);
+  ok('restore 锁用例：快照已存', saved.json?.ok === true, saved.err.trim());
+
+  // 模拟另一个存活进程正持有数据文件锁（pid 存活、时间新鲜，不会被当陈旧锁回收）
+  const lockDir = join(HOME, '.sidebar.json.lock');
+  mkdirSync(lockDir, { recursive: true });
+  writeFileSync(join(lockDir, 'owner'),
+    JSON.stringify({ pid: process.pid, token: 'selftest', at: Date.now() }));
+  const blocked = runCli('versions.mjs', ['restore', saved.json.id]);
+  ok('🔴 锁被占时 restore 报错而不是直接覆盖',
+    blocked.code === 1 && /正被另一个进程修改/.test(blocked.err),
+    `code=${blocked.code} err=${blocked.err.trim()}`);
+  ok('🔴 锁被占时当前内容没被动', readFileSync(target, 'utf8') === JSON.stringify({ v: 9 }));
+  rmSync(lockDir, { recursive: true, force: true });
+
+  const free = runCliJson('versions.mjs', ['restore', saved.json.id]);
+  ok('锁释放后 restore 仍可用', free.code === 0 && free.json?.ok === true, free.err.trim());
+}
+
 // ── 14. 命令面：补上 versions ──
 // ── 15. --json 自描述可被机器解析 ──
 {
@@ -586,33 +621,34 @@ console.log("\n通道协议自检\n");
 
 // ── 18. 应用请求：超时作废 + 返回值而不是 exit ──
 {
-  const { submitAppRequest, APP_REQUEST, APP_RESULT } = await import('./channel.mjs');
+  const { submitAppRequest, APP_REQUEST_PREFIX } = await import('./channel.mjs');
+  const pendingRequests = () => readdirSync(HOME)
+    .filter((name) => name.startsWith(APP_REQUEST_PREFIX) && name.endsWith('.json'));
 
   // a) 超时后必须把请求作废，否则 App 下一次轮询会认领并执行一个被放弃的请求
-  rmSync(APP_RESULT, { force: true });
   let msg = '', code;
   try { await submitAppRequest({ op: 'goto', page: 2 }, { timeout: 300 }); }
   catch (e) { msg = e.message; code = e.code; }
   ok('app 请求超时报错而不是假装成功', /没在/.test(msg), `实际: ${msg}`);
   ok('超时退出码沿用 2（调用方不用改判）', code === 2);
-  ok('🔴 超时后 app-request.json 已作废', readFileSync(APP_REQUEST, 'utf8') === '{}');
+  ok('🔴 超时后按 id 的 app 请求已删除', pendingRequests().length === 0, pendingRequests().join(','));
 
   // b) 有回执时**返回**结果。若它 process.exit，下一行根本不会执行。
-  rmSync(APP_REQUEST, { force: true });
-  rmSync(APP_RESULT, { force: true });
   const stop = setInterval(() => {
+    const name = pendingRequests()[0];
+    if (!name) return;
     try {
-      const req = JSON.parse(readFileSync(APP_REQUEST, 'utf8'));
-      if (req?.at) {
-        clearInterval(stop);
-        writeFileSync(APP_RESULT, JSON.stringify({ at: req.at, ok: true, detail: '已翻页' }));
-      }
+      const req = JSON.parse(readFileSync(join(HOME, name), 'utf8'));
+      if (!req?.id) return;
+      clearInterval(stop);
+      writeFileSync(join(HOME, `app-result-${req.id}.json`), JSON.stringify({
+        id: req.id, at: req.at, ok: true, detail: '已翻页',
+      }));
     } catch { /* 还没写出来 */ }
   }, 10);
   const doc = await submitAppRequest({ op: 'goto', page: 7 }, { timeout: 5000 });
   ok('🔴 submitAppRequest 返回结果而不是 exit（所以能走到这一行）',
     doc?.ok === true && doc?.detail === '已翻页', JSON.stringify(doc));
-  rmSync(APP_RESULT, { force: true });
 }
 
 // ── 19. convert：CSV 引号字段必须正确解析 ──
@@ -965,6 +1001,8 @@ console.log("\n通道协议自检\n");
     controlResultPrefix: ch.CONTROL_RESULT_PREFIX,
     appRequest: base(ch.APP_REQUEST),
     appResult: base(ch.APP_RESULT),
+    appRequestPrefix: ch.APP_REQUEST_PREFIX,
+    appResultPrefix: ch.APP_RESULT_PREFIX,
   };
   for (const [key, actual] of Object.entries(expected)) {
     ok(`通道文件名 ${key} 与共享约定一致`, spec[key] === actual, `spec=${spec[key]} channel.mjs=${actual}`);

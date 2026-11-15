@@ -169,7 +169,10 @@
 .omi-thought-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 300px; color: var(--text-faint); text-align: center; }
 .omi-thought-empty-icon { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 13px; color: var(--accent); background: var(--accent-soft); border-radius: 50%; font-size: 24px; }
 .omi-thought-empty-icon svg { width: 25px; height: 25px; }
-.omi-thought-status { margin: 12px 30px 0; padding: 8px 10px; color: var(--accent); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 27%, var(--border)); border-radius: 7px; font-size: 11.5px; }
+.omi-thought-status { display: flex; align-items: center; gap: 9px; margin: 12px 30px 0; padding: 8px 10px; color: var(--accent); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 27%, var(--border)); border-radius: 7px; font-size: 11.5px; }
+.omi-thought-status span { flex: 1; min-width: 0; }
+.omi-thought-status button { border: 0; padding: 2px 5px; color: var(--accent); background: transparent; cursor: pointer; font-size: 11px; font-weight: 650; }
+.omi-thought-status button:hover { text-decoration: underline; }
 .omi-thought-empty strong { color: var(--text-dim); font-size: 14px; font-weight: 600; }
 .omi-thought-empty p { margin: 8px 0 0; font-size: 11.5px; }
 
@@ -181,6 +184,45 @@
   .omi-thought-file-filter { flex: 1; }
   .omi-thought-file-filter select { flex: 1; max-width: none; }
 }
+
+.omi-thought-select-mode {
+  align-self: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11px;
+  cursor: pointer;
+}
+.omi-thought-select-mode.is-on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+
+.omi-thought-batchbar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 22px;
+  border-bottom: 1px solid var(--border);
+  background: var(--accent-soft);
+  color: var(--text-dim);
+  font-size: 11px;
+}
+.omi-thought-batchbar button {
+  height: 25px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-raised);
+  color: var(--text-dim);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.omi-thought-batchbar button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.omi-thought-batchbar button.danger { color: var(--danger); }
+.omi-thought-batchbar button:disabled { opacity: .45; cursor: default; }
+.omi-thought-batchbar-spacer { flex: 1; }
+.omi-thought-item-topline input[type="checkbox"] { flex: 0 0 auto; }
 
 @media (prefers-reduced-motion: reduce) {
   .omi-thought-dialog { animation: none; }

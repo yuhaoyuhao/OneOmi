@@ -31,12 +31,11 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 
 export const COMMANDS = {
   see: {
-    summary: "看见一个文件的内容与版式（AI 读不了的格式靠它）",
+    summary: "查看文件在 OneOmi 里的界面状态（页码、控件、可选截图）",
     usage: "oneomi see <file> [--page N] [--png] [--out <dir>]",
     detail:
-      "默认输出结构与文字（便宜）；加 --png 才出真实渲染图（贵，一张上千 token）。" +
-      "需要 OneOmi 正在运行。输出里的 kind 决定怎么读：" +
-      "paged→pages[] · image→image{} · web→web{} · tree→tree{} · binary→hex[]。",
+      "返回 kind、页码、选区、可操作控件与 3D 状态；加 --png 才出真实渲染图（贵）。" +
+      "需要 OneOmi 正在运行。要正文/表格文字，用 oneomi convert --to md|txt|json|csv 导出。",
     script: "see.mjs",
     input: {
       type: "object",
@@ -412,7 +411,7 @@ async function main() {
     return;
   }
   if (sub === "--version" || sub === "-v") {
-    process.stdout.write("oneomi 1.9.0\n");
+    process.stdout.write("oneomi 1.9.9\n");
     return;
   }
 
@@ -429,8 +428,20 @@ async function main() {
   const code = await new Promise((res, rej) => {
     const argv = [join(HERE, cmd.script), ...(cmd.argv0 ? [cmd.argv0] : []), ...rest];
     const p = spawn(process.execPath, argv, { stdio: "inherit" });
-    p.on("error", rej);
-    p.on("exit", (c) => res(c ?? 1));
+    const forward = (signal) => { try { p.kill(signal); } catch {} };
+    const onInt = () => forward("SIGINT");
+    const onTerm = () => forward("SIGTERM");
+    const onHup = () => forward("SIGHUP");
+    process.on("SIGINT", onInt);
+    process.on("SIGTERM", onTerm);
+    process.on("SIGHUP", onHup);
+    const cleanup = () => {
+      process.off("SIGINT", onInt);
+      process.off("SIGTERM", onTerm);
+      process.off("SIGHUP", onHup);
+    };
+    p.on("error", (error) => { cleanup(); rej(error); });
+    p.on("exit", (c) => { cleanup(); res(c ?? 1); });
   });
   process.exit(code);
 }

@@ -18,7 +18,7 @@ use crate::paths;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const USER_PREFIX: &str = "chat-user-";
 pub const AGENT_PREFIX: &str = "chat-agent-";
@@ -29,6 +29,9 @@ pub const CONTROL_LOCK: &str = "agent-control.lock";
 pub const CONTROL_RESULT_PREFIX: &str = "agent-control-result-";
 pub const APP_REQUEST: &str = "app-request.json";
 pub const APP_RESULT: &str = "app-result.json";
+pub const APP_REQUEST_PREFIX: &str = "app-request-";
+pub const APP_RESULT_PREFIX: &str = "app-result-";
+const REQUEST_MAX_AGE_MS: u64 = 5 * 60 * 1000;
 pub const SIDEBAR_FILE: &str = "sidebar.json";
 pub const TAGS_FILE: &str = "tags.json";
 
@@ -171,6 +174,64 @@ pub fn is_agent_online() -> bool {
     }
 }
 
+/// 原子认领请求：先把请求文件 rename 到唯一 claim 名，再补回一个空请求。
+/// 两个 App 进程同时轮询时，`rename` 只有一个能成功，不会重复执行 click/convert。
+fn claim_json_request(path: &Path, recreate_empty: bool) -> Result<Option<Value>, String> {
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("读取请求失败：{error}")),
+    };
+    let value: Value = match serde_json::from_str(&raw) {
+        Ok(value) => value,
+        Err(_) => return Ok(None),
+    };
+    if value.as_object().map(|object| object.is_empty()).unwrap_or(true) {
+        return Ok(None);
+    }
+    let parent = path.parent().ok_or("请求文件没有父目录")?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let claim = parent.join(format!(".claim-{}-{stamp}.json", std::process::id()));
+    match fs::rename(path, &claim) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("认领请求失败：{error}")),
+    }
+    // 补回空请求，但绝不能覆盖 CLI 在 rename 之后刚写入的新请求。
+    if recreate_empty {
+        if let Ok(mut empty) = fs::OpenOptions::new().write(true).create_new(true).open(path) {
+            let _ = empty.write_all(b"{}");
+        }
+    }
+    // 以 rename 实际移走的内容为准：预读值可能已被另一进程认领，照搬会重复执行。
+    let claimed = fs::read_to_string(&claim)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .filter(|value| value.as_object().map(|object| !object.is_empty()).unwrap_or(false));
+    let _ = fs::remove_file(claim);
+    Ok(claimed)
+}
+
+fn request_is_fresh(value: &Value) -> bool {
+    let Some(at) = value.get("atUnix").and_then(Value::as_u64) else {
+        return true;
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0);
+    at <= now.saturating_add(60_000) && now.saturating_sub(at) <= REQUEST_MAX_AGE_MS
+}
+
+fn valid_request_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 96
+        && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
 /// 取控制通道的待处理请求（agent 写，app 读）。
 ///
 /// 🔴 **认领即清空** —— 这是必须的，不是可选的优化。
@@ -183,30 +244,17 @@ pub fn is_agent_online() -> bool {
 ///    agent 会超时（它有 15s 超时），不会看到"点了没反应又不敢重试"。
 pub fn take_control_request() -> Result<Option<Value>, String> {
     let path = paths::data_dir()?.join(CONTROL_REQUEST);
-    let raw = match fs::read_to_string(&path) {
-        Ok(r) => r,
-        Err(_) => return Ok(None),
+    let Some(value) = claim_json_request(&path, true)? else {
+        return Ok(None);
     };
-    let v: Value = match serde_json::from_str(&raw) {
-        Ok(v) => v,
-        Err(_) => return Ok(None),
-    };
-    // 空对象 = 已消费完
-    if v.as_object().map(|o| o.is_empty()).unwrap_or(true) {
+    if !request_is_fresh(&value) {
         return Ok(None);
     }
-    let id = v["id"].as_str().ok_or("控制请求缺 id")?.to_string();
-    if !id
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    {
+    let id = value["id"].as_str().ok_or("控制请求缺 id")?.to_string();
+    if !valid_request_id(&id) {
         return Err("非法请求 id".into());
     }
-
-    // 🔴 先认领再返回 —— 顺序反了就还是会被重复消费
-    crate::store::atomic_write(&path, b"{}")?;
-
-    Ok(Some(json!({ "request": v, "resultPath": format!("{CONTROL_RESULT_PREFIX}{id}.json") })))
+    Ok(Some(json!({ "request": value, "resultPath": format!("{CONTROL_RESULT_PREFIX}{id}.json") })))
 }
 
 /// 回写控制请求的结果。
@@ -262,25 +310,41 @@ fn control_result_path(data_dir: &std::path::Path, id: &str) -> Result<PathBuf, 
 /// 🔴 与控制通道同一个坑：**认领即清空**。
 ///    `convert` 会被重复执行并重复写盘；`goto` 会反复跳页。
 pub fn take_app_request() -> Result<Option<Value>, String> {
-    let path = paths::data_dir()?.join(APP_REQUEST);
-    let raw = match fs::read_to_string(&path) {
-        Ok(r) => r,
-        Err(_) => return Ok(None),
-    };
-    let v: Value = match serde_json::from_str(&raw) {
-        Ok(v) => v,
-        Err(_) => return Ok(None),
-    };
-    if v.as_object().map(|o| o.is_empty()).unwrap_or(true) {
-        return Ok(None);
+    let dir = paths::data_dir()?;
+    let mut candidates = fs::read_dir(&dir)
+        .map_err(|error| format!("读取应用请求目录失败：{error}"))?
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let name = name.to_str()?;
+            if !name.starts_with(APP_REQUEST_PREFIX) || !name.ends_with(".json") {
+                return None;
+            }
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            Some((modified, entry.path()))
+        })
+        .collect::<Vec<_>>();
+    candidates.sort_by(|left, right| right.0.cmp(&left.0));
+    for (_, path) in candidates {
+        if let Some(value) = claim_json_request(&path, false)? {
+            if request_is_fresh(&value) {
+                return Ok(Some(value));
+            }
+        }
     }
-    // 先认领，再返回
-    crate::store::atomic_write(&path, b"{}")?;
-    Ok(Some(v))
+    claim_json_request(&dir.join(APP_REQUEST), true)
 }
 
 pub fn reply_app(result: Value) -> Result<(), String> {
-    let path = paths::data_dir()?.join(APP_RESULT);
+    let dir = paths::data_dir()?;
+    let path = if let Some(id) = result.get("id").and_then(Value::as_str) {
+        if !valid_request_id(id) {
+            return Err(format!("非法请求 id：{id}"));
+        }
+        dir.join(format!("{APP_RESULT_PREFIX}{id}.json"))
+    } else {
+        dir.join(APP_RESULT)
+    };
     crate::store::atomic_write(
         &path,
         serde_json::to_string_pretty(&result)
@@ -379,6 +443,8 @@ mod tests {
             ("controlResultPrefix", CONTROL_RESULT_PREFIX),
             ("appRequest", APP_REQUEST),
             ("appResult", APP_RESULT),
+            ("appRequestPrefix", APP_REQUEST_PREFIX),
+            ("appResultPrefix", APP_RESULT_PREFIX),
         ];
         for (key, actual) in expected {
             assert_eq!(spec[key].as_str(), Some(actual), "agent-channel.json 的 {key} 与 agent.rs 不一致");
@@ -445,5 +511,120 @@ mod tests {
         }
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn scratch(label: &str) -> std::path::PathBuf {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "oneomi-agent-{label}-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// 认领必须原子地移走原文件：轮询方不能在「读到」和「清空」之间
+    /// 再次拿到同一个请求。
+    #[test]
+    fn claim_json_request_moves_the_source_so_polling_cannot_replay_it() {
+        let dir = scratch("claim");
+        let path = dir.join("app-request-abc.json");
+        std::fs::write(&path, r#"{"id":"abc","atUnix":1}"#).unwrap();
+
+        let first = claim_json_request(&path, false).unwrap().expect("第一次认领应成功");
+        assert_eq!(first["id"], "abc");
+        assert!(!path.exists(), "认领后原请求文件应被移走");
+        assert!(claim_json_request(&path, false).unwrap().is_none(), "第二次认领必须拿不到");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().flatten().count(), 0, "认领后不应残留临时文件");
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 控制请求要补回一个空文件，但只能用 create_new：
+    /// CLI 在 rename 之后写入的新请求不能被空文件覆盖。
+    #[test]
+    fn claim_json_request_recreates_control_request_without_overwriting_a_new_one() {
+        let dir = scratch("recreate");
+        let path = dir.join("agent-control-request.json");
+        std::fs::write(&path, r#"{"id":"old"}"#).unwrap();
+
+        assert_eq!(claim_json_request(&path, true).unwrap().unwrap()["id"], "old");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
+
+        std::fs::write(&path, r#"{"id":"new"}"#).unwrap();
+        assert_eq!(claim_json_request(&path, true).unwrap().unwrap()["id"], "new");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn request_freshness_accepts_recent_but_rejects_stale_and_far_future() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        assert!(request_is_fresh(&json!({ "id": "legacy-without-timestamp" })));
+        assert!(request_is_fresh(&json!({ "atUnix": now.saturating_sub(1_000) })));
+        assert!(!request_is_fresh(&json!({ "atUnix": now.saturating_sub(REQUEST_MAX_AGE_MS + 1_000) })));
+        assert!(!request_is_fresh(&json!({ "atUnix": now + 120_000 })));
+    }
+
+    /// 两个认领者并发抢同一请求时，每个请求最多被交出一次。旧实现返回
+    /// rename 前预读的值：A 认领后补 {}，B rename 走 {} 却仍交出预读的旧请求。
+    #[test]
+    fn claim_json_request_never_hands_the_same_request_to_two_claimers() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex};
+        use std::thread;
+        use std::time::Duration;
+
+        let dir = scratch("claim-race");
+        let path = dir.join("app-request.json");
+        let returned: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+
+        let writer = {
+            let path = path.clone();
+            let stop = Arc::clone(&stop);
+            thread::spawn(move || {
+                let mut id = 0u64;
+                while !stop.load(Ordering::Relaxed) {
+                    let _ = std::fs::write(&path, format!(r#"{{"id":"r{id}","atUnix":1}}"#));
+                    id += 1;
+                }
+            })
+        };
+
+        let mut claimers = Vec::new();
+        for _ in 0..2 {
+            let path = path.clone();
+            let returned = Arc::clone(&returned);
+            let stop = Arc::clone(&stop);
+            claimers.push(thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    if let Ok(Some(value)) = claim_json_request(&path, true) {
+                        returned.lock().unwrap().push(value["id"].as_str().unwrap().to_string());
+                    }
+                }
+            }));
+        }
+
+        thread::sleep(Duration::from_millis(400));
+        stop.store(true, Ordering::Relaxed);
+        for claimer in claimers {
+            claimer.join().unwrap();
+        }
+        writer.join().unwrap();
+
+        let mut ids = returned.lock().unwrap().clone();
+        let total = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(total, ids.len(), "同一请求被认领了多次");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

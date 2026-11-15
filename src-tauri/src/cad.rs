@@ -137,6 +137,9 @@ pub fn to_gltf(path: &str, out_gltf: &str, deflection: f64, angle: f64) -> Resul
         4 => return Err("这个文件里没有可三角化的面（可能是纯线框或点云）".into()),
         5 => return Err("写 glTF 输出文件失败（磁盘满或缓存目录不可写）".into()),
         6 => return Err("OCCT 处理这个文件时内部出错（文件可能损坏）".into()),
+        7 => return Err(
+            "CAD 网格超过预览上限（500,000 面 / 3,000,000 顶点 / 5,000,000 三角）".into(),
+        ),
         _ => return Err(format!("CAD 转换失败（rc={rc}）")),
     }
     let bin = out_gltf.trim_end_matches(".gltf").to_string() + ".bin";
@@ -150,6 +153,95 @@ pub fn to_gltf(path: &str, out_gltf: &str, deflection: f64, angle: f64) -> Resul
 #[cfg(no_occt)]
 pub fn to_gltf(_path: &str, _out_gltf: &str, _deflection: f64, _angle: f64) -> Result<Value, String> {
     Err(unavailable_error())
+}
+
+const CAD_WORKER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// 在独立子进程中执行 OCCT，父进程可以超时后杀掉整棵调用。
+/// 子进程自己也带 watchdog，父进程崩溃时不会永久占着 CPU。
+pub fn run_isolated(mode: &str, path: &str, quality: &str) -> Result<Value, String> {
+    let exe = std::env::current_exe().map_err(|error| format!("定位 OneOmi 可执行文件失败：{error}"))?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let result_path = std::env::temp_dir().join(format!(
+        "oneomi-cad-{}-{stamp}.json",
+        std::process::id()
+    ));
+    let mut child = std::process::Command::new(exe)
+        .arg("--oneomi-cad-worker")
+        .arg(mode)
+        .arg(path)
+        .arg(quality)
+        .arg(&result_path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|error| format!("启动 CAD 转换进程失败：{error}"))?;
+    let deadline = std::time::Instant::now() + CAD_WORKER_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_file(&result_path);
+                return Err("CAD 转换超过 10 分钟，已中止".into());
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_file(&result_path);
+                return Err(format!("等待 CAD 转换进程失败：{error}"));
+            }
+        }
+    };
+    let raw = std::fs::read_to_string(&result_path).ok();
+    let _ = std::fs::remove_file(&result_path);
+    let raw = raw.ok_or_else(|| {
+        format!("CAD 转换进程未返回结果（退出码 {:?}）", status.code())
+    })?;
+    let result: Value = serde_json::from_str(&raw)
+        .map_err(|error| format!("CAD 转换结果不是有效 JSON：{error}"))?;
+    if result["ok"].as_bool() == Some(true) {
+        Ok(result.get("value").cloned().unwrap_or(Value::Null))
+    } else {
+        Err(result["error"].as_str().unwrap_or("CAD 转换失败").to_string())
+    }
+}
+
+pub fn maybe_run_worker(args: &[String]) -> Option<i32> {
+    if args.get(1).map(String::as_str) != Some("--oneomi-cad-worker") {
+        return None;
+    }
+    let mode = args.get(2)?.as_str();
+    let path = args.get(3)?.as_str();
+    let quality = args.get(4).map(String::as_str).unwrap_or("balanced");
+    let result_path = args.get(5)?.as_str();
+    std::thread::spawn(|| {
+        std::thread::sleep(CAD_WORKER_TIMEOUT);
+        std::process::exit(124);
+    });
+    let result = match mode {
+        "probe" => {
+            let (deflection, _) = quality_preset(quality);
+            probe(path, deflection)
+        }
+        "convert" => convert_cached(path, quality),
+        _ => Err(format!("未知 CAD worker 模式：{mode}")),
+    };
+    let payload = match result {
+        Ok(value) => json!({ "ok": true, "value": value }),
+        Err(error) => json!({ "ok": false, "error": error }),
+    };
+    let code = if payload["ok"].as_bool() == Some(true) { 0 } else { 1 };
+    let _ = std::fs::write(result_path, payload.to_string());
+    Some(code)
 }
 
 /// 三角化质量档位 —— 让用户选「快」还是「细」，而不是我替他猜。
@@ -180,6 +272,62 @@ pub fn convert_cached(_path: &str, _quality: &str) -> Result<Value, String> {
 /// 🔴 只用文件名做键时，不同目录下的同名 CAD 文件会互相顶替缓存；
 ///    只比 mtime 则认不出「换成了一个更旧的文件」。
 #[cfg(not(no_occt))]
+struct CacheLock {
+    dir: std::path::PathBuf,
+    token: String,
+}
+
+#[cfg(not(no_occt))]
+impl Drop for CacheLock {
+    fn drop(&mut self) {
+        let owner = std::fs::read_to_string(self.dir.join("owner")).unwrap_or_default();
+        if owner == self.token {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
+#[cfg(not(no_occt))]
+fn acquire_cache_lock(dir: &Path) -> Result<CacheLock, String> {
+    let token = format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0)
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        match std::fs::create_dir(dir) {
+            Ok(()) => {
+                if let Err(error) = std::fs::write(dir.join("owner"), &token) {
+                    let _ = std::fs::remove_dir_all(dir);
+                    return Err(format!("写 CAD 缓存锁失败：{error}"));
+                }
+                return Ok(CacheLock { dir: dir.to_path_buf(), token });
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let stale = std::fs::metadata(dir)
+                    .ok()
+                    .and_then(|metadata| metadata.modified().ok())
+                    .and_then(|modified| modified.elapsed().ok())
+                    .is_some_and(|age| age > std::time::Duration::from_secs(30 * 60));
+                if stale {
+                    let _ = std::fs::remove_dir_all(dir);
+                    continue;
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err("CAD 缓存正被另一个 OneOmi 进程写入，请稍后重试".into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(80));
+            }
+            Err(error) => return Err(format!("创建 CAD 缓存锁失败：{error}")),
+        }
+    }
+}
+
+#[cfg(not(no_occt))]
 fn convert_cached_in(dir: &Path, path: &str, quality: &str) -> Result<Value, String> {
     // 两个同源转换同时未命中时会一起删戳记、一起写同一个 .gltf/.bin，
     // 先返回的一方可能让前端读到半文件。转换很重但很少并发，用一把
@@ -209,6 +357,8 @@ fn convert_cached_in(dir: &Path, path: &str, quality: &str) -> Result<Value, Str
     let out = dir.join(format!("{name}.gltf"));
     let bin = dir.join(format!("{name}.bin"));
     let stamp_path = dir.join(format!("{name}.src"));
+    let lock_path = dir.join(format!(".{name}.lock"));
+    let _cache_lock = acquire_cache_lock(&lock_path)?;
 
     // 缓存命中就直接复用 —— 同一个文件反复打开不该每次都重新三角化
     let fresh = std::fs::read_to_string(&stamp_path).ok().as_deref() == Some(stamp.as_str());
@@ -224,12 +374,30 @@ fn convert_cached_in(dir: &Path, path: &str, quality: &str) -> Result<Value, Str
 
     // 戳记最后写：转换中途失败时旧戳记已删，下次不会把半成品当命中
     let _ = std::fs::remove_file(&stamp_path);
-    let r = to_gltf(path, &out.to_string_lossy(), deflection, angle)?;
-    let _ = std::fs::write(&stamp_path, &stamp);
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let staged_gltf = dir.join(format!(".{name}-{}-{unique}.gltf", std::process::id()));
+    let staged_bin = dir.join(format!(".{name}-{}-{unique}.bin", std::process::id()));
+    let converted = to_gltf(path, &staged_gltf.to_string_lossy(), deflection, angle);
+    if let Err(error) = converted {
+        let _ = std::fs::remove_file(&staged_gltf);
+        let _ = std::fs::remove_file(&staged_bin);
+        return Err(error);
+    }
+    if let Err(error) = std::fs::rename(&staged_bin, &bin)
+        .and_then(|_| std::fs::rename(&staged_gltf, &out))
+    {
+        let _ = std::fs::remove_file(&staged_gltf);
+        let _ = std::fs::remove_file(&staged_bin);
+        return Err(format!("发布 CAD 缓存失败：{error}"));
+    }
+    crate::store::atomic_write(&stamp_path, stamp.as_bytes())?;
     let info = probe(path, deflection)?;
     Ok(json!({
         "gltf": out.to_string_lossy(),
-        "bin": r["bin"],
+        "bin": bin.to_string_lossy(),
         "cached": false,
         "info": info,
     }))

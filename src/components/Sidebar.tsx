@@ -37,6 +37,8 @@ interface Props {
   onOpenFolder?: (f: SidebarFolder) => void;
   /** 可选的首页/全部文件入口。 */
   onHome?: () => void;
+  onSearchGlobal?: () => void;
+  onPickFile?: () => void;
   /**
    * 可选的共享写入通道：由 App 提供，与 App 自己写 sidebar.json 的路径共用
    * 一条串行队列。缺省时 Sidebar 用自己的队列（单组件内仍然串行）。
@@ -164,6 +166,8 @@ export function Sidebar({
   onTagFile,
   onOpenFolder,
   onHome,
+  onSearchGlobal,
+  onPickFile,
   commitSidebar,
   onResumeFile,
 }: Props) {
@@ -172,19 +176,10 @@ export function Sidebar({
   const [newFolder, setNewFolder] = useState<string | null>(null);
   const [confirmClearRecent, setConfirmClearRecent] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
   const searchRef = useRef<HTMLInputElement>(null);
   const sidebarQueue = useRef<Promise<void>>(Promise.resolve());
-
-  useEffect(() => {
-    const keydown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        searchRef.current?.focus();
-      }
-    };
-    window.addEventListener("keydown", keydown);
-    return () => window.removeEventListener("keydown", keydown);
-  }, []);
 
   /**
    * 所有侧栏写入串行化，并在写入前重新读取后端状态。
@@ -317,6 +312,43 @@ export function Sidebar({
     });
   };
 
+  const batchSetPinned = (pinned: boolean) => {
+    const paths = Array.from(selectedPaths);
+    if (paths.length === 0) return;
+    mutateSidebar((latest) => {
+      const set = new Set(latest.pinned ?? []);
+      for (const path of paths) {
+        if (pinned) set.add(path);
+        else set.delete(path);
+      }
+      return { ...latest, pinned: Array.from(set) };
+    });
+    setSelectedPaths(new Set());
+  };
+
+  const batchRemoveRecent = () => {
+    const paths = selectedPaths;
+    if (paths.size === 0) return;
+    mutateSidebar((latest) => ({ ...latest, recent: latest.recent.filter((path) => !paths.has(path)) }));
+    setSelectedPaths(new Set());
+  };
+
+  const batchAssignTags = (tag: string) => {
+    const paths = Array.from(selectedPaths);
+    if (!tag || paths.length === 0) return;
+    assignTags(paths, tag);
+    setSelectedPaths(new Set());
+  };
+
+  const togglePathSelected = (path: string) => {
+    setSelectedPaths((current) => {
+      const next = new Set(current);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  };
+
   const removeTag = (path: string, tag: string) => {
     mutateTags((latest) => {
       const previous = latest.files[path];
@@ -372,6 +404,9 @@ export function Sidebar({
         isRecentFile={(path) => recentPaths.has(path)}
         onToggleFilePin={toggleFilePin}
         onRemoveRecent={removeRecent}
+        selectMode={selectMode}
+        selectedPaths={selectedPaths}
+        onToggleSelected={togglePathSelected}
       />
     );
   };
@@ -399,6 +434,9 @@ export function Sidebar({
             onClick={() => setTab("tags")}
           >标签</button>
         </div>
+        {tab === "files" && (
+          <button type="button" className={`omi-select-toggle${selectMode ? " is-on" : ""}`} onClick={() => { setSelectMode((value) => !value); setSelectedPaths(new Set()); }}>{selectMode ? "完成" : "多选"}</button>
+        )}
       </div>
 
       <div className="omi-search-wrap">
@@ -408,13 +446,32 @@ export function Sidebar({
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => { if (event.key === "Escape") setQuery(""); }}
-          placeholder="搜索文件、标签"
+          placeholder="筛选文件、标签"
           aria-label="搜索文件和标签"
         />
         {query ? (
           <button type="button" className="omi-search-clear" onClick={() => setQuery("")} aria-label="清除搜索">×</button>
+        ) : onSearchGlobal ? (
+          <button type="button" className="omi-search-global" onClick={onSearchGlobal} title="搜索文件、笔记、知识库与操作">⌘K</button>
         ) : <kbd>⌘K</kbd>}
       </div>
+
+      {selectMode && tab === "files" && (
+        <div className="omi-batch-bar" role="toolbar" aria-label="文件批量操作">
+          <span>{selectedPaths.size > 0 ? `已选 ${selectedPaths.size} 个` : "勾选文件后操作"}</span>
+          <div className="omi-batch-actions">
+            <button type="button" disabled={selectedPaths.size === 0} onClick={() => batchSetPinned(true)}>置顶</button>
+            <button type="button" disabled={selectedPaths.size === 0} onClick={() => batchSetPinned(false)}>取消置顶</button>
+            <button type="button" disabled={selectedPaths.size === 0} onClick={batchRemoveRecent}>移出最近</button>
+            {tags.tags.length > 0 && (
+              <select defaultValue="" disabled={selectedPaths.size === 0} onChange={(event) => { batchAssignTags(event.target.value); event.currentTarget.value = ""; }} aria-label="批量添加标签">
+                <option value="">加标签…</option>
+                {tags.tags.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
+              </select>
+            )}
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="omi-error" role="alert">
@@ -459,7 +516,7 @@ export function Sidebar({
                 </div>
               )}
               {visibleRecent.length === 0 ? (
-                <EmptyRow text={search ? "没有匹配的最近文件" : "还没有打开过文件"} />
+                <EmptyRow text={search ? "没有匹配的最近文件" : "还没有打开过文件"} actionLabel={!search && onPickFile ? "打开文件" : undefined} onAction={onPickFile} />
               ) : visibleRecent.slice(0, 60).map((path) => (
                 <FileRow
                   key={`recent:${path}`}
@@ -472,6 +529,9 @@ export function Sidebar({
                   onTag={onTagFile}
                   onTogglePin={toggleFilePin}
                   onRemoveRecent={removeRecent}
+                  selectMode={selectMode}
+                  selected={selectedPaths.has(path)}
+                  onToggleSelected={togglePathSelected}
                 />
               ))}
             </SidebarSection>
@@ -491,6 +551,9 @@ export function Sidebar({
                   onTag={onTagFile}
                   onTogglePin={toggleFilePin}
                   onRemoveRecent={recentPaths.has(path) ? removeRecent : undefined}
+                  selectMode={selectMode}
+                  selected={selectedPaths.has(path)}
+                  onToggleSelected={togglePathSelected}
                 />
               ))}
             </SidebarSection>
@@ -530,7 +593,7 @@ export function Sidebar({
                 </div>
               )}
               {regularFolders.length === 0 ? (
-                <EmptyRow text={search ? "没有匹配的分组" : "用 ＋ 创建一个分组"} />
+                <EmptyRow text={search ? "没有匹配的分组" : "用分组整理常用文件"} actionLabel={!search ? "新建分组" : undefined} onAction={() => setNewFolder("")} />
               ) : regularFolders.map(folderNode)}
             </SidebarSection>
           </>
@@ -588,8 +651,8 @@ function SidebarSection({
   );
 }
 
-function EmptyRow({ text }: { text: string }) {
-  return <div className="omi-empty-row">{text}</div>;
+function EmptyRow({ text, actionLabel, onAction }: { text: string; actionLabel?: string; onAction?: () => void }) {
+  return <div className="omi-empty-row"><span>{text}</span>{actionLabel && onAction && <button type="button" onClick={onAction}>{actionLabel}</button>}</div>;
 }
 
 interface FileRowProps {
@@ -603,6 +666,9 @@ interface FileRowProps {
   onTogglePin?: (path: string) => void;
   onRemoveRecent?: (path: string) => void;
   indented?: boolean;
+  selectMode?: boolean;
+  selected?: boolean;
+  onToggleSelected?: (path: string) => void;
 }
 
 function FileRow({
@@ -616,6 +682,9 @@ function FileRow({
   onTogglePin,
   onRemoveRecent,
   indented = false,
+  selectMode = false,
+  selected = false,
+  onToggleSelected,
 }: FileRowProps) {
   const [dragging, setDragging] = useState(false);
   const name = basename(path);
@@ -623,8 +692,8 @@ function FileRow({
   const shortTags = tags.slice(0, 2);
   return (
     <div
-      className={`omi-file-row${current === path ? " is-active" : ""}${dragging ? " is-dragging" : ""}${indented ? " is-indented" : ""}`}
-      onClick={() => onSelect(path)}
+      className={`omi-file-row${current === path ? " is-active" : ""}${dragging ? " is-dragging" : ""}${indented ? " is-indented" : ""}${selected ? " is-selected" : ""}`}
+      onClick={() => selectMode ? onToggleSelected?.(path) : onSelect(path)}
       onContextMenu={(event) => {
         event.preventDefault();
         onTag?.(path);
@@ -639,6 +708,7 @@ function FileRow({
       onDragEnd={() => setDragging(false)}
       title={path}
     >
+      {selectMode && <input type="checkbox" className="omi-file-select" checked={selected} onChange={() => onToggleSelected?.(path)} onClick={(event) => event.stopPropagation()} aria-label={`选择 ${name}`} />}
       <span className="omi-file-icon" aria-hidden="true">{extIcon(ext)}</span>
       <span className="omi-file-main">
         <span className="omi-file-name">{name}</span>
@@ -649,7 +719,7 @@ function FileRow({
           </span>
         )}
       </span>
-      <span className="omi-file-actions">
+      {!selectMode && <span className="omi-file-actions">
         {onTogglePin && (
           <button
             type="button"
@@ -668,7 +738,7 @@ function FileRow({
             aria-label="从最近移除"
           >×</button>
         )}
-      </span>
+      </span>}
     </div>
   );
 }
@@ -689,6 +759,9 @@ interface FolderNodeProps {
   isRecentFile: (path: string) => boolean;
   onToggleFilePin: (path: string) => void;
   onRemoveRecent: (path: string) => void;
+  selectMode: boolean;
+  selectedPaths: Set<string>;
+  onToggleSelected: (path: string) => void;
 }
 
 function FolderNode({
@@ -707,6 +780,9 @@ function FolderNode({
   isRecentFile,
   onToggleFilePin,
   onRemoveRecent,
+  selectMode,
+  selectedPaths,
+  onToggleSelected,
 }: FolderNodeProps) {
   const [open, setOpen] = useState(folder.pinned ?? false);
   const [renaming, setRenaming] = useState(false);
@@ -851,6 +927,9 @@ function FolderNode({
               onTogglePin={onToggleFilePin}
               onRemoveRecent={onRemoveRecent}
               indented
+              selectMode={selectMode}
+              selected={selectedPaths.has(path)}
+              onToggleSelected={onToggleSelected}
             />
           ))}
         </div>

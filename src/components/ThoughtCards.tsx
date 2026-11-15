@@ -3,6 +3,8 @@ import { confirm as confirmDialog, save as saveDialog } from "@tauri-apps/plugin
 import { api } from "../lib/api";
 import {
   deleteAnnotation,
+  readAnnotationTrash,
+  restoreAnnotationFromTrash,
   readAnnotations,
   updateAnnotation,
   type Annotation,
@@ -13,7 +15,9 @@ import type { ReadingAiLaunch, ReadingAnalysis } from "../lib/readingAiTypes";
 import { readKnowledgeChecks, subscribeKnowledgeChecks, type KnowledgeCheckRecord } from "../lib/knowledgeChecks";
 import {
   deleteCheckRevision,
+  readCheckRevisionTrash,
   readCheckRevisions,
+  restoreCheckRevisionFromTrash,
   setCheckRevisionCard,
   subscribeCheckRevisions,
   type KnowledgeCheckRevision,
@@ -30,9 +34,13 @@ export interface ThoughtCardsProps {
   /** Let the host protect native close/navigation while an async action is running. */
   onBusyChange?: (busy: boolean) => void;
   onReadingAi?: (launch: ReadingAiLaunch) => void;
+  initialQuery?: string;
+  initialTab?: ViewTab;
+  initialFileFilter?: string;
 }
 
-type ViewTab = "cards" | "all" | "checks";
+type ViewTab = "cards" | "all" | "checks" | "trash";
+type UndoEntry = { kind: "annotation" | "revision"; id: string };
 
 function basename(path: string): string {
   return path.split(/[\\/]/).pop() || path;
@@ -53,6 +61,25 @@ function errorMessage(error: unknown): string {
   return String((error as { message?: string })?.message ?? error);
 }
 
+function readDraftBackup(id: string): string {
+  try {
+    return globalThis.localStorage?.getItem(`oneomi.note-draft.${id}`) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writeDraftBackup(id: string, value: string) {
+  try {
+    const store = globalThis.localStorage;
+    if (!store) return;
+    if (value.trim()) store.setItem(`oneomi.note-draft.${id}`, value);
+    else store.removeItem(`oneomi.note-draft.${id}`);
+  } catch {
+    // A local draft backup is best-effort; saving the note remains explicit.
+  }
+}
+
 function checkUnderstanding(record: KnowledgeCheckRecord): string {
   return record.originalUnderstanding ?? record.task.understanding;
 }
@@ -66,7 +93,7 @@ function CardIcon({ className }: { className?: string }) {
   );
 }
 
-export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDraftChange, onBusyChange, onReadingAi }: ThoughtCardsProps) {
+export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDraftChange, onBusyChange, onReadingAi, initialQuery = "", initialTab = "cards", initialFileFilter = "all" }: ThoughtCardsProps) {
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -74,15 +101,21 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
   const [analyses, setAnalyses] = useState<ReadingAnalysis[]>([]);
   const [knowledgeChecks, setKnowledgeChecks] = useState<KnowledgeCheckRecord[]>([]);
   const [revisions, setRevisions] = useState<KnowledgeCheckRevision[]>([]);
+  const [annotationTrash, setAnnotationTrash] = useState<Awaited<ReturnType<typeof readAnnotationTrash>>>([]);
+  const [revisionTrash, setRevisionTrash] = useState<Awaited<ReturnType<typeof readCheckRevisionTrash>>>([]);
   const [exportsAbsolutePaths, setExportsAbsolutePaths] = useState(false);
-  const [query, setQuery] = useState("");
-  const [tab, setTab] = useState<ViewTab>("cards");
-  const [fileFilter, setFileFilter] = useState("all");
+  const [query, setQuery] = useState(initialQuery);
+  const [tab, setTab] = useState<ViewTab>(initialTab);
+  const [fileFilter, setFileFilter] = useState(initialFileFilter);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftNote, setDraftNote] = useState("");
   const [savingId, setSavingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [undoEntry, setUndoEntry] = useState<UndoEntry | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const dialogRef = useRef<HTMLElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const deleteLockRef = useRef<string | null>(null);
@@ -101,7 +134,20 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
     }
   }, []);
 
-  useEffect(() => { void reload(); }, [reload]);
+  const reloadTrash = useCallback(async () => {
+    try {
+      const [nextAnnotations, nextRevisions] = await Promise.all([readAnnotationTrash(), readCheckRevisionTrash()]);
+      setAnnotationTrash(nextAnnotations);
+      setRevisionTrash(nextRevisions);
+    } catch (reason) {
+      setError(`读取回收站失败：${errorMessage(reason)}`);
+    }
+  }, []);
+
+  useEffect(() => { void reload(); void reloadTrash(); }, [reload, reloadTrash]);
+  useEffect(() => { setTab(initialTab); }, [initialTab]);
+  useEffect(() => { setFileFilter(initialFileFilter); }, [initialFileFilter]);
+  useEffect(() => { setQuery(initialQuery); }, [initialQuery]);
   useEffect(() => {
     if (!onReadingAi) return;
     let dead = false;
@@ -178,7 +224,7 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
 
   const activeDraft = editingId ? annotations.find((item) => item.id === editingId) ?? null : null;
   const draftDirty = Boolean(activeDraft && draftNote !== activeDraft.note);
-  const busy = savingId !== null || deletingId !== null || exporting;
+  const busy = savingId !== null || deletingId !== null || restoringId !== null || exporting;
 
   useEffect(() => {
     onDraftChange?.(draftDirty);
@@ -196,16 +242,19 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
 
   const confirmDiscardDraft = useCallback(async (): Promise<boolean> => {
     if (!draftDirty) return true;
-    return confirmDialog("当前想法尚未保存，确定丢弃草稿吗？", {
+    return confirmDialog("当前想法尚未保存，确定放弃修改吗？", {
       title: "丢弃未保存想法",
       kind: "warning",
+      okLabel: "放弃修改",
+      cancelLabel: "继续编辑",
     });
   }, [draftDirty]);
 
   const clearDraft = useCallback(() => {
+    if (editingId) writeDraftBackup(editingId, "");
     setEditingId(null);
     setDraftNote("");
-  }, []);
+  }, [editingId]);
 
   const requestClose = useCallback(async () => {
     if (busy) {
@@ -280,8 +329,10 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
     if (editingId && editingId !== annotation.id && !(await confirmDiscardDraft())) return;
     if (editingId && editingId !== annotation.id && draftDirty) clearDraft();
     setError(null);
+    const recovery = readDraftBackup(annotation.id);
     setEditingId(annotation.id);
-    setDraftNote(annotation.note);
+    setDraftNote(recovery || annotation.note);
+    if (recovery && recovery !== annotation.note) setStatus("已恢复上次自动保存的想法草稿。");
   }, [busy, clearDraft, confirmDiscardDraft, draftDirty, editingId]);
 
   const cancelEdit = useCallback(async () => {
@@ -336,7 +387,7 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
     try {
       confirmed = await confirmDialog(
         `确定删除这条${annotation.isCard ? "思考卡片" : "标注"}吗？原文件内容不会被删除。`,
-        { title: "删除标注", kind: "warning" },
+        { title: "删除标注", kind: "warning", okLabel: "删除笔记", cancelLabel: "取消" },
       );
     } catch (reason) {
       setError(`删除失败：${errorMessage(reason)}`);
@@ -355,6 +406,9 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
       const deleted = await deleteAnnotation(annotation.id);
       if (!deleted) throw new Error("标注已不存在");
       setAnnotations((current) => current.filter((item) => item.id !== annotation.id));
+      await reloadTrash();
+      setUndoEntry({ kind: "annotation", id: annotation.id });
+      setStatus("已移入回收站。");
       if (editingId === annotation.id) {
         clearDraft();
       }
@@ -364,7 +418,7 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
       deleteLockRef.current = null;
       setDeletingId(null);
     }
-  }, [busy, clearDraft, editingId]);
+  }, [busy, clearDraft, editingId, reloadTrash]);
 
   const exportVisible = useCallback(async () => {
     const revisionItems = tab === "cards" ? visibleRevisionCards : visibleRevisions;
@@ -400,8 +454,161 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
     }
   }, [busy, exportsAbsolutePaths, tab, understandingByAnnotationId, visibleChecks, visibleItems, visibleRevisions, visibleRevisionCards, revisions]);
 
-  const hasContent = annotations.length > 0 || knowledgeChecks.length > 0 || revisions.length > 0;
-  const hasMatch = tab === "checks" ? visibleChecks.length > 0 : tab === "all" ? visibleItems.length > 0 || visibleRevisions.length > 0 : visibleItems.length > 0 || visibleRevisionCards.length > 0;
+  const selectableKeys = tab === "checks" ? [] : [
+    ...visibleItems.map((item) => `a:${item.id}`),
+    ...(tab === "cards" ? visibleRevisionCards : visibleRevisions).map((item) => `r:${item.id}`),
+  ];
+  const selectedAnnotations = visibleItems.filter((item) => selected.has(`a:${item.id}`));
+  const selectedRevisions = (tab === "cards" ? visibleRevisionCards : visibleRevisions)
+    .filter((item) => selected.has(`r:${item.id}`));
+
+  // 切换页签、搜索词或文件过滤后，清掉旧选择；否则批量操作的计数与实际
+  // 可见条目会对不上，批量删除还会漏掉当前不可见的选中项。
+  useEffect(() => {
+    setSelected(new Set());
+  }, [fileFilter, query, tab]);
+
+  const toggleSelected = (key: string) => {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const selectAllVisible = () => {
+    if (selectableKeys.length === 0) return;
+    setSelected((current) => {
+      const next = new Set(current);
+      if (selectableKeys.every((key) => next.has(key))) selectableKeys.forEach((key) => next.delete(key));
+      else selectableKeys.forEach((key) => next.add(key));
+      return next;
+    });
+  };
+
+  const exportSelected = async () => {
+    if (busy) return;
+    if (selectedAnnotations.length + selectedRevisions.length === 0) return;
+    setExporting(true);
+    setError(null);
+    try {
+      const selectedPath = await saveDialog({
+        title: "导出所选笔记",
+        defaultPath: "我的笔记.md",
+        filters: [{ name: "Markdown", extensions: ["md", "markdown"] }],
+      });
+      if (!selectedPath || typeof selectedPath !== "string") return;
+      const revisionByCheck = new Map<string, KnowledgeCheckRevision[]>();
+      selectedRevisions.forEach((revision) => {
+        const group = revisionByCheck.get(revision.checkId) ?? [];
+        group.push(revision);
+        revisionByCheck.set(revision.checkId, group);
+      });
+      const content = [
+        selectedAnnotations.length ? exportAnnotationsMarkdown(selectedAnnotations, { includeAbsolutePaths: exportsAbsolutePaths, understandingByAnnotationId }) : "",
+        selectedRevisions.length ? exportCheckRevisionsMarkdown(selectedRevisions, { includeAbsolutePaths: exportsAbsolutePaths }) : "",
+      ].filter(Boolean).join("\n\n---\n\n") || "# 我的笔记\n";
+      await api.saveTextFile(selectedPath, content, null, true);
+      setStatus(`已导出 ${selectedAnnotations.length + selectedRevisions.length} 条所选记录。`);
+      setSelected(new Set());
+      setSelectMode(false);
+    } catch (reason) {
+      setError(`导出所选失败：${errorMessage(reason)}`);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const deleteSelected = async () => {
+    if (busy) return;
+    const count = selectedAnnotations.length + selectedRevisions.length;
+    if (count === 0) return;
+    setDeletingId("batch");
+    let confirmed = false;
+    try {
+      confirmed = await confirmDialog(`删除所选的 ${count} 条笔记？原文件内容不会被删除。`, { title: "批量删除", kind: "warning", okLabel: "删除所选", cancelLabel: "取消" });
+    } catch (reason) {
+      setDeletingId(null);
+      setError(`批量删除失败：${errorMessage(reason)}`);
+      return;
+    }
+    if (!confirmed) {
+      setDeletingId(null);
+      return;
+    }
+    setError(null);
+    const deletedAnnotations = new Set<string>();
+    const deletedRevisions = new Set<string>();
+    try {
+      for (const annotation of selectedAnnotations) {
+        await deleteAnnotation(annotation.id);
+        deletedAnnotations.add(annotation.id);
+      }
+      for (const revision of selectedRevisions) {
+        await deleteCheckRevision(revision.id);
+        deletedRevisions.add(revision.id);
+      }
+      setStatus(`已移入回收站 ${deletedAnnotations.size + deletedRevisions.size} 条记录。`);
+    } catch (reason) {
+      setError(`批量删除失败：${errorMessage(reason)}。已删除的条目已从列表移除。`);
+    } finally {
+      // 中途失败也要把已经删掉的条目从界面移除，避免留下幽灵记录。
+      if (deletedAnnotations.size) setAnnotations((current) => current.filter((item) => !deletedAnnotations.has(item.id)));
+      if (deletedRevisions.size) setRevisions((current) => current.filter((item) => !deletedRevisions.has(item.id)));
+      if (deletedAnnotations.size || deletedRevisions.size) await reloadTrash();
+      setUndoEntry(null);
+      setSelected(new Set());
+      setSelectMode(false);
+      setDeletingId(null);
+    }
+  };
+
+  const restoreAnnotation = useCallback(async (id: string) => {
+    if (busy) return;
+    setRestoringId(id);
+    setError(null);
+    try {
+      const restored = await restoreAnnotationFromTrash(id);
+      if (!restored) throw new Error("回收站中找不到这条标注");
+      setAnnotations((current) => [...current.filter((item) => item.id !== restored.id), restored].sort((a, b) => b.updatedAt - a.updatedAt));
+      await reloadTrash();
+      setUndoEntry(null);
+      setStatus("标注已恢复。");
+    } catch (reason) {
+      setError(`恢复标注失败：${errorMessage(reason)}`);
+    } finally {
+      setRestoringId(null);
+    }
+  }, [busy, reloadTrash]);
+
+  const restoreRevision = useCallback(async (id: string) => {
+    if (busy) return;
+    setRestoringId(id);
+    setError(null);
+    try {
+      const restored = await restoreCheckRevisionFromTrash(id);
+      if (!restored) throw new Error("回收站中找不到这条修订");
+      setRevisions((current) => [...current.filter((item) => item.id !== restored.id), restored].sort((a, b) => b.createdAt - a.createdAt));
+      await reloadTrash();
+      setUndoEntry(null);
+      setStatus("理解修订已恢复。");
+    } catch (reason) {
+      setError(`恢复修订失败：${errorMessage(reason)}`);
+    } finally {
+      setRestoringId(null);
+    }
+  }, [busy, reloadTrash]);
+
+  const hasContent = annotations.length > 0 || knowledgeChecks.length > 0 || revisions.length > 0 || annotationTrash.length > 0 || revisionTrash.length > 0;
+  const trashCount = annotationTrash.length + revisionTrash.length;
+  const hasMatch = tab === "checks"
+    ? visibleChecks.length > 0
+    : tab === "trash"
+      ? trashCount > 0
+      : tab === "all"
+        ? visibleItems.length > 0 || visibleRevisions.length > 0
+        : visibleItems.length > 0 || visibleRevisionCards.length > 0;
 
   return (
     <div className="omi-thought-backdrop" role="presentation">
@@ -410,8 +617,8 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
           <div className="omi-thought-heading">
             <span className="omi-thought-mark"><CardIcon /></span>
             <div>
-              <h1>思考卡片</h1>
-              <p>把读过的内容，沉淀成自己的想法</p>
+              <h1>我的笔记</h1>
+              <p>标注、思考卡片、理解检查与修订，都收在这里</p>
             </div>
           </div>
           <div className="omi-thought-header-actions">
@@ -442,18 +649,32 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
             <button type="button" role="tab" aria-selected={tab === "cards"} className={tab === "cards" ? "is-active" : ""} onClick={() => setTab("cards")}>思考卡片 <span>{annotations.filter((item) => item.isCard).length + revisions.filter((item) => item.isCard).length}</span></button>
             <button type="button" role="tab" aria-selected={tab === "all"} className={tab === "all" ? "is-active" : ""} onClick={() => setTab("all")}>所有标注 <span>{annotations.length + revisions.length}</span></button>
             <button type="button" role="tab" aria-selected={tab === "checks"} className={tab === "checks" ? "is-active" : ""} onClick={() => setTab("checks")}>理解检查 <span>{knowledgeChecks.length}</span></button>
+            <button type="button" role="tab" aria-selected={tab === "trash"} className={tab === "trash" ? "is-active" : ""} onClick={() => setTab("trash")}>回收站 <span>{trashCount}</span></button>
           </div>
-          <label className="omi-thought-file-filter">
+          {tab !== "trash" && <label className="omi-thought-file-filter">
             <span>文件</span>
             <select aria-label="按文件筛选" value={fileFilter} onChange={(event) => setFileFilter(event.target.value)}>
               <option value="all">全部文件</option>
               {files.map((path) => <option key={path} value={path}>{basename(path)}</option>)}
             </select>
-          </label>
+          </label>}
+          {tab !== "checks" && tab !== "trash" && (
+            <button type="button" className={`omi-thought-select-mode${selectMode ? " is-on" : ""}`} onClick={() => { setSelectMode((value) => !value); setSelected(new Set()); }}>{selectMode ? "完成" : "多选"}</button>
+          )}
         </div>
 
+        {selectMode && tab !== "checks" && tab !== "trash" && (
+          <div className="omi-thought-batchbar" role="toolbar" aria-label="批量操作">
+            <span>{selected.size > 0 ? `已选 ${selected.size} 条` : `当前 ${selectableKeys.length} 条`}</span>
+            <button type="button" onClick={selectAllVisible}>{selectableKeys.length > 0 && selectableKeys.every((key) => selected.has(key)) ? "取消全选" : "全选当前"}</button>
+            <span className="omi-thought-batchbar-spacer" />
+            <button type="button" disabled={selected.size === 0 || exporting} onClick={() => void exportSelected()}>{exporting ? "导出中…" : "导出所选"}</button>
+            <button type="button" className="danger" disabled={selected.size === 0} onClick={() => void deleteSelected()}>删除所选</button>
+          </div>
+        )}
+
         {error && <div className="omi-thought-error" role="alert">{error}</div>}
-        {status && <div className="omi-thought-status" role="status">{status}</div>}
+        {status && <div className="omi-thought-status" role="status"><span>{status}</span>{undoEntry && <button type="button" onClick={() => void (undoEntry.kind === "annotation" ? restoreAnnotation(undoEntry.id) : restoreRevision(undoEntry.id))} disabled={busy}>撤销</button>}</div>}
 
         <main className="omi-thought-content" aria-live="polite">
           {loading ? (
@@ -462,6 +683,28 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
             <div className="omi-thought-empty"><span className="omi-thought-empty-icon"><CardIcon /></span><strong>还没有标注</strong><p>在文档正文里选中文字，就能留下划线和想法。</p></div>
           ) : !hasMatch ? (
             <div className="omi-thought-empty"><span className="omi-thought-empty-icon">⌕</span><strong>没有匹配结果</strong><p>试试换一个关键词，或清除文件筛选。</p></div>
+          ) : tab === "trash" ? (
+            <div className="omi-thought-list omi-trash-list">
+              {annotationTrash.map((entry) => {
+                const annotation = entry.annotation;
+                const restoring = restoringId === annotation.id;
+                return <article className="omi-thought-item omi-trash-item" key={`a:${annotation.id}`}>
+                  <div className="omi-thought-item-topline"><span className="omi-thought-kind">{annotation.isCard ? "思考卡片" : "划线标注"}</span><time>{displayDate(entry.deletedAt)} 删除</time></div>
+                  <blockquote>“{annotation.quote}”</blockquote>
+                  <p className="omi-thought-note">{annotation.note.trim() || "没有记录想法"}</p>
+                  <footer><span className="omi-thought-source" title={annotation.path}>{basename(annotation.path)}</span><div className="omi-thought-item-actions"><button type="button" onClick={() => void restoreAnnotation(annotation.id)} disabled={busy}>{restoring ? "恢复中…" : "恢复"}</button></div></footer>
+                </article>;
+              })}
+              {revisionTrash.map((entry) => {
+                const revision = entry.revision;
+                const restoring = restoringId === revision.id;
+                return <article className="omi-thought-item omi-trash-item is-card" key={`r:${revision.id}`}>
+                  <div className="omi-thought-item-topline"><span className="omi-thought-kind">理解修订</span><time>{displayDate(entry.deletedAt)} 删除</time></div>
+                  <p className="omi-thought-note">{revision.text}</p>
+                  <footer><span className="omi-thought-source" title={revision.source.path}>{basename(revision.source.path)}</span><div className="omi-thought-item-actions"><button type="button" onClick={() => void restoreRevision(revision.id)} disabled={busy}>{restoring ? "恢复中…" : "恢复"}</button></div></footer>
+                </article>;
+              })}
+            </div>
           ) : tab === "checks" ? (
             <div className="omi-thought-list omi-knowledge-history-list">
               {visibleChecks.map((item) => <article className="omi-thought-item omi-knowledge-history-item" key={item.id}>
@@ -484,6 +727,7 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
                 return (
                   <article className="omi-thought-item is-card omi-check-revision-card" key={revision.id}>
                     <div className="omi-thought-item-topline">
+                      {selectMode && <input type="checkbox" aria-label={`选择修订 ${revision.id}`} checked={selected.has(`r:${revision.id}`)} onChange={() => toggleSelected(`r:${revision.id}`)} />}
                       <span className="omi-thought-kind">修订卡片 · {revision.source.quote ? "选区检查" : "整篇检查"}</span>
                       <time>{displayDate(revision.createdAt)}</time>
                     </div>
@@ -493,19 +737,30 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
                     <p className="omi-thought-note">{revision.text}</p>
                     <footer>
                       <button type="button" className="omi-thought-source" onClick={() => void (async () => {
-                        const opened = onOpenReadingSource
-                          ? await onOpenReadingSource(revision.source, revision.sourceDocumentHash ? { focusExpectedHash: revision.sourceDocumentHash } : undefined)
-                          : await onOpenSource({
-                            id: revision.id, path: revision.source.path, quote: revision.source.quote,
-                            start: revision.source.start, end: revision.source.end, prefix: revision.source.prefix,
-                            suffix: revision.source.suffix, note: revision.text, isCard: true, color: "card",
-                            pdf: revision.source.pdf, createdAt: revision.createdAt, updatedAt: revision.createdAt,
-                          } as Annotation);
-                        if (!opened) setError("未能打开修订来源：文件可能已被移动或删除。");
+                        if (busy) {
+                          setError("当前操作尚未完成，请稍候再打开来源。");
+                          return;
+                        }
+                        const shouldClearDraft = draftDirty;
+                        if (!(await confirmDiscardDraft())) return;
+                        if (shouldClearDraft) clearDraft();
+                        try {
+                          const opened = onOpenReadingSource
+                            ? await onOpenReadingSource(revision.source, revision.sourceDocumentHash ? { focusExpectedHash: revision.sourceDocumentHash } : undefined)
+                            : await onOpenSource({
+                              id: revision.id, path: revision.source.path, quote: revision.source.quote,
+                              start: revision.source.start, end: revision.source.end, prefix: revision.source.prefix,
+                              suffix: revision.source.suffix, note: revision.text, isCard: true, color: "card",
+                              pdf: revision.source.pdf, createdAt: revision.createdAt, updatedAt: revision.createdAt,
+                            } as Annotation);
+                          if (!opened) setError("未能打开修订来源：文件可能已被移动或删除。");
+                        } catch (reason) {
+                          setError(`未能打开修订来源：${errorMessage(reason)}`);
+                        }
                       })()} disabled={busy} title={revision.source.path}>↗ {basename(revision.source.path)}{revision.source.pdf ? ` · 第 ${revision.source.pdf.page} 页` : ""}</button>
                       <div className="omi-thought-item-actions">
                         <button type="button" onClick={() => void (async () => {
-                          if (!(await confirmDialog("把这条修订移出卡片列表？修订内容仍会保留。", { title: "取消卡片", kind: "warning" }))) return;
+                          if (!(await confirmDialog("把这条修订移出卡片列表？修订内容仍会保留。", { title: "取消卡片", kind: "warning", okLabel: "移出卡片", cancelLabel: "取消" }))) return;
                           setSavingId(revision.id);
                           try {
                             const updated = await setCheckRevisionCard(revision.id, false);
@@ -514,10 +769,15 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
                           finally { setSavingId(null); }
                         })()} disabled={busy}>取消卡片</button>
                         <button type="button" className="danger" onClick={() => void (async () => {
-                          if (!(await confirmDialog("删除这条用户修订？原检查历史不受影响。", { title: "删除修订", kind: "warning" }))) return;
+                          if (!(await confirmDialog("删除这条用户修订？原检查历史不受影响。", { title: "删除修订", kind: "warning", okLabel: "删除修订", cancelLabel: "取消" }))) return;
                           setDeletingId(revision.id);
                           try {
-                            if (await deleteCheckRevision(revision.id)) setRevisions((current) => current.filter((item) => item.id !== revision.id));
+                            if (await deleteCheckRevision(revision.id)) {
+                              setRevisions((current) => current.filter((item) => item.id !== revision.id));
+                              await reloadTrash();
+                              setUndoEntry({ kind: "revision", id: revision.id });
+                              setStatus("已移入回收站。");
+                            }
                           } catch (reason) { setError(`删除修订失败：${errorMessage(reason)}`); }
                           finally { setDeletingId(null); }
                         })()} disabled={busy}>{deleting ? "删除中…" : "删除"}</button>
@@ -537,13 +797,14 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
                 return (
                   <article className={`omi-thought-item ${annotation.isCard ? "is-card" : "is-underline"}`} key={annotation.id} data-annotation-id={annotation.id}>
                     <div className="omi-thought-item-topline">
+                      {selectMode && <input type="checkbox" aria-label={`选择笔记 ${annotation.id}`} checked={selected.has(`a:${annotation.id}`)} onChange={() => toggleSelected(`a:${annotation.id}`)} />}
                       <span className="omi-thought-kind">{annotation.isCard ? "思考卡片" : "划线标注"}</span>
                       <time dateTime={new Date(annotation.updatedAt).toISOString()}>{displayDate(annotation.updatedAt)}</time>
                     </div>
                     <blockquote>“{annotation.quote}”</blockquote>
                     {editing ? (
                       <div className="omi-thought-editor">
-                        <textarea value={draftNote} onChange={(event) => setDraftNote(event.target.value)} aria-label="编辑想法" disabled={saving} autoFocus />
+                        <textarea value={draftNote} onChange={(event) => { setDraftNote(event.target.value); writeDraftBackup(annotation.id, event.target.value); }} aria-label="编辑想法" disabled={saving} autoFocus />
                         <div className="omi-thought-editor-actions">
                           <button type="button" onClick={() => void cancelEdit()} disabled={saving}>取消</button>
                           <button type="button" className="primary" onClick={() => void saveNote(annotation)} disabled={saving}>{saving ? "保存中…" : "保存想法"}</button>

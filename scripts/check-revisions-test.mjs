@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
 import vm from "node:vm";
 import ts from "typescript";
 
@@ -19,14 +20,25 @@ const ok = (name, condition, detail = "") => {
   }
 };
 
-const state = { content: null, exists: false, writes: [] };
+const state = { content: null, trashContent: null, exists: false, writes: [], writeAttempts: 0, failOnAttempt: null };
+const fingerprint = (content) => content === null ? "" : createHash("sha256").update(content).digest("hex");
 const fakeApi = {
-  readAppData: async () => ({ name: "knowledge-check-revisions.json", exists: state.exists, content: state.content }),
-  writeAppData: async (_name, content) => {
-    state.writes.push(content);
-    state.content = content;
-    state.exists = true;
-    return { name: "knowledge-check-revisions.json", bytes: content.length, fingerprint: "test", snapshot: null };
+  readAppData: async (name) => {
+    const isTrash = name === "knowledge-check-revisions-trash.json";
+    const content = isTrash ? state.trashContent : state.content;
+    return { name, exists: isTrash ? state.trashContent !== null : state.exists, content, fingerprint: content === null ? undefined : fingerprint(content) };
+  },
+  writeAppData: async (name, content, expectedFingerprint) => {
+    state.writeAttempts += 1;
+    if (state.failOnAttempt === state.writeAttempts) throw new Error("模拟写入失败");
+    const current = name === "knowledge-check-revisions-trash.json" ? state.trashContent : state.content;
+    if (expectedFingerprint !== undefined && expectedFingerprint !== null && expectedFingerprint !== fingerprint(current)) {
+      throw new Error("数据已被其他操作修改，请重新加载后重试");
+    }
+    state.writes.push({ name, content });
+    if (name === "knowledge-check-revisions-trash.json") state.trashContent = content;
+    else { state.content = content; state.exists = true; }
+    return { name, bytes: content.length, fingerprint: fingerprint(content), snapshot: null };
   },
 };
 
@@ -50,8 +62,10 @@ const {
   CheckRevisionStorageError,
   CHECK_REVISIONS_FILE,
   deleteCheckRevision,
+  readCheckRevisionTrash,
   readCheckRevisions,
   readCheckRevisionsForCheck,
+  restoreCheckRevisionFromTrash,
   saveCheckRevision,
   setCheckRevisionCard,
   subscribeCheckRevisions,
@@ -122,6 +136,14 @@ ok("revisions can be read by owning check", (await readCheckRevisionsForCheck("c
 const uncarded = await setCheckRevisionCard("rev-2", false);
 ok("card flag can be removed without changing the user text", uncarded?.isCard === false && uncarded.text === "整篇文章的修订。");
 ok("deleting a revision keeps its check record untouched", await deleteCheckRevision("rev-1") && (await readCheckRevisions()).length === 1);
+ok("deleting a revision keeps a recoverable copy", (await readCheckRevisionTrash()).length === 1 && (await readCheckRevisionTrash())[0].revision.id === "rev-1");
+ok("revision restore is idempotent and removes the trash entry", (await restoreCheckRevisionFromTrash("rev-1"))?.id === "rev-1" && (await readCheckRevisions()).length === 2 && (await readCheckRevisionTrash()).length === 0);
+
+state.failOnAttempt = state.writeAttempts + 2;
+let secondWriteError = null;
+try { await deleteCheckRevision("rev-1"); } catch (error) { secondWriteError = error; }
+state.failOnAttempt = null;
+ok("revision delete rolls back trash when main write fails", String(secondWriteError).includes("模拟写入失败") && (await readCheckRevisions()).length === 2 && (await readCheckRevisionTrash()).length === 0);
 
 const notifications = [];
 const unsubscribe = subscribeCheckRevisions((revisions) => {
@@ -136,7 +158,7 @@ const afterNotify = await saveCheckRevision({
   source: selectionSource,
 });
 unsubscribe();
-ok("successful write notifies subscribers even if one throws", afterNotify.id === "rev-3" && notifications.at(-1) === 2);
+ok("successful write notifies subscribers even if one throws", afterNotify.id === "rev-3" && notifications.at(-1) === 3);
 
 state.content = "{bad json";
 state.exists = true;

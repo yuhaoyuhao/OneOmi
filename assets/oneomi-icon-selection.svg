@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>OneOmi</title>
+  <desc>A graphite document with a jade selection crossing its right edge.</desc>
+  <defs>
+    <linearGradient id="edge" x1="24" y1="23" x2="205" y2="244" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#deded3"/><stop offset=".48" stop-color="#c3c9b9"/><stop offset="1" stop-color="#949f8f"/>
+    </linearGradient>
+    <linearGradient id="porcelain" x1="44" y1="22" x2="199" y2="240" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fffef7"/><stop offset=".52" stop-color="#f2f2e8"/><stop offset="1" stop-color="#d9e1d2"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="77" y1="66" x2="169" y2="193" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#374940"/><stop offset=".53" stop-color="#1d3028"/><stop offset="1" stop-color="#0c1b16"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="144" y1="61" x2="161" y2="103" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#a0b4a4"/><stop offset="1" stop-color="#627d6e"/>
+    </linearGradient>
+    <linearGradient id="jade" x1="118" y1="114" x2="201" y2="144" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#b7f6c9"/><stop offset=".5" stop-color="#69e2aa"/><stop offset="1" stop-color="#299f79"/>
+    </linearGradient>
+    <path id="body" d="M115 16h26c38 0 59 1 77 19s22 39 22 77v26c0 38-4 59-22 77s-39 19-77 19h-26c-38 0-59-1-77-19s-22-39-22-77v-26c0-38 4-59 22-77s39-19 77-19Z"/>
+    <path id="page" d="M77 64h63q5 0 9 4l30 30q4 4 4 9v12h-70a4 4 0 0 0-4 4v13a4 4 0 0 0 4 4h70v41a12 12 0 0 1-12 12H77a12 12 0 0 1-12-12V76a12 12 0 0 1 12-12Z"/>
+  </defs>
+  <use href="#body" transform="translate(0 6)" fill="#526855" opacity=".10"/>
+  <use href="#body" transform="translate(0 4)" fill="url(#edge)"/>
+  <use href="#body" fill="url(#porcelain)" stroke="#a4ada0" stroke-width=".75"/>
+  <path d="M38 35c18-18 39-18 77-18h26c38 0 59 0 77 18" fill="none" stroke="#fff" stroke-width="1.25" opacity=".86"/>
+  <use href="#page" transform="translate(0 3)" fill="#182a20" opacity=".18"/>
+  <use href="#page" fill="url(#ink)" stroke="#14291f" stroke-width=".85"/>
+  <path d="M141 64q4 0 8 4l30 30q3 3 4 7h-29a13 13 0 0 1-13-13Z" fill="url(#fold)"/>
+  <path d="M141 65v27a13 13 0 0 0 13 13h27" fill="none" stroke="#d6efdc" stroke-width=".75" opacity=".38"/>
+  <path d="M119 119h79q2 0 4 2l7 7q2 2 0 4l-7 6q-2 2-4 2h-79a4 4 0 0 1-4-4v-13a4 4 0 0 1 4-4Z" transform="translate(0 2)" fill="#0c4f3a" opacity=".22"/>
+  <path d="M119 119h79q2 0 4 2l7 7q2 2 0 4l-7 6q-2 2-4 2h-79a4 4 0 0 1-4-4v-13a4 4 0 0 1 4-4Z" fill="url(#jade)"/>
+  <path d="M119 120h79q2 0 3 2l5 5" fill="none" stroke="#daffe4" stroke-width="1.1" stroke-linecap="round" opacity=".72"/>
+</svg>

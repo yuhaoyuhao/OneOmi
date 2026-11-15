@@ -48,7 +48,10 @@ export interface NewAnnotation {
 }
 
 export const ANNOTATIONS_FILE = "annotations.json";
+export const ANNOTATION_TRASH_FILE = "annotations-trash.json";
 const FORMAT_VERSION = 1 as const;
+const TRASH_FORMAT_VERSION = 1 as const;
+const MAX_TRASH_ENTRIES = 500;
 export type AnnotationListener = (document: AnnotationDocument) => void;
 const annotationListeners = new Set<AnnotationListener>();
 
@@ -63,6 +66,18 @@ export class AnnotationStorageError extends Error {
 }
 
 const EMPTY_DOCUMENT: AnnotationDocument = { version: FORMAT_VERSION, annotations: [] };
+
+export interface AnnotationTrashEntry {
+  deletedAt: number;
+  annotation: Annotation;
+}
+
+interface AnnotationTrashDocument {
+  version: typeof TRASH_FORMAT_VERSION;
+  entries: AnnotationTrashEntry[];
+}
+
+const EMPTY_TRASH: AnnotationTrashDocument = { version: TRASH_FORMAT_VERSION, entries: [] };
 
 /**
  * Subscribe to successful annotation writes. Listeners are best-effort UI
@@ -195,12 +210,63 @@ function parseDocument(content: string | null | undefined): AnnotationDocument {
   return { version: FORMAT_VERSION, annotations };
 }
 
-async function readDocument(): Promise<AnnotationDocument> {
+function parseTrashDocument(content: string | null | undefined): AnnotationTrashDocument {
+  if (content === null || content === undefined || content.trim() === "") {
+    return { ...EMPTY_TRASH, entries: [] };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content) as unknown;
+  } catch {
+    throw new AnnotationStorageError(`${ANNOTATION_TRASH_FILE} 不是有效 JSON`);
+  }
+  if (!isRecord(parsed) || parsed.version !== TRASH_FORMAT_VERSION || !Array.isArray(parsed.entries)) {
+    throw new AnnotationStorageError(`${ANNOTATION_TRASH_FILE} 格式版本不受支持`);
+  }
+  if (parsed.entries.length > MAX_TRASH_ENTRIES) {
+    throw new AnnotationStorageError(`${ANNOTATION_TRASH_FILE} 记录数量超过上限`);
+  }
+  const ids = new Set<string>();
+  const entries = parsed.entries.map((value, index) => {
+    if (!isRecord(value) || !isFiniteInteger(value.deletedAt) || value.deletedAt <= 0) {
+      throw new AnnotationStorageError(`${ANNOTATION_TRASH_FILE}.entries[${index}] 时间戳无效`);
+    }
+    assertAnnotation(value.annotation, index);
+    const annotation = cloneAnnotation(value.annotation);
+    // Keep one recoverable copy per id. A duplicate would make the restore
+    // action ambiguous and would allow an old deletion to resurrect stale data.
+    if (ids.has(annotation.id)) throw new AnnotationStorageError(`${ANNOTATION_TRASH_FILE} id 重复`);
+    ids.add(annotation.id);
+    return { deletedAt: value.deletedAt, annotation };
+  });
+  entries.sort((left, right) => right.deletedAt - left.deletedAt);
+  return { version: TRASH_FORMAT_VERSION, entries };
+}
+
+interface StoredAnnotationDocument {
+  document: AnnotationDocument;
+  fingerprint: string;
+}
+
+async function readDocument(): Promise<StoredAnnotationDocument> {
   const result = await api.readAppData(ANNOTATIONS_FILE);
   if (result.exists && (!result.content || result.content.trim() === "")) {
     throw new AnnotationStorageError("annotations.json 存在但内容为空；为避免清空已有标注，已停止写入。请检查或删除该文件后重试。");
   }
-  return parseDocument(result.content);
+  return { document: parseDocument(result.content), fingerprint: result.fingerprint ?? "" };
+}
+
+interface StoredAnnotationTrashDocument {
+  document: AnnotationTrashDocument;
+  fingerprint: string;
+}
+
+async function readTrashDocument(): Promise<StoredAnnotationTrashDocument> {
+  const result = await api.readAppData(ANNOTATION_TRASH_FILE);
+  if (result.exists && (!result.content || result.content.trim() === "")) {
+    throw new AnnotationStorageError(`${ANNOTATION_TRASH_FILE} 存在但内容为空；为避免丢失可恢复标注，已停止写入。`);
+  }
+  return { document: parseTrashDocument(result.content), fingerprint: result.fingerprint ?? "" };
 }
 
 function randomId(): string {
@@ -260,28 +326,41 @@ function enqueue<T>(operation: () => Promise<T>): Promise<T> {
   return result;
 }
 
-async function writeDocument(document: AnnotationDocument): Promise<void> {
-  await api.writeAppData(ANNOTATIONS_FILE, JSON.stringify(document, null, 2));
+async function writeDocument(document: AnnotationDocument, expectedFingerprint: string): Promise<string> {
+  const result = await api.writeAppData(ANNOTATIONS_FILE, JSON.stringify(document, null, 2), expectedFingerprint);
   notifyAnnotations(document);
+  return result.fingerprint;
+}
+
+async function writeTrashDocument(document: AnnotationTrashDocument, expectedFingerprint: string): Promise<string> {
+  const result = await api.writeAppData(ANNOTATION_TRASH_FILE, JSON.stringify(document, null, 2), expectedFingerprint);
+  return result.fingerprint;
 }
 
 /** Read all annotations, optionally limited to one document path. */
 export async function readAnnotations(path?: string): Promise<Annotation[]> {
-  const document = await readDocument();
+  const document = (await readDocument()).document;
   const annotations = path === undefined ? document.annotations : document.annotations.filter((item) => item.path === path);
   return annotations.map(cloneAnnotation);
 }
 
 export async function readAnnotationDocument(): Promise<AnnotationDocument> {
-  const document = await readDocument();
+  const document = (await readDocument()).document;
   return { version: FORMAT_VERSION, annotations: document.annotations.map(cloneAnnotation) };
+}
+
+/** Return deleted annotations in newest-first order for the in-app recycle bin. */
+export async function readAnnotationTrash(): Promise<AnnotationTrashEntry[]> {
+  const document = (await readTrashDocument()).document;
+  return document.entries.map((entry) => ({ deletedAt: entry.deletedAt, annotation: cloneAnnotation(entry.annotation) }));
 }
 
 /** Add a new underline, note, or thinking card. */
 export function createAnnotation(input: NewAnnotation): Promise<Annotation> {
   return enqueue(async () => {
     validateNewAnnotation(input);
-    const document = await readDocument();
+    const stored = await readDocument();
+    const document = stored.document;
     const now = Date.now();
     const annotation: Annotation = {
       id: randomId(),
@@ -299,19 +378,26 @@ export function createAnnotation(input: NewAnnotation): Promise<Annotation> {
       updatedAt: now,
     };
     assertCompleteAnnotation(annotation);
-    await writeDocument({ version: FORMAT_VERSION, annotations: [...document.annotations, annotation] });
+    await writeDocument({ version: FORMAT_VERSION, annotations: [...document.annotations, annotation] }, stored.fingerprint);
     return cloneAnnotation(annotation);
   });
 }
 
 /** Update a note/card flag/color or re-anchor an annotation. */
-export function updateAnnotation(id: string, patch: AnnotationPatch): Promise<Annotation | null> {
+export function updateAnnotation(id: string, patch: AnnotationPatch, expectedNote?: string): Promise<Annotation | null> {
   return enqueue(async () => {
     if (!id) throw new AnnotationStorageError("标注 id 为空");
+    if (expectedNote !== undefined && typeof expectedNote !== "string") {
+      throw new AnnotationStorageError("expectedNote 类型错误");
+    }
     validatePatch(patch);
-    const document = await readDocument();
+    const stored = await readDocument();
+    const document = stored.document;
     const index = document.annotations.findIndex((item) => item.id === id);
     if (index < 0) return null;
+    if (expectedNote !== undefined && document.annotations[index].note !== expectedNote) {
+      throw new AnnotationStorageError("笔记已被其他窗口或进程修改，请重新读取后再保存");
+    }
     const next = {
       ...document.annotations[index],
       ...patch,
@@ -321,7 +407,7 @@ export function updateAnnotation(id: string, patch: AnnotationPatch): Promise<An
     assertCompleteAnnotation(next);
     const annotations = document.annotations.slice();
     annotations[index] = next;
-    await writeDocument({ version: FORMAT_VERSION, annotations });
+    await writeDocument({ version: FORMAT_VERSION, annotations }, stored.fingerprint);
     return cloneAnnotation(next);
   });
 }
@@ -330,11 +416,60 @@ export function updateAnnotation(id: string, patch: AnnotationPatch): Promise<An
 export function deleteAnnotation(id: string): Promise<boolean> {
   return enqueue(async () => {
     if (!id) throw new AnnotationStorageError("标注 id 为空");
-    const document = await readDocument();
+    const stored = await readDocument();
+    const document = stored.document;
+    const deleted = document.annotations.find((item) => item.id === id);
     const annotations = document.annotations.filter((item) => item.id !== id);
     if (annotations.length === document.annotations.length) return false;
-    await writeDocument({ version: FORMAT_VERSION, annotations });
+    const storedTrash = await readTrashDocument();
+    const trash = storedTrash.document;
+    const oldTrash = { version: TRASH_FORMAT_VERSION, entries: trash.entries.map((entry) => ({ deletedAt: entry.deletedAt, annotation: cloneAnnotation(entry.annotation) })) };
+    const oldTrashJson = JSON.stringify(oldTrash, null, 2);
+    const nextTrashEntries = trash.entries.filter((entry) => entry.annotation.id !== id);
+    if (nextTrashEntries.length >= MAX_TRASH_ENTRIES) {
+      throw new AnnotationStorageError(`标注回收站已达到 ${MAX_TRASH_ENTRIES} 条，请先恢复或导出后再删除`);
+    }
+    const entries = [
+      { deletedAt: Date.now(), annotation: cloneAnnotation(deleted!) },
+      ...nextTrashEntries,
+    ];
+    const nextTrashFingerprint = await writeTrashDocument({ version: TRASH_FORMAT_VERSION, entries }, storedTrash.fingerprint);
+    try {
+      await writeDocument({ version: FORMAT_VERSION, annotations }, stored.fingerprint);
+    } catch (error) {
+      try {
+        await writeTrashDocument(JSON.parse(oldTrashJson) as AnnotationTrashDocument, nextTrashFingerprint);
+      } catch (rollbackError) {
+        throw new AnnotationStorageError(`删除失败，且回收站回滚失败：${String(rollbackError)}；原错误：${String(error)}`);
+      }
+      throw error;
+    }
     return true;
+  });
+}
+
+/** Restore one annotation from the local recycle bin without overwriting newer data. */
+export function restoreAnnotationFromTrash(id: string): Promise<Annotation | null> {
+  return enqueue(async () => {
+    if (!id) throw new AnnotationStorageError("标注 id 为空");
+    const [stored, storedTrash] = await Promise.all([readDocument(), readTrashDocument()]);
+    const document = stored.document;
+    const trash = storedTrash.document;
+    const entry = trash.entries.find((item) => item.annotation.id === id);
+    if (!entry) return null;
+    const existing = document.annotations.find((item) => item.id === id);
+    if (existing && JSON.stringify(existing) !== JSON.stringify(entry.annotation)) {
+      throw new AnnotationStorageError("同一标注 id 已存在不同内容，拒绝覆盖");
+    }
+    const annotations = existing
+      ? document.annotations.slice()
+      : [...document.annotations, cloneAnnotation(entry.annotation)];
+    const entries = trash.entries.filter((item) => item.annotation.id !== id);
+    // The main document is written first. If the second write is interrupted,
+    // retrying restore is idempotent and will only clean the stale trash entry.
+    await writeDocument({ version: FORMAT_VERSION, annotations }, stored.fingerprint);
+    await writeTrashDocument({ version: TRASH_FORMAT_VERSION, entries }, storedTrash.fingerprint);
+    return cloneAnnotation(entry.annotation);
   });
 }
 

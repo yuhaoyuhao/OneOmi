@@ -6,8 +6,9 @@
   bottom: 0;
   display: flex;
   flex-direction: column;
-  width: min(440px, 100vw);
+  width: min(var(--reading-ai-width, 440px), 100vw);
   min-width: 320px;
+  max-width: min(760px, 100vw);
   color: var(--text);
   background: var(--bg-raised);
   border-left: 1px solid var(--border-strong);

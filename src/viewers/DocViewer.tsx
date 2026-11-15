@@ -4,7 +4,7 @@
  *    不会因为一种格式挂掉就白屏整页。
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { renderMarkdown } from "../lib/markdown";
 import { sanitizeMarkdownHtml } from "../lib/markdownSanitize";
@@ -487,6 +487,157 @@ function XLSX_range(ref: string): { s: { r: number; c: number }; e: { r: number;
 
 /* ───────── Markdown ───────── */
 
+/* ── Markdown 文内查找与段落锚点 ─────────────────────────────────
+ * 两者都只认**渲染后的 DOM**：标注会把文本切进多个 span，
+ * 源码偏移和页面上的文字已经不是同一套坐标。 */
+
+const FIND_HIGHLIGHT = "oneomi-md-find";
+const FIND_ACTIVE_HIGHLIGHT = "oneomi-md-find-active";
+const FIND_MATCH_LIMIT = 500;
+const ANCHOR_BLOCK_SELECTOR = "h1,h2,h3,h4,h5,h6,p,li,pre,blockquote,td,th,figcaption";
+const BLOCK_TAGS = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DIV", "DL", "FIGCAPTION", "FIGURE", "FOOTER", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "OL", "P", "PRE", "SECTION", "TABLE", "TBODY", "TD", "TH", "TR", "UL"]);
+
+interface ReadingAnchor {
+  text: string;
+  offset: number;
+}
+
+// İ 等字符的小写会变长；逐码元折叠保持偏移与原文 1:1，高亮才不会错位。
+function foldForSearch(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length; i += 1) {
+    const lower = text[i].toLowerCase();
+    out += lower.length === 1 ? lower : lower[0];
+  }
+  return out;
+}
+
+function textRangesFor(root: HTMLElement, query: string): Range[] {
+  const needle = foldForSearch(query.trim());
+  if (!needle) return [];
+  const nodes: Array<{ node: Text; start: number; end: number }> = [];
+  let text = "";
+  const visit = (node: Node): void => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const value = (node as Text).data;
+      nodes.push({ node: node as Text, start: text.length, end: text.length + value.length });
+      text += value;
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const element = node as HTMLElement;
+    if (element.tagName === "SCRIPT" || element.tagName === "STYLE") return;
+    const block = BLOCK_TAGS.has(element.tagName);
+    if (block) text += "\n";
+    element.childNodes.forEach(visit);
+    if (block) text += "\n";
+  };
+  root.childNodes.forEach(visit);
+  const folded = foldForSearch(text);
+  const ranges: Range[] = [];
+  const nodeAt = (position: number, end: boolean) => {
+    for (const entry of nodes) {
+      if (end ? position > entry.start && position <= entry.end : position >= entry.start && position < entry.end) return entry;
+    }
+    return null;
+  };
+  let cursor = 0;
+  while (ranges.length < FIND_MATCH_LIMIT) {
+    const found = folded.indexOf(needle, cursor);
+    if (found < 0) break;
+    const start = nodeAt(found, false);
+    const end = nodeAt(found + needle.length, true);
+    if (start && end) {
+      const range = document.createRange();
+      range.setStart(start.node, found - start.start);
+      range.setEnd(end.node, found + needle.length - end.start);
+      ranges.push(range);
+    }
+    cursor = found + Math.max(1, needle.length);
+  }
+  return ranges;
+}
+
+function highlightRemaining() {
+  if (typeof CSS === "undefined" || typeof window === "undefined") return null;
+  const registry = (CSS as unknown as { highlights?: { set: (name: string, value: unknown) => void; delete: (name: string) => void } }).highlights;
+  const HighlightCtor = (window as unknown as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight;
+  if (!registry || typeof HighlightCtor !== "function") return null;
+  return { registry, HighlightCtor };
+}
+
+function applyFindHighlights(ranges: Range[], activeIndex: number): void {
+  const api = highlightRemaining();
+  if (!api) return;
+  api.registry.delete(FIND_HIGHLIGHT);
+  api.registry.delete(FIND_ACTIVE_HIGHLIGHT);
+  if (ranges.length === 0) return;
+  api.registry.set(FIND_HIGHLIGHT, new api.HighlightCtor(...ranges));
+  const active = ranges[activeIndex];
+  if (active) api.registry.set(FIND_ACTIVE_HIGHLIGHT, new api.HighlightCtor(active));
+}
+
+function clearFindHighlights(): void {
+  const api = highlightRemaining();
+  if (!api) return;
+  api.registry.delete(FIND_HIGHLIGHT);
+  api.registry.delete(FIND_ACTIVE_HIGHLIGHT);
+}
+
+function scrollRangeIntoView(viewport: HTMLElement, range: Range): void {
+  // jsdom 没有 Range.getBoundingClientRect；真实 WebView 有。降级到 scrollIntoView。
+  const rect = typeof range.getBoundingClientRect === "function"
+    ? range.getBoundingClientRect()
+    : { height: 0, width: 0, top: 0 };
+  if (rect.height > 0 && rect.width > 0) {
+    viewport.scrollTop += rect.top - viewport.getBoundingClientRect().top - viewport.clientHeight / 3;
+    return;
+  }
+  const parent = (range.startContainer.nodeType === Node.ELEMENT_NODE
+    ? range.startContainer as HTMLElement
+    : range.startContainer.parentElement);
+  parent?.scrollIntoView?.({ block: "center" });
+}
+
+function anchorOf(element: HTMLElement, viewportTop: number): ReadingAnchor | null {
+  const text = (element.textContent ?? "").trim();
+  const rect = element.getBoundingClientRect();
+  if (!text || rect.height <= 0 || rect.bottom <= viewportTop + 4) return null;
+  return { text: text.slice(0, 120), offset: Math.min(1, Math.max(0, (viewportTop - rect.top) / rect.height)) };
+}
+
+function readingAnchorAt(content: HTMLElement, viewport: HTMLElement): ReadingAnchor | null {
+  const viewportRect = viewport.getBoundingClientRect();
+  // 优先用命中点找当前段落：长文档里逐段 getBoundingClientRect 会在每次滚动时
+  // 触发大量布局计算。elementFromPoint 是常数级，jsdom 没有时才退回遍历。
+  if (typeof document.elementFromPoint === "function") {
+    const hit = document.elementFromPoint(viewportRect.left + 28, viewportRect.top + 28);
+    const block = hit?.closest?.(ANCHOR_BLOCK_SELECTOR);
+    if (block instanceof HTMLElement && content.contains(block)) {
+      const anchor = anchorOf(block, viewportRect.top);
+      if (anchor) return anchor;
+    }
+  }
+  for (const element of Array.from(content.querySelectorAll<HTMLElement>(ANCHOR_BLOCK_SELECTOR))) {
+    const anchor = anchorOf(element, viewportRect.top);
+    if (anchor) return anchor;
+  }
+  return null;
+}
+
+function scrollToReadingAnchor(content: HTMLElement, viewport: HTMLElement, anchor: ReadingAnchor): boolean {
+  const wanted = anchor.text.replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!wanted) return false;
+  for (const element of Array.from(content.querySelectorAll<HTMLElement>(ANCHOR_BLOCK_SELECTOR))) {
+    const text = (element.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (!text.startsWith(wanted)) continue;
+    const rect = element.getBoundingClientRect();
+    viewport.scrollTop += rect.top - viewport.getBoundingClientRect().top + rect.height * anchor.offset;
+    return true;
+  }
+  return false;
+}
+
 function MarkdownView({ path, resume, reader, focusAnnotationId, focusSource, focusExpectedHash, onReadingAi, onOpenCards, onAnnotationDraftChange, onAnnotationSavingChange }: Pick<Props, "path" | "resume" | "reader" | "focusAnnotationId" | "focusSource" | "focusExpectedHash" | "onReadingAi" | "onOpenCards" | "onAnnotationDraftChange" | "onAnnotationSavingChange">) {
   const [out, setOut] = useState<{ html: string; images: number; missing: string[]; skipped: string[] } | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -499,6 +650,13 @@ function MarkdownView({ path, resume, reader, focusAnnotationId, focusSource, fo
   // 让设置文件多一个字段、还可能被手改坏。
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [outlineCount, setOutlineCount] = useState(0);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findCount, setFindCount] = useState(0);
+  const [findIndex, setFindIndex] = useState(0);
+  const findRangesRef = useRef<Range[]>([]);
+  const findInputRef = useRef<HTMLInputElement | null>(null);
+  const anchorCacheRef = useRef<{ at: number; anchor: ReadingAnchor | null }>({ at: 0, anchor: null });
   // 兜底实例只在没有 App 传入 reader 时才真正生效（App 那边是工具栏面板）。
   // 它挂在 MarkdownView 而不是 DocViewer 顶层，是为了让 xlsx/docx/pptx 这类
   // 分支根本不必去碰阅读设置文件。
@@ -509,8 +667,62 @@ function MarkdownView({ path, resume, reader, focusAnnotationId, focusSource, fo
   const contentRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ ratio: 0, scrollable: false });
   const restoreForRef = useRef<string | null>(null);
-  const pendingRestoreRef = useRef<number | null>(null);
+  const pendingRestoreRef = useRef<{ ratio: number; anchor?: ReadingAnchor } | null>(null);
   const syncPositionRef = useRef<() => void>(() => {});
+
+  const applyFind = useCallback((query: string, index = 0) => {
+    const viewport = viewportRef.current;
+    const content = contentRef.current;
+    if (!viewport || !content) return 0;
+    const ranges = textRangesFor(content, query);
+    findRangesRef.current = ranges;
+    setFindCount(ranges.length);
+    if (ranges.length === 0) {
+      setFindIndex(0);
+      clearFindHighlights();
+      return 0;
+    }
+    const next = ((index % ranges.length) + ranges.length) % ranges.length;
+    setFindIndex(next);
+    applyFindHighlights(ranges, next);
+    scrollRangeIntoView(viewport, ranges[next]);
+    return ranges.length;
+  }, []);
+
+  const stepFind = useCallback((delta: number) => {
+    const ranges = findRangesRef.current;
+    const viewport = viewportRef.current;
+    if (!ranges.length || !viewport) return;
+    const next = ((findIndex + delta) % ranges.length + ranges.length) % ranges.length;
+    setFindIndex(next);
+    applyFindHighlights(ranges, next);
+    scrollRangeIntoView(viewport, ranges[next]);
+  }, [findIndex]);
+
+  const closeFind = useCallback(() => {
+    setFindOpen(false);
+    setFindQuery("");
+    setFindCount(0);
+    setFindIndex(0);
+    findRangesRef.current = [];
+    clearFindHighlights();
+  }, []);
+
+  useEffect(() => {
+    if (findOpen) findInputRef.current?.focus();
+  }, [findOpen]);
+
+  useEffect(() => () => clearFindHighlights(), []);
+
+  useEffect(() => {
+    const onReaderCommand = (event: Event) => {
+      const command = (event as CustomEvent<string>).detail;
+      if (command === "outline") setOutlineOpen(true);
+      if (command === "search") setFindOpen(true);
+    };
+    window.addEventListener("oneomi:reader-command", onReaderCommand);
+    return () => window.removeEventListener("oneomi:reader-command", onReaderCommand);
+  }, []);
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -518,8 +730,14 @@ function MarkdownView({ path, resume, reader, focusAnnotationId, focusSource, fo
     if (!viewport || !content || !out || openRaw) return;
     const sync = (persist = false) => {
       const distance = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
-        if (pendingRestoreRef.current !== null) {
-          viewport.scrollTop = pendingRestoreRef.current * distance;
+      const pending = pendingRestoreRef.current;
+      if (pending) {
+        // 有段落锚点时优先按文字定位：字号和栏宽变了，比例会漂，段落不会。
+        if (pending.anchor && scrollToReadingAnchor(content, viewport, pending.anchor)) {
+          pendingRestoreRef.current = null;
+        } else {
+          viewport.scrollTop = pending.ratio * distance;
+        }
         // Lazy images intentionally report incomplete until they approach the
         // viewport. Waiting for them forever would make every resize/scroll
         // event reapply the saved position and drag the reader backwards.
@@ -530,7 +748,18 @@ function MarkdownView({ path, resume, reader, focusAnnotationId, focusSource, fo
       const ratio = distance > 0 ? Math.min(1, Math.max(0, viewport.scrollTop / distance)) : 0;
       setPosition((previous) => previous.ratio === ratio && previous.scrollable === (distance > 0)
         ? previous : { ratio, scrollable: distance > 0 });
-      if (persist) reading.record({ path, title: fileNameOf(path), kind: "markdown", progress: ratio });
+      if (persist) {
+        // 锚点只用于 800ms 后的落盘；没必要每个滚动像素都重新量一次布局。
+        const now = Date.now();
+        if (now - anchorCacheRef.current.at > 400) {
+          anchorCacheRef.current = { at: now, anchor: readingAnchorAt(content, viewport) };
+        }
+        const anchor = anchorCacheRef.current.anchor;
+        reading.record({
+          path, title: fileNameOf(path), kind: "markdown", progress: ratio,
+          ...(anchor ? { anchorText: anchor.text, anchorOffset: anchor.offset } : {}),
+        });
+      }
     };
     const onScroll = () => sync(true);
     const onLayout = () => sync();
@@ -569,7 +798,10 @@ function MarkdownView({ path, resume, reader, focusAnnotationId, focusSource, fo
     restoreForRef.current = path;
     const saved = reading.records.find((record) => record.path === path);
     if (!saved) return;
-    pendingRestoreRef.current = saved.progress;
+    pendingRestoreRef.current = {
+      ratio: saved.progress,
+      ...(saved.anchorText ? { anchor: { text: saved.anchorText, offset: saved.anchorOffset ?? 0 } } : {}),
+    };
     const frame = requestAnimationFrame(() => syncPositionRef.current());
     return () => cancelAnimationFrame(frame);
   }, [path, out, openRaw, resume, reading.ready, reading.records]);
@@ -577,6 +809,10 @@ function MarkdownView({ path, resume, reader, focusAnnotationId, focusSource, fo
   useEffect(() => {
     let dead = false;
     setOut(null); setErr(null); setOpenRaw(false); setOutlineCount(0);
+    setFindOpen(false); setFindQuery(""); setFindCount(0); setFindIndex(0);
+    findRangesRef.current = [];
+    anchorCacheRef.current = { at: 0, anchor: null };
+    clearFindHighlights();
     (async () => {
       try {
         const r = await api.readTextFile(path);
@@ -612,6 +848,8 @@ function MarkdownView({ path, resume, reader, focusAnnotationId, focusSource, fo
   return (
     <>
       <div className="markdown-reader-toolbar">
+        <button className={`tool-btn${findOpen ? " on" : ""}`} aria-pressed={findOpen}
+          onClick={() => (findOpen ? closeFind() : setFindOpen(true))}>查找</button>
         <button className="tool-btn" onClick={() => setOpenRaw(true)}>源码</button>
         {outlineCount > 0 && (
           <button
@@ -629,6 +867,34 @@ function MarkdownView({ path, resume, reader, focusAnnotationId, focusSource, fo
           </span>
         )}
       </div>
+      {findOpen && (
+        <div className="markdown-findbar">
+          <input
+            ref={findInputRef}
+            value={findQuery}
+            placeholder="在正文中查找"
+            aria-label="在 Markdown 正文中查找"
+            onChange={(event) => {
+              const query = event.target.value;
+              setFindQuery(query);
+              applyFind(query, 0);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") { event.preventDefault(); closeFind(); return; }
+              if (event.key === "Enter") { event.preventDefault(); stepFind(event.shiftKey ? -1 : 1); }
+            }}
+          />
+          <span className={`markdown-findbar-count${findQuery.trim() && findCount === 0 ? " is-empty" : ""}`}
+            role="status" aria-live="polite">
+            {findQuery.trim() ? (findCount ? `${findIndex + 1} / ${findCount}` : "无匹配") : "输入关键词"}
+          </span>
+          <button type="button" className="tool-btn" aria-label="上一个匹配"
+            disabled={findCount === 0} onClick={() => stepFind(-1)}>↑</button>
+          <button type="button" className="tool-btn" aria-label="下一个匹配"
+            disabled={findCount === 0} onClick={() => stepFind(1)}>↓</button>
+          <button type="button" className="tool-btn" onClick={closeFind}>关闭</button>
+        </div>
+      )}
       <div className="markdown-reading-status">
         <div className="markdown-reading-track" role="progressbar" aria-label="阅读进度"
           aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(position.ratio * 100)}
@@ -642,7 +908,7 @@ function MarkdownView({ path, resume, reader, focusAnnotationId, focusSource, fo
           同一个 flex 行里，而不是像阅读设置那样浮在正文上方（浮层会被正文盖住）。 */}
       <div className="markdown-reader-layout">
         <div ref={viewportRef} className="viewer-wrap markdown-reader" style={settingsToCss(readerApi.settings)}>
-          <div ref={contentRef} style={{ maxWidth: 780, margin: "0 auto", padding: "30px 26px 60px" }}
+          <div ref={contentRef} style={{ maxWidth: "var(--reader-width, 760px)", margin: "0 auto", padding: "30px clamp(18px, 4vw, 38px) 60px" }}
             onClick={(event) => {
               const image = (event.target as HTMLElement).closest?.("img");
               if (!image || !contentRef.current?.contains(image)) return;
@@ -696,13 +962,11 @@ function MarkdownView({ path, resume, reader, focusAnnotationId, focusSource, fo
  *      且 load 时 src 不再是我们给的 blob —— 包括页面脚本 location.assign、
  *      meta refresh 这些注入脚本拦不住的情况。
  *
- * 没用 CSP 的 default-src 'none'：那条会把页面自己的脚本与样式表一起挡掉
- * （script-src/style-src 都从 default-src 继承），把「可交互的本地预览」
- * 变成纯文本。真正跟导航有关的、浏览器又确实实现了的只有 form-action，
- * 所以 CSP 这层只写 form-action 与 base-uri，脚本正常跑、导航照拦。
+ * CSP 默认拒绝所有网络能力，只给内联脚本/样式以及内联后的 data/blob 资源开口。
+ * 这样页面交互仍可用，但脚本不能把文档内容通过 fetch、beacon、远程图片等方式发出去。
  */
 const PREVIEW_GUARD =
-  `<meta http-equiv="Content-Security-Policy" content="form-action 'none'; base-uri 'none'">` +
+  `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' data:; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">` +
   `<script>(function(){var stop=function(e){var el=e.target;` +
   `while(el&&el.nodeType===1&&el.tagName!=="A"&&el.tagName!=="AREA"&&el.tagName!=="FORM")el=el.parentNode;` +
   `if(!el)return;` +
@@ -715,18 +979,20 @@ const PREVIEW_GUARD =
 export function injectPreviewGuard(html: string): string {
   // 🔴 charset 只在**真正的 head 里**才算数：注释或脚本字符串里的
   //    `<meta charset>` 会让 guard 一起落进注释，拦截和 CSP 全部失效。
-  const head = html.match(/<head(?:\s[^>]*)?>/i);
+  //    先把注释掩成等长空格再匹配，偏移才能原样插回原串。
+  const masked = html.replace(/<!--[\s\S]*?-->/g, (m) => " ".repeat(m.length));
+  const head = masked.match(/<head(?:\s[^>]*)?>/i);
   if (head && typeof head.index === "number") {
     const headStart = head.index + head[0].length;
-    const headEnd = html.toLowerCase().indexOf("</head>", headStart);
-    const headText = html.slice(headStart, headEnd >= 0 ? headEnd : undefined);
+    const headEnd = foldForSearch(masked).indexOf("</head>", headStart);
+    const headText = masked.slice(headStart, headEnd >= 0 ? headEnd : undefined);
     const charset = headText.match(/<meta[^>]*charset[^>]*>/i);
     const at = charset && typeof charset.index === "number"
       ? headStart + charset.index + charset[0].length
       : headStart;
     return html.slice(0, at) + PREVIEW_GUARD + html.slice(at);
   }
-  const htmlTag = html.match(/<html(?:\s[^>]*)?>/i);
+  const htmlTag = masked.match(/<html(?:\s[^>]*)?>/i);
   if (htmlTag && typeof htmlTag.index === "number") {
     const at = htmlTag.index + htmlTag[0].length;
     return html.slice(0, at) + PREVIEW_GUARD + html.slice(at);

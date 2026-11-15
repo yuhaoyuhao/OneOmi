@@ -15,10 +15,11 @@ use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, OnceLock};
+use std::sync::{mpsc, Arc, OnceLock, Weak};
 use std::thread;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::Manager;
+use walkdir::WalkDir;
 use zip::ZipArchive;
 
 const CACHE_SCHEMA: &str = "office-preview-v2";
@@ -30,6 +31,10 @@ const MAX_STDERR_BYTES: usize = 256 * 1024;
 const MAX_REQUEST_ID_CHARS: usize = 128;
 const REQUEST_MARKER_TTL: Duration = Duration::from_secs(5 * 60);
 const MAX_REQUEST_MARKERS: usize = 256;
+const MAX_WORKBOOK_XML_BYTES: usize = 16 * 1024 * 1024;
+const MAX_OFFICE_CACHE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_OFFICE_CACHE_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+const MAX_OFFICE_STAGING_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 // LibreOffice's CSV filter is positional. Token 12 = -1 means all sheets.
 // Token 10 = true asks Calc to write formula text instead of calculated values.
@@ -121,7 +126,7 @@ struct RequestMarkerEntry {
 
 static ACTIVE_REQUESTS: OnceLock<Mutex<HashMap<String, Arc<OfficeRequestState>>>> = OnceLock::new();
 static REQUEST_MARKERS: OnceLock<Mutex<HashMap<String, RequestMarkerEntry>>> = OnceLock::new();
-static CACHE_LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+static CACHE_LOCKS: OnceLock<Mutex<HashMap<String, Weak<Mutex<()>>>>> = OnceLock::new();
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(1);
 
 fn active_requests() -> &'static Mutex<HashMap<String, Arc<OfficeRequestState>>> {
@@ -132,13 +137,19 @@ fn request_markers() -> &'static Mutex<HashMap<String, RequestMarkerEntry>> {
     REQUEST_MARKERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn cache_locks() -> &'static Mutex<HashMap<String, Arc<Mutex<()>>>> {
+fn cache_locks() -> &'static Mutex<HashMap<String, Weak<Mutex<()>>>> {
     CACHE_LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn cache_lock(key: &str) -> Arc<Mutex<()>> {
     let mut locks = cache_locks().lock();
-    Arc::clone(locks.entry(key.to_string()).or_insert_with(|| Arc::new(Mutex::new(()))))
+    locks.retain(|_, weak| weak.strong_count() > 0);
+    if let Some(lock) = locks.get(key).and_then(Weak::upgrade) {
+        return lock;
+    }
+    let lock = Arc::new(Mutex::new(()));
+    locks.insert(key.to_string(), Arc::downgrade(&lock));
+    lock
 }
 
 fn prune_request_markers(markers: &mut HashMap<String, RequestMarkerEntry>) {
@@ -327,6 +338,7 @@ fn prepare_with_engine(
     let lock = cache_lock(&key);
     let _cache_guard = lock.lock();
     let entry = cache_root.join(&key);
+    prune_office_cache(cache_root, &key);
     if let Some(preview) = load_cached_preview(&entry, &source, &engine)? {
         return Ok(preview);
     }
@@ -540,6 +552,49 @@ fn cache_key(source: &SourceFile, engine: &OfficeEngine) -> String {
     hasher.update([0]);
     hasher.update(engine.cache_identity().as_bytes());
     format!("{:x}", hasher.finalize())
+}
+
+fn directory_size(path: &Path) -> u64 {
+    WalkDir::new(path)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.metadata().ok())
+        .filter(|metadata| metadata.is_file())
+        .fold(0u64, |total, metadata| total.saturating_add(metadata.len()))
+}
+
+fn prune_office_cache(root: &Path, current_key: &str) {
+    let Ok(entries) = fs::read_dir(root) else { return };
+    let now = std::time::SystemTime::now();
+    let mut caches = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Ok(metadata) = entry.metadata() else { continue };
+        let modified = metadata.modified().unwrap_or(std::time::UNIX_EPOCH);
+        let age = now.duration_since(modified).unwrap_or_default();
+        if name.starts_with(".staging-") {
+            if age > MAX_OFFICE_STAGING_AGE {
+                let _ = fs::remove_dir_all(&path);
+            }
+            continue;
+        }
+        if !metadata.is_dir() || name == current_key {
+            continue;
+        }
+        let size = directory_size(&path);
+        caches.push((modified, age, size, path));
+    }
+    caches.sort_by(|left, right| right.0.cmp(&left.0));
+    let current_size = directory_size(&root.join(current_key));
+    let mut total = current_size;
+    for (_, age, size, path) in caches {
+        if age > MAX_OFFICE_CACHE_AGE || total.saturating_add(size) > MAX_OFFICE_CACHE_BYTES {
+            let _ = fs::remove_dir_all(path);
+        } else {
+            total = total.saturating_add(size);
+        }
+    }
 }
 
 fn create_private_dir(path: &Path) -> io::Result<()> {
@@ -1385,13 +1440,22 @@ struct OoxmlSheetMetadata {
 fn read_ooxml_sheet_metadata(path: &Path) -> Result<OoxmlSheetMetadata, String> {
     let file = File::open(path).map_err(|error| format!("打开 XLSX 工作簿失败：{error}"))?;
     let mut archive = ZipArchive::new(file).map_err(|error| format!("读取 XLSX 压缩包失败：{error}"))?;
-    let mut workbook = archive
+    let workbook = archive
         .by_name("xl/workbook.xml")
         .map_err(|error| format!("XLSX 缺少 xl/workbook.xml：{error}"))?;
-    let mut xml = String::new();
+    let mut bytes = Vec::new();
     workbook
-        .read_to_string(&mut xml)
+        .take(MAX_WORKBOOK_XML_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
         .map_err(|error| format!("读取 XLSX 工作簿元数据失败：{error}"))?;
+    if bytes.len() > MAX_WORKBOOK_XML_BYTES {
+        return Err(format!(
+            "XLSX 工作簿元数据超过 {} MB 上限",
+            MAX_WORKBOOK_XML_BYTES / 1024 / 1024
+        ));
+    }
+    let xml = String::from_utf8(bytes)
+        .map_err(|error| format!("XLSX 工作簿元数据不是有效 UTF-8：{error}"))?;
     parse_sheet_metadata(&xml)
 }
 
@@ -1681,6 +1745,19 @@ exit 0
         fs::write(&invalid, b"not a pdf").unwrap();
         assert!(ensure_pdf(&invalid, "test").is_err());
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn cache_lock_reuses_live_locks_and_prunes_dead_entries() {
+        let key = format!("office-weak-test-{}", NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed));
+        {
+            let first = cache_lock(&key);
+            let second = cache_lock(&key);
+            assert!(Arc::ptr_eq(&first, &second), "同一 key 的活锁必须复用");
+        }
+        let trigger = cache_lock("office-weak-test-trigger");
+        assert!(!cache_locks().lock().contains_key(&key), "释放后的死条目应被清除");
+        drop(trigger);
     }
 }
 

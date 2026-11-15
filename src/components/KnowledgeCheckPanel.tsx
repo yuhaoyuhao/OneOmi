@@ -305,6 +305,7 @@ export function KnowledgeCheckPanel({ launch, onClose, onOpenSource, onDraftChan
   const [revisionCardId, setRevisionCardId] = useState<string | null>(null);
   const [includeAbsolutePaths, setIncludeAbsolutePaths] = useState(false);
   const deepJobRef = useRef<DeepJob | null>(null);
+  const autoStartRef = useRef(false);
   const deepCancelRequestedRef = useRef(false);
   const generationRef = useRef(0);
   const activeRequestRef = useRef<{ id: string; controller: AbortController } | null>(null);
@@ -535,6 +536,10 @@ export function KnowledgeCheckPanel({ launch, onClose, onOpenSource, onDraftChan
 
   const runDeepJob = useCallback(async (initialJob: DeepJob) => {
     if (busy) return;
+    if (revisionDirty) {
+      setError("有未保存的修订，请先保存或清空后再开始按章检查。");
+      return;
+    }
     const controller = new AbortController();
     const generation = ++generationRef.current;
     const controlRequestId = `${initialJob.id}-control-${Date.now()}`;
@@ -719,10 +724,14 @@ export function KnowledgeCheckPanel({ launch, onClose, onOpenSource, onDraftChan
     } finally {
       if (generation === generationRef.current) { activeRequestRef.current = null; setStage("idle"); setProgress(""); }
     }
-  }, [adoptDeepJob, busy, launch.source, libraryIds, saveRecord]);
+  }, [adoptDeepJob, busy, launch.source, libraryIds, revisionDirty, saveRecord]);
 
   const startDeep = useCallback(async () => {
     if (!deepPlan || !deepBudget || busy) return;
+    if (revisionDirty) {
+      setError("有未保存的修订，请先保存或清空后再开始按章检查。");
+      return;
+    }
     setError(null);
     const budget = budgetDraft === null ? deepBudget : { ...deepBudget, maxInputTokens: clampBudgetInput(budgetDraft, deepPlan.estimatedTokens) };
     setDeepBudget(budget);
@@ -746,7 +755,7 @@ export function KnowledgeCheckPanel({ launch, onClose, onOpenSource, onDraftChan
     } catch (reason) {
       setError(`保存按章任务失败：${errorMessage(reason)}`);
     }
-  }, [adoptDeepJob, budgetDraft, busy, deepBudget, deepPlan, understanding, launch.source, libraryIds, runDeepJob]);
+  }, [adoptDeepJob, budgetDraft, busy, deepBudget, deepPlan, understanding, launch.source, libraryIds, revisionDirty, runDeepJob]);
 
   const resumeDeep = useCallback(() => {
     if (!deepJob || busy || pendingSave || (deepJob.status.kind !== "paused" && deepJob.status.kind !== "queued")) return;
@@ -807,9 +816,18 @@ export function KnowledgeCheckPanel({ launch, onClose, onOpenSource, onDraftChan
   }, [adoptDeepJob, canceling, stage]);
 
   const prepareEvidence = useCallback(async () => {
-    if (busy || pendingSave) return;
+    if (busy || pendingSave) {
+      autoStartRef.current = false;
+      return;
+    }
+    if (revisionDirty) {
+      autoStartRef.current = false;
+      setError("有未保存的修订，请先保存或清空后再准备证据。");
+      return;
+    }
     const value = understanding.trim();
     if (!value) {
+      autoStartRef.current = false;
       setError("请先写下你的理解，再准备证据。");
       return;
     }
@@ -842,6 +860,7 @@ export function KnowledgeCheckPanel({ launch, onClose, onOpenSource, onDraftChan
         throw new Error(document.status.kind === "failed" ? document.status.error : "当前文件格式暂不支持全文检查");
       }
       if (document.status.kind === "partial" && !allowPartial) {
+        autoStartRef.current = false;
         setPartialDocument(document);
         setStatusMessage("当前文件只有部分材料已处理。选择“只用已处理材料”后才会继续，结果会明确标为 partial。");
         return;
@@ -892,6 +911,7 @@ export function KnowledgeCheckPanel({ launch, onClose, onOpenSource, onDraftChan
       setPreparedKey(preparationKey(mode, launch.source, value, libraryIds));
       setStatusMessage("证据准备完成。请核对本次拟发送的证据和预算，再点击“开始检查”。");
     } catch (reason) {
+      autoStartRef.current = false;
       if (generation === generationRef.current && !(reason instanceof DOMException && reason.name === "AbortError")) {
         setError(`准备证据失败：${errorMessage(reason)}。你的原话仍保留，可以重试。`);
       }
@@ -902,10 +922,14 @@ export function KnowledgeCheckPanel({ launch, onClose, onOpenSource, onDraftChan
         setProgress("");
       }
     }
-  }, [allowPartial, busy, launch.source, libraryIds, mode, pendingSave, understanding]);
+  }, [allowPartial, busy, launch.source, libraryIds, mode, pendingSave, revisionDirty, understanding]);
 
   const startCheck = useCallback(async () => {
     if (busy) return;
+    if (revisionDirty) {
+      setError("有未保存的修订，请先保存或清空后再开始检查。");
+      return;
+    }
     const prepared = task;
     if (!prepared || !packet || preparedConsumed || preparedKey !== currentPreparationKey) {
       setError("本次证据准备已失效，请先重新准备证据。");
@@ -942,7 +966,13 @@ export function KnowledgeCheckPanel({ launch, onClose, onOpenSource, onDraftChan
         setProgress("");
       }
     }
-  }, [busy, currentPreparationKey, packet, preparedConsumed, preparedKey, saveRecord, task]);
+  }, [busy, currentPreparationKey, packet, preparedConsumed, preparedKey, revisionDirty, saveRecord, task]);
+
+  useEffect(() => {
+    if (!autoStartRef.current || !task || !packet || preparedConsumed || preparedKey !== currentPreparationKey) return;
+    autoStartRef.current = false;
+    void startCheck();
+  }, [currentPreparationKey, packet, preparedConsumed, preparedKey, startCheck, task]);
 
   const retrySave = useCallback(async () => {
     if (!pendingSave || busy) return;
@@ -991,7 +1021,11 @@ export function KnowledgeCheckPanel({ launch, onClose, onOpenSource, onDraftChan
 
   const removeHistory = useCallback(async (next: KnowledgeCheckRecord) => {
     if (busy) return;
-    if (!(await confirmDialog("删除这条本地历史检查？AI 反馈和证据快照会删除；你单独保存的修订仍会保留。", { title: "删除历史检查", kind: "warning" }))) return;
+    const dropsCurrentRevision = record?.id === next.id && revisionDirty;
+    const message = dropsCurrentRevision
+      ? "删除当前检查会同时丢弃尚未保存的修订文字。确定删除吗？已单独保存的修订仍会保留。"
+      : "删除这条本地历史检查？AI 反馈和证据快照会删除；你单独保存的修订仍会保留。";
+    if (!(await confirmDialog(message, { title: "删除历史检查", kind: "warning" }))) return;
     try {
       if (!await deleteKnowledgeCheck(next.id)) return;
       setHistory((current) => current.filter((item) => item.id !== next.id));
@@ -1012,7 +1046,7 @@ export function KnowledgeCheckPanel({ launch, onClose, onOpenSource, onDraftChan
     } catch (reason) {
       setError(`删除历史检查失败：${errorMessage(reason)}`);
     }
-  }, [busy, pendingSave, record]);
+  }, [busy, pendingSave, record, revisionDirty]);
 
   const scopeLabel = mode === "selection" ? "选区理解检查" : "整篇理解检查";
   const sourceHistory = history.filter((item) => item.task.source.path === launch.source.path && item.task.mode === mode);
@@ -1044,6 +1078,8 @@ export function KnowledgeCheckPanel({ launch, onClose, onOpenSource, onDraftChan
 
         <label className="omi-reading-input-label" htmlFor="knowledge-check-understanding"><span>我的理解</span><textarea id="knowledge-check-understanding" value={understanding} onChange={(event) => setUnderstanding(event.target.value)} placeholder="用自己的话写下你对这篇内容的理解…" disabled={busy} rows={5} /><small>原话会单独保存，AI 反馈和证据快照不会覆盖你的笔记。</small></label>
 
+        <details className="omi-knowledge-settings" open={partialDocument ? true : undefined}>
+          <summary>检查范围与发送预算 <span>可选知识库、按章检查与 tokens</span></summary>
         <section className="omi-knowledge-scope-box"><div className="omi-knowledge-scope-heading"><div><h3>检查范围</h3><p>当前文章默认参与；可额外选择长期知识库。</p></div><span>{libraryIds.length} 个知识库</span></div><div className="omi-knowledge-library-checks">{libraries.length === 0 ? <small>还没有加入知识库。可以先直接检查当前文章。</small> : libraries.map((library) => <label key={library.id} className={library.paused ? "is-paused" : ""}><input type="checkbox" checked={libraryIds.includes(library.id)} onChange={(event) => setLibraryIds((current) => event.target.checked ? [...current, library.id] : current.filter((id) => id !== library.id))} disabled={busy || library.paused} /><span>{library.name}</span><small>{library.paused ? "已暂停" : library.scan.kind === "ready" ? "可检索" : "索引未完成"}</small></label>)}</div></section>
 
         {mode === "document" && <section className="omi-knowledge-deep-entry"><div><strong>按章深入检查</strong><span>逐章生成独立结果，最后单独核对跨章定义、条件、例外和冲突；开始前先确认章节数量和整项预算。</span></div>{deepJob && <p>当前任务：{deepCompletedCount}/{deepJob.batches.length} 批次完成 · 已尝试 {deepAttemptCount}/{deepJob.budget.maxAppCalls} 次 · 总预算 {deepJob.budget.maxInputTokens.toLocaleString()} tokens</p>}{deepPlan && <div className="omi-knowledge-deep-plan"><span>{Math.max(0, deepPlan.batches.length - 1)} 个章节 + 1 个跨章核对批次</span><span>预计输入约 {deepPlan.estimatedTokens.toLocaleString()} tokens</span><span>整项最多 {deepBudget?.maxAppCalls ?? deepPlan.batches.length * 2} 次应用调用</span><label>整项输入预算<input type="number" min={deepPlan.estimatedTokens} value={budgetDraft ?? deepBudget?.maxInputTokens ?? deepPlan.estimatedTokens} onChange={(event) => setBudgetDraft(event.target.value)} onBlur={() => { if (budgetDraft === null) return; const next = clampBudgetInput(budgetDraft, deepPlan.estimatedTokens); setDeepBudget((current) => current ? { ...current, maxInputTokens: next } : current); setBudgetDraft(null); }} disabled={busy} /></label><button type="button" className="omi-knowledge-primary" onClick={() => void startDeep()} disabled={busy || !understanding.trim()}>确认启动按章任务</button></div>}{!deepPlan && (!deepJob || deepJob.status.kind === "completed" || deepJob.status.kind === "cancelled" || deepJob.status.kind === "failed") && <button type="button" className="tool-btn" onClick={() => void prepareDeep()} disabled={busy || !understanding.trim()}>准备按章任务</button>}{deepJob && (deepJob.status.kind === "paused" || deepJob.status.kind === "queued") && <button type="button" className="tool-btn" onClick={resumeDeep} disabled={busy || pendingSave !== null}>恢复未完成章节</button>}{deepJob && deepJob.status.kind !== "completed" && deepJob.status.kind !== "cancelled" && <button type="button" className="tool-btn danger" onClick={() => void finishDeep()} disabled={busy}>结束任务</button>}</section>}
@@ -1051,8 +1087,15 @@ export function KnowledgeCheckPanel({ launch, onClose, onOpenSource, onDraftChan
         {partialDocument && <section className="omi-knowledge-partial-box" role="alert"><strong>全文尚未完整处理</strong><p>{partialDocument.status.kind === "partial" ? partialDocument.status.detail : "部分材料不可用"}</p><label><input type="checkbox" checked={allowPartial} onChange={(event) => setAllowPartial(event.target.checked)} disabled={busy} />只用已处理材料继续；结果会明确标记为 partial</label></section>}
 
         <section className="omi-knowledge-budget-box"><strong>发送预算</strong><span>首轮应用可见输入上限 {budgetForMode(mode).firstRoundInputTokens.toLocaleString()} tokens</span><span>累计应用可见输入上限 {budgetForMode(mode).cumulativeInputTokens.toLocaleString()} tokens</span><span>最多 {budgetForMode(mode).maxAppCalls} 次应用调用</span><small>服务端 usage 另计；缺失时显示未知，不写成零。</small></section>
+        </details>
 
-        <div className="omi-reading-actions"><button type="button" className="omi-reading-submit" onClick={() => void (preparedReady ? startCheck() : prepareEvidence())} disabled={busy || pendingSave !== null}>{stage === "idle" ? (preparedReady ? "开始检查" : "准备证据") : statusText(stage, progress)}</button>{busy && stage !== "saving" && <button type="button" className="omi-reading-cancel" onClick={() => void cancel()} disabled={canceling}>{canceling ? "正在取消…" : "取消检查"}</button>}</div>
+        <div className="omi-reading-actions">
+          {!preparedReady && !result && stage === "idle" && pendingSave === null && (
+            <button type="button" className="omi-reading-quick" onClick={() => { autoStartRef.current = true; void prepareEvidence(); }} disabled={busy || !understanding.trim()} title="先在本机准备证据，成功后再自动开始检查">准备并开始</button>
+          )}
+          <button type="button" className="omi-reading-submit" onClick={() => void (preparedReady ? startCheck() : prepareEvidence())} disabled={busy || pendingSave !== null}>{stage === "idle" ? (preparedReady ? "开始检查" : "准备证据") : statusText(stage, progress)}</button>
+          {busy && stage !== "saving" && <button type="button" className="omi-reading-cancel" onClick={() => void cancel()} disabled={canceling}>{canceling ? "正在取消…" : "取消检查"}</button>}
+        </div>
         {error && <div className="omi-reading-error" role="alert">{error}</div>}
         {statusMessage && !error && <div className="omi-reading-status" role="status">{statusMessage}</div>}
         {queue?.currentPath && busy && <p className="omi-knowledge-queue-note">本机提取队列：{fileName(queue.currentPath)}{queue.currentProgress ? ` · 已处理 ${queue.currentProgress.processedPages}${queue.currentProgress.totalPages ? `/${queue.currentProgress.totalPages}` : ""}` : ""}</p>}

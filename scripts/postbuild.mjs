@@ -1,16 +1,29 @@
 // 打包后只读验证：Tauri 的 bundle.macOS.frameworks 已负责把 OCCT
 // dylib 放进 App/Contents/Frameworks。这里不再复制或重签名，避免在
 // Tauri 完成签名后修改 bundle 导致 DMG 签名失效。
+//
+// 默认模式验证本地构建的结构完整性；`--release` 额外要求
+// Developer ID 签名、hardened runtime 与安全时间戳，
+// `--notarized` 再验证 stapler 票据与 Gatekeeper 评估。
 
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  EMBEDDING_MODEL_REVISION,
+  EMBEDDING_MODEL_SHA256,
+  EMBEDDING_RUNTIME,
+  EMBEDDING_RUNTIME_SHA256,
+  EMBEDDING_TOKENIZER_SHA256,
+} from "./embedding-pins.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const CONFIG_DIR = join(ROOT, "src-tauri");
 const CONFIG_PATH = join(CONFIG_DIR, "tauri.conf.json");
+const RELEASE = process.argv.includes("--release");
+const REQUIRE_NOTARIZED = process.argv.includes("--notarized") || process.env.ONEOMI_REQUIRE_NOTARIZED === "1";
 
 function fail(message) {
   throw new Error(`postbuild: ${message}`);
@@ -25,16 +38,24 @@ function readConfig() {
   }
 }
 
-function run(command, args) {
-  try {
-    return execFileSync(command, args, {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (error) {
-    const stderr = error?.stderr ? String(error.stderr).trim() : String(error);
+function runResult(command, args) {
+  const result = spawnSync(command, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (result.error) fail(`${command} 无法启动：${result.error.message}`);
+  if (result.status !== 0) {
+    const stderr = result.stderr ? String(result.stderr).trim() : String(result.stdout ?? "").trim();
     fail(`${command} ${args.join(" ")} 失败：${stderr}`);
   }
+  return result;
+}
+
+function run(command, args) {
+  return runResult(command, args).stdout;
+}
+
+// codesign -d / spctl 把诊断写到 stderr，成功时 stdout 为空。
+function runCombined(command, args) {
+  const result = runResult(command, args);
+  return `${result.stdout ?? ""}${result.stderr ?? ""}`;
 }
 
 function configuredFrameworks(config) {
@@ -74,14 +95,6 @@ function mainExecutable(appPath) {
   return executable;
 }
 
-/**
- * 从 `otool -L` 的输出里抽出**所有** Mach-O 依赖及其形态。
- *
- * 🔴 CLI-17：早先这里只挑 `@rpath/` 开头的，于是主程序与 Frameworks/ 里
- *    指向绝对路径的依赖（例如构建机上遗留的 `/opt/homebrew/...`）被静默
- *    放过 —— 换台机器就 load 不出来。现在把非系统库、非 @rpath 的
- *    依赖一律列出来，由调用方判定失败。
- */
 function machODependencies(output) {
   const deps = [];
   for (const line of output.split("\n").slice(1)) {
@@ -94,13 +107,62 @@ function machODependencies(output) {
   return deps;
 }
 
+function parseRpaths(otoolOutput) {
+  const rpaths = [];
+  const lines = otoolOutput.split("\n");
+  for (let index = 0; index < lines.length; index += 1) {
+    if (lines[index].trim() !== "cmd LC_RPATH") continue;
+    for (let probe = index + 1; probe < Math.min(index + 5, lines.length); probe += 1) {
+      const match = lines[probe].trim().match(/^path (.+) \(offset \d+\)$/);
+      if (match) {
+        rpaths.push(match[1]);
+        break;
+      }
+    }
+  }
+  return rpaths;
+}
+
+function expandRpath(value, owner, executableDir) {
+  if (value === "@loader_path") return dirname(owner);
+  if (value.startsWith("@loader_path/")) return resolve(dirname(owner), value.slice("@loader_path/".length));
+  if (value === "@executable_path") return executableDir;
+  if (value.startsWith("@executable_path/")) return resolve(executableDir, value.slice("@executable_path/".length));
+  return isAbsolute(value) ? value : null;
+}
+
+/**
+ * 把一条 Mach-O 依赖解析成磁盘路径；解析不到返回 null。
+ * 只处理能钉在 bundle 内的三种前缀，绝对路径由调用方判失败。
+ */
+function resolveDependencyPath(name, owner, executableDir, rpaths) {
+  if (name.startsWith("@loader_path/") || name.startsWith("@executable_path/")) {
+    const candidate = expandRpath(name, owner, executableDir);
+    return candidate && existsSync(candidate) ? candidate : null;
+  }
+  if (!name.startsWith("@rpath/")) return null;
+  const rest = name.slice("@rpath/".length);
+  for (const rpath of rpaths) {
+    const base = expandRpath(rpath, owner, executableDir);
+    if (!base) continue;
+    const candidate = resolve(base, rest);
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
 function isSystemDependency(name) {
   return name.startsWith("/usr/lib/")
     || name.startsWith("/System/Library/")
     || name.startsWith("/System/");
 }
 
-function verifyRpathClosure(appPath, productName, expectedNames) {
+function within(root, path) {
+  const rel = relative(root, path);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+function verifyRpathClosure(appPath, expectedNames) {
   const frameworkDir = join(appPath, "Contents", "Frameworks");
   if (!existsSync(frameworkDir)) fail(`找不到 ${frameworkDir}`);
 
@@ -112,40 +174,44 @@ function verifyRpathClosure(appPath, productName, expectedNames) {
   const dylibs = readdirSync(frameworkDir)
     .filter((name) => name.endsWith(".dylib"))
     .map((name) => join(frameworkDir, name));
-  const executable = mainExecutable(appPath, productName);
+  const executable = mainExecutable(appPath);
+  const executableDir = dirname(executable);
   const macosDir = join(appPath, "Contents", "MacOS");
-  const helpers = readdirSync(macosDir).map(name => join(macosDir, name)).filter(path => statSync(path).isFile());
+  const helpers = readdirSync(macosDir).map((name) => join(macosDir, name)).filter((path) => statSync(path).isFile());
   const queue = [executable, ...helpers, ...dylibs];
   const inspected = new Set();
   const missing = [];
-  // 🔴 不在 @rpath/ 下、也不是系统库的依赖 —— 绝对路径依赖就是靠这条抓。
   const unpinned = [];
+  // 🔴 主程序的 rpath 对整条加载链生效，dylib 自己没写 rpath 时也要能解析。
+  const executableRpaths = parseRpaths(run("otool", ["-l", executable]));
 
   while (queue.length) {
     const owner = queue.shift();
     if (inspected.has(owner)) continue;
     inspected.add(owner);
-    const raw = run("otool", ["-L", owner]);
-    for (const name of machODependencies(raw)) {
-      if (name.startsWith("@rpath/")) {
-        const bare = name.slice("@rpath/".length);
-        const target = join(frameworkDir, bare);
-        if (!existsSync(target)) {
+    const rpaths = [...parseRpaths(run("otool", ["-l", owner])), ...executableRpaths];
+    for (const name of machODependencies(run("otool", ["-L", owner]))) {
+      if (isSystemDependency(name)) continue;
+      if (name.startsWith("@rpath/") || name.startsWith("@loader_path/") || name.startsWith("@executable_path/")) {
+        const target = resolveDependencyPath(name, owner, executableDir, rpaths);
+        if (!target) {
           missing.push(`${owner} -> ${name}`);
-        } else if (!inspected.has(target)) {
-          queue.push(target);
+          continue;
         }
+        if (!within(appPath, target)) {
+          unpinned.push(`${owner} -> ${name}（解析到 App 外：${target}）`);
+          continue;
+        }
+        if (!inspected.has(target)) queue.push(target);
         continue;
       }
-      if (name.startsWith("@executable_path/") || name.startsWith("@loader_path/")) continue;
-      if (isSystemDependency(name)) continue;
-      // 剩下的：@rpath 之外的绝对路径 / 相对路径 / @executable_path 变体。
+      // 绝对路径 / 裸文件名：换台机器就 load 不出来。
       unpinned.push(`${owner} -> ${name}`);
     }
   }
 
   if (missing.length) {
-    fail(`@rpath dylib 依赖不完整：\n${missing.map((item) => `  ${item}`).join("\n")}`);
+    fail(`Mach-O 依赖解析不到实体（检查 @rpath / @loader_path / @executable_path）：\n${missing.map((item) => `  ${item}`).join("\n")}`);
   }
   if (unpinned.length) {
     fail(`Mach-O 依赖没有钉在 App 的 Frameworks 里（换机器就 load 不出来）：\n${unpinned.map((item) => `  ${item}`).join("\n")}`);
@@ -155,6 +221,28 @@ function verifyRpathClosure(appPath, productName, expectedNames) {
 
 function verifySignature(appPath) {
   run("codesign", ["--verify", "--deep", "--strict", appPath]);
+  const details = runCombined("codesign", ["-d", "--verbose=4", appPath]);
+  const developerId = /^Authority=Developer ID Application:/m.test(details);
+  const hardened = /flags=.*\bruntime\b/.test(details);
+  const timestamped = /^Timestamp=/m.test(details);
+  const team = /^TeamIdentifier=(?!not set)\S+/m.test(details);
+
+  if (RELEASE) {
+    if (!developerId) fail("发布构建没有 Developer ID Application 签名");
+    if (!hardened) fail("发布构建没有启用 hardened runtime");
+    if (!timestamped) fail("发布构建的签名没有安全时间戳");
+    if (!team) fail("发布构建的签名没有 TeamIdentifier");
+  } else if (!developerId) {
+    console.log("postbuild: 本地 ad-hoc 签名 —— 仅供本机运行，不可分发；正式发布请用 npm run release:macos");
+  }
+
+  if (REQUIRE_NOTARIZED) {
+    if (!RELEASE) fail("--notarized 需要同时指定 --release");
+    run("xcrun", ["stapler", "validate", appPath]);
+    run("spctl", ["--assess", "--type", "execute", "--verbose=4", appPath]);
+    console.log("postbuild: stapler 票据与 Gatekeeper 评估通过");
+  }
+  return { developerId, hardened, timestamped };
 }
 
 function sha256(path) {
@@ -181,35 +269,30 @@ function verifyEmbeddingResources(appPath) {
   } catch (error) {
     fail(`embedding manifest invalid: ${String(error)}`);
   }
-  const expectedModel = "783fea82d71a58179b830a4dbd2d58447e640609e98eedf9ffa12622d375a672";
-  const expectedTokenizer = "2c3387be76557bd40970cec13153b3bbf80407865484b209e655e5e4729076b8";
-  const expectedRuntime = "530cdb5a0de774677d369a83ec8912b0242e9769acd12d34b61412ee6ae368ae";
   const modelHash = sha256(model);
   const tokenizerHash = sha256(tokenizer);
   const runtimeHash = sha256(runtime);
-  if (modelHash !== expectedModel || manifest.model_sha256 !== modelHash) fail(`embedding model SHA-256 mismatch: ${modelHash}`);
-  if (tokenizerHash !== expectedTokenizer || manifest.tokenizer_sha256 !== tokenizerHash) fail(`embedding tokenizer SHA-256 mismatch: ${tokenizerHash}`);
-  // 🔴 CLI-16：expectedRuntime 之前声明了却**从没被用到** —— 运行时哈希只跟
-  //    manifest 比对，而 manifest 与 dylib 是在同一次构建里一起生成的。
-  //    也就是说 ORT 运行时实际上没有被任何钉死的值约束住：dylib 被换掉、
-  //    manifest 跟着重新生成，校验照样通过。这里让钉死值真正参与判定。
-  if (runtimeHash !== expectedRuntime) {
-    fail(`embedding runtime SHA-256 mismatch: expected pinned ${expectedRuntime}, got ${runtimeHash}`);
+  if (modelHash !== EMBEDDING_MODEL_SHA256 || manifest.model_sha256 !== modelHash) fail(`embedding model SHA-256 mismatch: ${modelHash}`);
+  if (tokenizerHash !== EMBEDDING_TOKENIZER_SHA256 || manifest.tokenizer_sha256 !== tokenizerHash) fail(`embedding tokenizer SHA-256 mismatch: ${tokenizerHash}`);
+  if (runtimeHash !== EMBEDDING_RUNTIME_SHA256) {
+    fail(`embedding runtime SHA-256 mismatch: expected pinned ${EMBEDDING_RUNTIME_SHA256}, got ${runtimeHash}`);
   }
   if (manifest.runtime_sha256 !== runtimeHash) {
     fail(`embedding manifest does not match the pinned runtime: manifest=${manifest.runtime_sha256} actual=${runtimeHash}`);
   }
-  if (manifest.model_revision !== "e8f8c211226b894fcb81acc59f3b34ba3efd5f42" || manifest.runtime !== "onnxruntime-1.20.1") {
+  if (manifest.model_revision !== EMBEDDING_MODEL_REVISION || manifest.runtime !== EMBEDDING_RUNTIME) {
     fail("embedding manifest model/runtime revision mismatch");
   }
-  const helperDeps = run("otool", ["-L", helper]);
-  if (!helperDeps.includes("@rpath/libonnxruntime.1.20.1.dylib")) fail("embedding helper does not link the pinned ORT dylib");
-  const helperRpaths = run("otool", ["-l", helper]);
-  if (!helperRpaths.includes("@loader_path/Frameworks")) fail("embedding helper rpath does not target nested Frameworks");
-  for (const [owner, deps] of [[helper, helperDeps], [runtime, run("otool", ["-L", runtime])]]) {
-    for (const line of deps.split("\n").slice(1)) {
-      const dependency = line.trim().split(" ")[0];
-      if (!dependency || dependency.startsWith("/usr/lib/") || dependency.startsWith("/System/Library/") || dependency === "@rpath/libonnxruntime.1.20.1.dylib") continue;
+  const helperDeps = machODependencies(run("otool", ["-L", helper]));
+  const pinnedRuntime = "@rpath/libonnxruntime.1.20.1.dylib";
+  if (!helperDeps.includes(pinnedRuntime)) fail("embedding helper does not link the pinned ORT dylib");
+  const resolvedRuntime = resolveDependencyPath(pinnedRuntime, helper, dirname(helper), parseRpaths(run("otool", ["-l", helper])));
+  if (!resolvedRuntime || resolvedRuntime !== runtime) {
+    fail(`embedding helper 的 ORT 运行时没有解析到 Resources/embedding/Frameworks：${resolvedRuntime ?? "解析失败"}`);
+  }
+  for (const [owner, deps] of [[helper, helperDeps], [runtime, machODependencies(run("otool", ["-L", runtime]))]]) {
+    for (const dependency of deps) {
+      if (isSystemDependency(dependency) || dependency === pinnedRuntime) continue;
       fail(`embedding Mach-O ${owner} has an unapproved dependency: ${dependency}`);
     }
   }
@@ -218,6 +301,28 @@ function verifyEmbeddingResources(appPath) {
   run("codesign", ["--verify", "--strict", helper]);
   run("codesign", ["--verify", "--strict", runtime]);
   console.log(`postbuild: embedding resources verified (model ${modelHash.slice(0, 12)}…, runtime ${runtimeHash.slice(0, 12)}…)`);
+}
+
+function verifyOfficeResources(appPath) {
+  const root = join(appPath, "Contents", "Resources", "office");
+  const soffice = join(root, "LibreOffice.app", "Contents", "MacOS", "soffice");
+  const manifestPath = join(root, "runtime.json");
+  for (const path of [soffice, manifestPath]) {
+    if (!existsSync(path)) fail(`Office 资源缺失：${path}`);
+  }
+  if ((lstatSync(soffice).mode & 0o111) === 0) fail(`Office 引擎不可执行：${soffice}`);
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  } catch (error) {
+    fail(`Office 运行时清单无法解析：${String(error)}`);
+  }
+  if (manifest.schema !== 2 || typeof manifest.digest !== "string" || !/^[0-9a-f]{64}$/.test(manifest.digest)) {
+    fail(`Office 运行时清单缺少整树摘要：${JSON.stringify(manifest)}`);
+  }
+  const architecture = run("file", [soffice]);
+  if (!architecture.includes("arm64")) fail(`Office 引擎不是 arm64：${architecture.trim()}`);
+  console.log(`postbuild: Office 引擎已打包（整树摘要 ${manifest.digest.slice(0, 12)}…）`);
 }
 
 function verifyCliResources(appPath) {
@@ -237,7 +342,6 @@ function verifyCliResources(appPath) {
 
 function verify() {
   const config = readConfig();
-  const productName = config.productName || config.package?.productName;
   const expectedNames = configuredFrameworks(config);
   const appPath = appPathFor(config);
   if (!existsSync(join(appPath, "Contents"))) {
@@ -245,23 +349,35 @@ function verify() {
   }
 
   run(process.execPath, [join(ROOT, "scripts", "check-version.mjs"), "--bundle", appPath]);
-  console.log(`postbuild: 只读验证 ${appPath}`);
+  console.log(`postbuild: 只读验证 ${appPath}${RELEASE ? "（发布模式）" : ""}`);
   for (const helper of config.bundle.externalBin ?? []) {
     const name = basename(helper);
     if (!existsSync(join(appPath, "Contents", "MacOS", name))) fail(`缺少辅助程序 ${name}`);
   }
   console.log(`postbuild: 配置声明 ${expectedNames.length} 个 framework`);
-  const closure = verifyRpathClosure(appPath, productName, expectedNames);
-  console.log(`postbuild: otool -L 已检查 ${closure.inspected} 个 Mach-O 文件，@rpath 闭包完整`);
+  const closure = verifyRpathClosure(appPath, expectedNames);
+  console.log(`postbuild: otool -L 已检查 ${closure.inspected} 个 Mach-O 文件，依赖闭包完整`);
   verifyEmbeddingResources(appPath);
+  verifyOfficeResources(appPath);
   verifyCliResources(appPath);
   verifySignature(appPath);
   console.log("postbuild: codesign --verify --deep --strict 通过");
 }
 
-try {
-  verify();
-} catch (error) {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exitCode = 1;
+export {
+  expandRpath,
+  machODependencies,
+  parseRpaths,
+  resolveDependencyPath,
+  verifyRpathClosure,
+  verify,
+};
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    verify();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
 }

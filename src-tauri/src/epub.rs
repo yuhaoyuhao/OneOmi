@@ -24,6 +24,8 @@ const MAX_CSS_IMPORT_DEPTH: usize = 8;
 const MAX_SEARCH_QUERY_CHARS: usize = 512;
 const MAX_SEARCH_HITS: usize = 500;
 const MAX_EXCERPT_CHARS: usize = 260;
+const MAX_TOC_NODES: usize = 10_000;
+const MAX_TOC_DEPTH: usize = 64;
 const IDPF_FONT_OBFUSCATION: &str = "http://www.idpf.org/2008/embedding";
 const ADOBE_FONT_OBFUSCATION: &str = "http://ns.adobe.com/pdf/enc#RC";
 
@@ -227,6 +229,7 @@ fn epub_search_impl(path: String, query: String) -> Result<Value, String> {
         let text = html_to_text(&decode_text(&bytes));
         let folded_text = text.to_lowercase();
         let mut cursor = 0usize;
+        let mut occurrence = 0usize;
         while let Some(relative) = folded_text[cursor..].find(&folded_query) {
             let start = cursor + relative;
             let end = start + folded_query.len();
@@ -236,7 +239,10 @@ fn epub_search_impl(path: String, query: String) -> Result<Value, String> {
                 "href": chapter.href,
                 "title": chapter.title,
                 "excerpt": excerpt,
+                // 章内第几次命中（0 起）。前端据此跳到具体文字，而不是章首。
+                "occurrence": occurrence,
             }));
+            occurrence += 1;
             if hits.len() >= MAX_SEARCH_HITS {
                 truncated = true;
                 break;
@@ -492,9 +498,13 @@ fn read_entry_bytes<R: Read + std::io::Seek>(
             limit / 1024 / 1024
         ));
     }
-    let capacity = usize::try_from(entry.size()).unwrap_or(usize::MAX);
+    let capacity = usize::try_from(entry.size())
+        .unwrap_or(usize::MAX)
+        .min(usize::try_from(limit).unwrap_or(usize::MAX));
     let mut bytes = Vec::with_capacity(capacity);
     entry
+        .by_ref()
+        .take(limit.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|error| format!("读取{label}失败：{error}"))?;
     if bytes.len() as u64 > limit {
@@ -744,6 +754,7 @@ fn parse_nav(bytes: &[u8], nav_href: &str) -> Result<Vec<TocNode>, String> {
     let mut nav_context: Vec<bool> = Vec::new();
     let mut li_stack: Vec<TocNode> = Vec::new();
     let mut roots = Vec::new();
+    let mut toc_nodes = 0usize;
     let mut link_capture: Option<String> = None;
     let mut link_href: Option<String> = None;
 
@@ -763,10 +774,17 @@ fn parse_nav(bytes: &[u8], nav_href: &str) -> Result<Vec<TocNode>, String> {
                         // candidate collected earlier in the document.
                         roots.clear();
                         li_stack.clear();
+                        toc_nodes = 0;
                         selected_nav = true;
                     }
                     nav_context.push(is_toc || (!selected_nav && nav_seen == 1 && type_value.is_none()));
                 } else if name == "li" && nav_context.last().copied().unwrap_or(false) {
+                    toc_nodes += 1;
+                    if toc_nodes > MAX_TOC_NODES || li_stack.len() >= MAX_TOC_DEPTH {
+                        return Err(format!(
+                            "EPUB 目录超过限制（最多 {MAX_TOC_NODES} 项、{MAX_TOC_DEPTH} 层）"
+                        ));
+                    }
                     li_stack.push(TocNode {
                         title: String::new(),
                         href: String::new(),
@@ -835,6 +853,7 @@ fn parse_ncx(bytes: &[u8], ncx_href: &str) -> Result<Vec<TocNode>, String> {
     let mut buffer = Vec::new();
     let mut stack: Vec<TocNode> = Vec::new();
     let mut roots = Vec::new();
+    let mut toc_nodes = 0usize;
     let mut text_capture = false;
     let mut text_value = String::new();
 
@@ -843,11 +862,19 @@ fn parse_ncx(bytes: &[u8], ncx_href: &str) -> Result<Vec<TocNode>, String> {
             Ok(Event::Start(event)) => {
                 let name = local_name_string(event.name().as_ref());
                 match name.as_str() {
-                    "navpoint" => stack.push(TocNode {
-                        title: String::new(),
-                        href: String::new(),
-                        children: Vec::new(),
-                    }),
+                    "navpoint" => {
+                        toc_nodes += 1;
+                        if toc_nodes > MAX_TOC_NODES || stack.len() >= MAX_TOC_DEPTH {
+                            return Err(format!(
+                                "EPUB 目录超过限制（最多 {MAX_TOC_NODES} 项、{MAX_TOC_DEPTH} 层）"
+                            ));
+                        }
+                        stack.push(TocNode {
+                            title: String::new(),
+                            href: String::new(),
+                            children: Vec::new(),
+                        });
+                    }
                     "text" if !stack.is_empty() => {
                         text_capture = true;
                         text_value.clear();
@@ -1698,10 +1725,12 @@ fn html_to_text(html: &str) -> String {
                 continue;
             }
         }
+        let rest = &html[index..];
+        let ch = rest.chars().next().expect("index is on a character boundary");
         if !in_script && !in_style {
-            text.push(html.as_bytes()[index] as char);
+            text.push(ch);
         }
-        index += 1;
+        index += ch.len_utf8();
     }
     decode_html_entities(&text)
 }
@@ -1915,6 +1944,12 @@ mod tests {
     }
 
     #[test]
+    fn html_to_text_preserves_multibyte_text_and_skips_scripts() {
+        let html = "<body><p>中文搜索关键词</p><script>ignore 中文</script><p>café</p></body>";
+        assert_eq!(html_to_text(html), "中文搜索关键词\ncafé\n");
+    }
+
+    #[test]
     fn restores_idpf_font_bytes_from_real_zip_using_unique_identifier() {
         use base64::Engine;
         // Reference SHA-1 generated independently with Node's crypto module.
@@ -2040,7 +2075,10 @@ mod tests {
         assert!(!html.to_ascii_lowercase().contains("<script"));
 
         let search = epub_search_impl(path.to_string_lossy().into_owned(), "needle".into()).unwrap();
-        assert_eq!(search["hits"].as_array().unwrap().len(), 2);
+        let hits = search["hits"].as_array().unwrap();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0]["occurrence"], 0);
+        assert_eq!(hits[1]["occurrence"], 0);
         assert!(!search["truncated"].as_bool().unwrap());
         fs::remove_file(path).unwrap();
     }
@@ -2049,5 +2087,48 @@ mod tests {
     fn parses_namespaced_local_names() {
         assert!(tag_is("dc:title", "title"));
         assert!(tag_is("opf:meta", "meta"));
+    }
+
+    fn lying_size_zip(declared: u32, chunks: usize) -> Vec<u8> {
+        let mut buf = Vec::new();
+        {
+            let mut writer = zip::ZipWriter::new(Cursor::new(&mut buf));
+            writer
+                .start_file("bomb.bin", SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated))
+                .unwrap();
+            let block = [0u8; 64 * 1024];
+            for _ in 0..chunks {
+                writer.write_all(&block).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        let eocd = buf.windows(4).rposition(|w| w == b"PK\x05\x06".as_slice()).unwrap();
+        let cd = u32::from_le_bytes(buf[eocd + 16..eocd + 20].try_into().unwrap()) as usize;
+        buf[cd + 24..cd + 28].copy_from_slice(&declared.to_le_bytes());
+        buf
+    }
+
+    #[test]
+    fn read_entry_bytes_rejects_zip_bomb_with_lying_declared_size() {
+        let bomb = lying_size_zip(32, 512);
+        let mut archive = ZipArchive::new(Cursor::new(bomb)).unwrap();
+        let error = read_entry_bytes(&mut archive, "bomb.bin", 64 * 1024, "测试").unwrap_err();
+        assert!(error.contains("上限"), "{error}");
+    }
+
+    #[test]
+    fn read_entry_bytes_accepts_entry_at_exact_limit() {
+        let data = vec![7u8; 4096];
+        let mut buf = Vec::new();
+        {
+            let mut writer = zip::ZipWriter::new(Cursor::new(&mut buf));
+            writer
+                .start_file("ok.bin", SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated))
+                .unwrap();
+            writer.write_all(&data).unwrap();
+            writer.finish().unwrap();
+        }
+        let mut archive = ZipArchive::new(Cursor::new(buf)).unwrap();
+        assert_eq!(read_entry_bytes(&mut archive, "ok.bin", 4096, "测试").unwrap(), data);
     }
 }

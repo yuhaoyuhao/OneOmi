@@ -27,6 +27,18 @@ import "./pdf.css";
 const PDF_ZOOM_MIN = 0.5;
 const PDF_ZOOM_MAX = 4;
 const PDF_ZOOM_STEP = 1.25;
+/** zoom 是相对「适宽」的倍率；整页/实际大小会把它设到 0.5 以下。 */
+const clampZoom = (value: number): number => Math.max(0.1, Math.min(8, value));
+
+// İ 等字符的小写会变长；逐码元折叠保持偏移与原文 1:1，高亮才不会错位。
+function foldForSearch(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length; i += 1) {
+    const lower = text[i].toLowerCase();
+    out += lower.length === 1 ? lower : lower[0];
+  }
+  return out;
+}
 
 interface Props {
   path: string;
@@ -138,10 +150,23 @@ function spreadColumn(pageNumber: number): SpreadColumn {
  * 渲染与占位高度必须用同一个口径，否则预留高度和实际页高对不上，
  * 滚动条长度会一路跳。
  */
-function pageFitScale(hostWidth: number, columns: number, intrinsicWidth: number): number {
+function pageFitScale(
+  hostWidth: number,
+  columns: number,
+  intrinsicWidth: number,
+  viewportHeight?: number,
+  intrinsicHeight?: number,
+): { width: number; page: number } {
   const available = Math.max(240, (hostWidth - 32) / columns);
-  return Math.max(0.2, Math.min(1.6, available / intrinsicWidth));
+  const width = Math.max(0.2, Math.min(1.6, available / intrinsicWidth));
+  if (!viewportHeight || !intrinsicHeight) return { width, page: width };
+  // 阅读区高度扣掉导航条与上下留白；整页模式取宽高比例的较小值。
+  const availableHeight = Math.max(240, viewportHeight - 96);
+  const page = Math.max(0.2, Math.min(width, availableHeight / intrinsicHeight));
+  return { width, page };
 }
+
+type PdfFitMode = "width" | "page" | "actual" | "custom";
 
 type PdfOutlineItem = {
   title: string;
@@ -497,6 +522,9 @@ export function PdfViewer({
   const [docState, setDocState] = useState<PdfDocState | null>(null);
   const [pageCount, setPageCount] = useState(0);
   const [zoom, setZoom] = useState(1);
+  const [fitMode, setFitMode] = useState<PdfFitMode>("width");
+  const [fitMetrics, setFitMetrics] = useState<{ width: number; page: number } | null>(null);
+  const fitMetricsRef = useRef<{ width: number; page: number } | null>(null);
   const [hostWidth, setHostWidth] = useState(0);
   const [renderVersion, setRenderVersion] = useState(0);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
@@ -558,6 +586,17 @@ export function PdfViewer({
   const contextKeyRef = useRef("");
   /** 搜索轮次号，用于让过期的扫描提前收手。 */
   const searchRunRef = useRef(0);
+
+  useEffect(() => {
+    const onReaderCommand = (event: Event) => {
+      const command = (event as CustomEvent<string>).detail;
+      if (command === "search") setSidebar("search");
+      if (command === "outline") setSidebar("outline");
+      if (command === "thumbs") setSidebar("thumbs");
+    };
+    window.addEventListener("oneomi:reader-command", onReaderCommand);
+    return () => window.removeEventListener("oneomi:reader-command", onReaderCommand);
+  }, []);
   /** 渲染轮次号：每次 effect 重跑或卸载都会让它失效。 */
   const cycleRef = useRef(0);
   /**
@@ -566,14 +605,19 @@ export function PdfViewer({
    *    等于把陈旧结果写进下一个实例里。
    */
   const timersRef = useRef<Set<number>>(new Set());
-  const later = useCallback((fn: () => void, ms: number) => {
-    const id = window.setTimeout(() => { timersRef.current.delete(id); fn(); }, ms);
-    timersRef.current.add(id);
+  // 打印、命中闪烁/标注聚焦的移除定时器不能被 jumpToPage 清掉，只在卸载时清理。
+  const persistentTimersRef = useRef<Set<number>>(new Set());
+  const later = useCallback((fn: () => void, ms: number, persistent = false) => {
+    const bucket = persistent ? persistentTimersRef.current : timersRef.current;
+    const id = window.setTimeout(() => { bucket.delete(id); fn(); }, ms);
+    bucket.add(id);
     return id;
   }, []);
   useEffect(() => () => {
     for (const id of timersRef.current) window.clearTimeout(id);
     timersRef.current.clear();
+    for (const id of persistentTimersRef.current) window.clearTimeout(id);
+    persistentTimersRef.current.clear();
   }, []);
 
   const activeAnnotation = activeId ? annotations.find((item) => item.id === activeId) ?? null : null;
@@ -1288,6 +1332,8 @@ export function PdfViewer({
       // 🔴 登记"正在画这一页"：整篇 OCR 清理页资源时不能动它，
       //    否则同一页的 proxy 被 cleanup，页面就停在空白。
       paintingPagesRef.current.add(pageNumber);
+      let activeRenderTask: { cancel: () => void } | null = null;
+      let renderRegistered = false;
       try {
         if (dead || generation !== generationRef.current) return;
         const pdfjs = pdfjsRef.current;
@@ -1307,7 +1353,23 @@ export function PdfViewer({
         const displayRotation = pdfPage.rotate + rotation;
         const intrinsic = pdfPage.getViewport({ scale: 1, rotation: displayRotation });
         // 双页并排时每页只有约一半宽度，fit 上限要跟着降，否则两页各自按整宽算 scale 会撑破容器。
-        const fit = pageFitScale(hostWidth, layoutColumns(layout), intrinsic.width);
+        const shell = host.closest(".omi-pdf-shell") as HTMLElement | null;
+        const metrics = pageFitScale(
+          hostWidth,
+          layoutColumns(layout),
+          intrinsic.width,
+          shell?.clientHeight || window.innerHeight,
+          intrinsic.height,
+        );
+        if (generation === generationRef.current) {
+          fitMetricsRef.current = metrics;
+          setFitMetrics((previous) => (
+            previous && previous.width === metrics.width && previous.page === metrics.page
+              ? previous
+              : metrics
+          ));
+        }
+        const fit = metrics.width;
         const cssViewport = pdfPage.getViewport({ scale: fit * zoom, rotation: displayRotation });
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const pixelCap = Math.sqrt(RENDER_MAX_PIXELS / Math.max(1, intrinsic.width * intrinsic.height));
@@ -1329,6 +1391,7 @@ export function PdfViewer({
         root.appendChild(canvas);
         slot.appendChild(root);
         const renderTask = pdfPage.render({ canvasContext: context, viewport: renderViewport });
+        activeRenderTask = renderTask;
         const textContent = await pdfPage.getTextContent({ includeMarkedContent: true });
         const hasText = textContent.items.some((item) => "str" in item && typeof item.str === "string" && item.str.trim());
         const hasImages = hasText && typeof pdfPage.getOperatorList === "function"
@@ -1372,6 +1435,7 @@ export function PdfViewer({
         const current = pagesRef.current;
         if (current.has(pageNumber)) { releasePage(pdfPage); return; }
         current.set(pageNumber, next);
+        renderRegistered = true;
         if (pageNumber === currentPageRef.current) {
           pageStateRef.current = next;
           pageTextRef.current = next;
@@ -1382,6 +1446,9 @@ export function PdfViewer({
         }
         await renderTask.promise;
       } finally {
+        if (activeRenderTask && !renderRegistered) {
+          try { activeRenderTask.cancel(); } catch { /* already completed */ }
+        }
         paintingPagesRef.current.delete(pageNumber);
       }
     };
@@ -1455,7 +1522,7 @@ export function PdfViewer({
       // 🔴 口径必须与 paint 里一致：单列按整宽算，双页连续每页按半宽算。
       //    早先这里按双页除以 2，预留高度只有实际的一半，
       //    滚动条长度和每页落点会一路跳 —— 正是这段代码想避免的事。
-      const baseFit = pageFitScale(hostWidth, layoutColumns(layout), firstViewport.width);
+      const baseFit = pageFitScale(hostWidth, layoutColumns(layout), firstViewport.width).width;
       const baseHeight = firstViewport.height * baseFit * zoom + 24;
 
       for (let target = 1; target <= numPages; target += 1) {
@@ -1604,7 +1671,7 @@ export function PdfViewer({
     if (state && existing && existing.generation === state.generation) {
       pendingHitRef.current = null;
       setSearchFlash({ page: hit.page, start: hit.start, end: hit.end });
-      later(() => setSearchFlash(null), 1600);
+      later(() => setSearchFlash(null), 1600, true);
     } else {
       pendingHitRef.current = hit;
     }
@@ -1620,7 +1687,7 @@ export function PdfViewer({
     if (!state || state.generation !== generationRef.current) return;
     pendingHitRef.current = null;
     setSearchFlash({ page: pending.page, start: pending.start, end: pending.end });
-    later(() => setSearchFlash(null), 1600);
+    later(() => setSearchFlash(null), 1600, true);
   }, [renderVersion, later]);
 
   /** 把当前搜索命中画成正文里的高亮块，并在页内滚到它。 */
@@ -1701,7 +1768,7 @@ export function PdfViewer({
     setSearchBusy(true);
     setSearchNotice(null);
     const generation = state.generation;
-    const needle = query.toLowerCase();
+    const needle = foldForSearch(query);
     const hits: PdfSearchHit[] = [];
     try {
       for (let pageNumber = 1; pageNumber <= state.pdf.numPages && hits.length < SEARCH_MAX_HITS; pageNumber += 1) {
@@ -1720,7 +1787,7 @@ export function PdfViewer({
             text = ocr ? ocr.lines.map((line) => line.text).join("") : "";
           }
         }
-        const haystack = text.toLowerCase();
+        const haystack = foldForSearch(text);
         let cursor = haystack.indexOf(needle);
         while (cursor !== -1 && hits.length < SEARCH_MAX_HITS) {
           hits.push({ page: pageNumber, start: cursor, end: cursor + needle.length, text: text.slice(Math.max(0, cursor - 24), cursor + needle.length + 24) });
@@ -1786,7 +1853,7 @@ export function PdfViewer({
       if (target) {
         target.scrollIntoView?.({ block: "center", behavior: "smooth" });
         target.classList.add("omi-pdf-annotation-focus");
-        later(() => target.classList.remove("omi-pdf-annotation-focus"), 1300);
+        later(() => target.classList.remove("omi-pdf-annotation-focus"), 1300, true);
       }
     }
   }, [focusAnnotationId, later, rotation]);
@@ -1924,17 +1991,23 @@ export function PdfViewer({
 
   useEffect(() => {
     if (!registerZoom) return;
-    registerZoom((factor) => setZoom((current) => (factor === 1 ? 1 : Math.max(PDF_ZOOM_MIN, Math.min(PDF_ZOOM_MAX, current * factor)))));
+    registerZoom((factor) => {
+      if (factor === 1) {
+        setZoom(1);
+        setFitMode("width");
+        return;
+      }
+      setZoom((current) => clampZoom(current * factor));
+      setFitMode("custom");
+    });
   }, [registerZoom]);
 
-  /* 点页面任意处 → 整页放大。
-   * 🔴 这里做的是**整页**放大，不是文档里单张图片弹出。PDF 页是一张
-   *    canvas 位图，图片已和文字一起烘进位图里；要定位「哪张图、图在哪」
-   *    得解析 getOperatorList 里 paintImageXObject 的参数并累加变换矩阵，
-   *    那是 pdf.js 内部表示、升级即失效。整页放大复用当前页面 canvas，
-   *    不会因为 pdf.js 升级而错位；canvas 受像素上限保护，极高倍率下
-   *    灯箱图像可能变软，不能把它当成原始 PDF 的无限分辨率导出。
-   *    不想让用户误以为这是"单图弹窗"，标题里写明是整页。
+  /* 整页预览走显式按钮，不再"点哪都弹"。
+   * 🔴 阅读时点击页面主要用于定位/选字/取消选区，单击就弹灯箱会把选区打断，
+   *    也没有对应的键盘路径。这里做的仍是**整页**放大，不是单图弹出：
+   *    PDF 页是一张 canvas 位图，图片已和文字一起烘进位图里；整页放大
+   *    复用当前页面 canvas，不受 pdf.js 内部表示影响。像素上限保护仍然生效，
+   *    极高倍率下灯箱图像可能变软，不能把它当成原始 PDF 的无限分辨率导出。
    */
   /** 目录树。递归渲染，因为 PDF 书签本身就是任意深度的树。 */
   const renderOutline = (nodes: PdfOutlineItem[], depth = 0): React.ReactNode => nodes.map((node, index) => {
@@ -1990,7 +2063,7 @@ export function PdfViewer({
     );
     win.document.close();
     win.focus();
-    later(() => { win.print(); }, 350);
+    later(() => { win.print(); }, 350, true);
   }, [later]);
 
   const stepHit = useCallback((delta: number) => {
@@ -2002,19 +2075,13 @@ export function PdfViewer({
     });
   }, [jumpToHit, searchHits]);
 
-  const openPageShot = useCallback((event: React.MouseEvent) => {
-    const target = event.target as HTMLElement | null;
-    const pageEl = target?.closest?.(".omi-pdf-page") as HTMLElement | null;
-    if (!pageEl) return;
-    // 选区/标注交互要优先，别在拖选文字时弹出灯箱
-    if (event.button !== 0) return;
-    // 拖选文字松手也会冒泡成 click；此时弹整页灯箱会把选区直接打断。
-    // 🔴 getSelection() 在没有焦点时可能是 null：写成 !isCollapsed 会在
-    //    null 上取到 undefined，把灯箱整个关掉（点了没反应）。
-    const selection = document.getSelection();
-    if (selection && !selection.isCollapsed) return;
-    // 标注编辑器开着时点页面是在操作编辑器，不是要看大图。
-    if (selectionRef.current || activeIdRef.current) return;
+  const openPageShot = useCallback((pageNumber: number) => {
+    const host = hostRef.current;
+    const pageEl = host?.querySelector<HTMLElement>(`.omi-pdf-page[data-page="${pageNumber}"]`);
+    if (!pageEl) {
+      setOcrError("这一页还没有渲染完成，稍后再试");
+      return;
+    }
     const canvas = pageEl.querySelector("canvas");
     if (!canvas) return;
     let src: string;
@@ -2025,18 +2092,62 @@ export function PdfViewer({
       return;
     }
     if (!src || src === "data:,") return;
-    const shown = pageStateRef.current?.page ?? page;
-    setPageShot({ src, alt: `${fileNameOf(path)} 第 ${shown} 页（整页）` });
-  }, [page, path]);
+    setPageShot({ src, alt: `${fileNameOf(path)} 第 ${pageNumber} 页（整页）` });
+  }, [path]);
 
   /* 页面位置记进「继续阅读」。PDF 是 canvas 位图渲染，字已经画进位图，
    * 字号与字体对它无效（见 readerSettings.ts 的说明），这里只管缩放与页码。 */
   const zoomBy = useCallback((factor: number) => {
-    setZoom((current) => Math.max(PDF_ZOOM_MIN, Math.min(PDF_ZOOM_MAX, current * factor)));
+    setZoom((current) => clampZoom(current * factor));
+    setFitMode("custom");
   }, []);
-  const setZoomPercent = useCallback((value: number) => {
-    setZoom(Math.max(PDF_ZOOM_MIN, Math.min(PDF_ZOOM_MAX, value)));
+
+  /** 适宽：100% 是「正好铺满可用宽度」，不是 PDF 的物理尺寸。 */
+  const fitWidth = useCallback(() => {
+    setZoom(1);
+    setFitMode("width");
   }, []);
+
+  /** 整页：按当前页的宽高比例取较小值，保证整页都在阅读区里。 */
+  const fitPage = useCallback(() => {
+    const metrics = fitMetricsRef.current;
+    if (!metrics) return;
+    setZoom(clampZoom(metrics.page / metrics.width));
+    setFitMode("page");
+  }, []);
+
+  /** 实际大小：1 CSS px 对应 1 PDF pt，不再被适宽倍率放大或缩小。 */
+  const actualSize = useCallback(() => {
+    const metrics = fitMetricsRef.current;
+    if (!metrics) return;
+    setZoom(clampZoom(1 / metrics.width));
+    setFitMode("actual");
+  }, []);
+
+  const setZoomPercent = useCallback((percent: number) => {
+    const metrics = fitMetricsRef.current;
+    if (!metrics) return;
+    setZoom(clampZoom((percent / 100) / metrics.width));
+    setFitMode("custom");
+  }, []);
+
+  const actualPercent = Math.round((fitMetrics?.width ?? 1) * zoom * 100);
+
+  // 窗口/侧栏改变可用宽度后，适宽、整页和实际大小都要重新贴合；
+  // 自定义比例则保持用户选定的倍率。
+  useEffect(() => {
+    if (!fitMetrics) return;
+    const desired = fitMode === "width"
+      ? 1
+      : fitMode === "page"
+        ? fitMetrics.page / fitMetrics.width
+        : fitMode === "actual"
+          ? 1 / fitMetrics.width
+          : null;
+    if (desired === null) return;
+    const next = clampZoom(desired);
+    setZoom((current) => (Math.abs(current - next) < 0.001 ? current : next));
+  }, [fitMetrics, fitMode]);
 
   useEffect(() => {
     if (!pageCount || page < 1) return;
@@ -2353,6 +2464,7 @@ export function PdfViewer({
           <button type="button" title="逆时针旋转 90°" aria-label="逆时针旋转" onClick={() => setRotation((value) => (value + 270) % 360)}>↺</button>
           <button type="button" title="顺时针旋转 90°" aria-label="顺时针旋转" onClick={() => setRotation((value) => (value + 90) % 360)}>↻</button>
           <button type="button" title="打印已渲染的页面" aria-label="打印" onClick={() => void printPages()}>打印</button>
+          <button type="button" title="放大查看当前整页" onClick={() => openPageShot(visiblePage || page)}>整页预览</button>
           <button type="button" className={`omi-pdf-ocr-entry${ocrPanel ? " on" : ""}`}
             title="整篇 OCR：识别全文并导出到本地"
             aria-pressed={ocrPanel}
@@ -2416,7 +2528,7 @@ export function PdfViewer({
           ) : null}
         </section>
       )}
-      <div ref={hostRef} className="omi-pdf-host" aria-busy={!docState && !showPasswordPrompt && !openError} onClick={openPageShot}>
+      <div ref={hostRef} className="omi-pdf-host" aria-busy={!docState && !showPasswordPrompt && !openError}>
         {!docState && !openError && !showPasswordPrompt && <div className="center-msg"><span className="spin" />正在打开 PDF…</div>}
       </div>
       </div>
@@ -2425,28 +2537,31 @@ export function PdfViewer({
       ) : null}
       {docState && (
         <div className="omi-pdf-zoom" role="toolbar" aria-label="页面缩放">
+          <button type="button" className={fitMode === "width" ? "on" : ""} aria-pressed={fitMode === "width"}
+            disabled={!fitMetrics} onClick={fitWidth} title="适宽：铺满可用宽度">适宽</button>
+          <button type="button" className={fitMode === "page" ? "on" : ""} aria-pressed={fitMode === "page"}
+            disabled={!fitMetrics} onClick={fitPage} title="整页：宽高都放进阅读区">整页</button>
+          <button type="button" className={fitMode === "actual" ? "on" : ""} aria-pressed={fitMode === "actual"}
+            disabled={!fitMetrics} onClick={actualSize} title="实际大小：1:1 显示页面">实际</button>
+          <span className="omi-pdf-zoom-sep" aria-hidden="true" />
           <button type="button" onClick={() => zoomBy(1 / PDF_ZOOM_STEP)} aria-label="缩小" title="缩小">−</button>
-          {/* 🔴 用滑块而不是纯 ±：需求选定的是 50%–400% 连续可调。
-              ± 使用 1.25 倍累乘，会产生 156%、195% 等非 5% 刻度；
-              让滑块接受 1% 步进，避免 thumb 被吸附到与旁边文字不同的位置。 */}
+          {/* 滑块显示的是**实际**缩放比例：适宽 100% 只是刚好铺满宽度，
+              和 PDF 的物理 100% 不是一回事。 */}
           <input
             type="range"
             min={PDF_ZOOM_MIN * 100}
             max={PDF_ZOOM_MAX * 100}
             step={1}
-            value={Math.round(zoom * 100)}
-            onChange={(event) => setZoomPercent(Number(event.target.value) / 100)}
+            value={Math.max(PDF_ZOOM_MIN * 100, Math.min(PDF_ZOOM_MAX * 100, actualPercent))}
+            disabled={!fitMetrics}
+            onChange={(event) => setZoomPercent(Number(event.target.value))}
             aria-label="页面缩放比例"
-            title={`${Math.round(zoom * 100)}%`}
+            aria-valuetext={`${actualPercent}%`}
+            title={`${actualPercent}%`}
           />
-          <button
-            type="button"
-            className="omi-pdf-zoom-value"
-            onClick={() => setZoomPercent(1)}
-            title="回到 100%"
-          >{Math.round(zoom * 100)}%</button>
+          <output className="omi-pdf-zoom-value" title="当前实际缩放比例">{actualPercent}%</output>
           <button type="button" onClick={() => zoomBy(PDF_ZOOM_STEP)} aria-label="放大" title="放大">+</button>
-          <span className="omi-pdf-zoom-hint">点页面可放大整页 · 字号/字体不适用</span>
+          <span className="omi-pdf-zoom-hint">PDF 为固定版式，字号随页面缩放</span>
         </div>
       )}
       {showSelectionComposer && selection && (

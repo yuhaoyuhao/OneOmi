@@ -1,9 +1,9 @@
 [package]
 name = "oneomi"
-version = "1.9.0"
+version = "1.9.9"
 description = "OneOmi —— 本地文件阅读器与 Agent 工作台"
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.90"
 
 [lib]
 name = "oneomi_lib"

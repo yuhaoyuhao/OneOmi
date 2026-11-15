@@ -75,9 +75,12 @@ const state = {
   saveCalls: [],
   dialogPath: "/tmp/thought-cards.md",
   confirmResult: true,
+  confirmCalls: [],
   sourceCalls: [],
   knowledgeChecks: [],
   revisions: [],
+  annotationTrash: [],
+  revisionTrash: [],
   revisionCardUpdates: [],
   revisionDeletes: [],
   revisionReads: 0,
@@ -94,6 +97,7 @@ const state = {
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const annotationsModule = {
   readAnnotations: async () => clone(state.annotations),
+  readAnnotationTrash: async () => clone(state.annotationTrash),
   updateAnnotation: async (id, patch) => {
     state.updateCalls.push({ id, patch: clone(patch) });
     if (state.failUpdate) throw new Error("模拟写入失败");
@@ -106,9 +110,18 @@ const annotationsModule = {
   deleteAnnotation: async (id) => {
     state.deleteCalls += 1;
     if (state.deleteGate) await state.deleteGate.promise;
+    const deleted = state.annotations.find((item) => item.id === id);
     const before = state.annotations.length;
     state.annotations = state.annotations.filter((item) => item.id !== id);
+    if (deleted) state.annotationTrash.unshift({ deletedAt: Date.now(), annotation: clone(deleted) });
     return state.annotations.length !== before;
+  },
+  restoreAnnotationFromTrash: async (id) => {
+    const index = state.annotationTrash.findIndex((entry) => entry.annotation.id === id);
+    if (index < 0) return null;
+    const [entry] = state.annotationTrash.splice(index, 1);
+    state.annotations.push(clone(entry.annotation));
+    return clone(entry.annotation);
   },
 };
 const api = {
@@ -120,7 +133,7 @@ const api = {
 };
 const dialog = {
   save: async () => state.dialogPath,
-  confirm: async () => state.confirmResult,
+  confirm: async (_message, options) => { state.confirmCalls.push(options ?? {}); return state.confirmResult; },
 };
 
 const deferred = () => {
@@ -156,6 +169,7 @@ function compileModule(sourcePath) {
     };
     if (specifier === "../lib/checkRevisions") return {
       readCheckRevisions: async () => { state.revisionReads += 1; return clone(state.revisions); },
+      readCheckRevisionTrash: async () => clone(state.revisionTrash),
       subscribeCheckRevisions: () => () => {},
       setCheckRevisionCard: async (id, isCard) => {
         state.revisionCardUpdates.push({ id, isCard });
@@ -166,9 +180,18 @@ function compileModule(sourcePath) {
       },
       deleteCheckRevision: async (id) => {
         state.revisionDeletes.push(id);
+        const deleted = state.revisions.find((item) => item.id === id);
         const before = state.revisions.length;
         state.revisions = state.revisions.filter((item) => item.id !== id);
+        if (deleted) state.revisionTrash.unshift({ deletedAt: Date.now(), revision: clone(deleted) });
         return state.revisions.length !== before;
+      },
+      restoreCheckRevisionFromTrash: async (id) => {
+        const index = state.revisionTrash.findIndex((entry) => entry.revision.id === id);
+        if (index < 0) return null;
+        const [entry] = state.revisionTrash.splice(index, 1);
+        state.revisions.push(clone(entry.revision));
+        return clone(entry.revision);
       },
     };
     if (specifier === "../lib/checkExport") return checkExportModule;
@@ -331,10 +354,19 @@ await act(async () => {
   await tick();
 });
 ok("删除操作串行防双击", state.deleteCalls === 1);
+ok("删除确认使用明确的中文动作", state.confirmCalls.at(-1)?.okLabel === "删除笔记" && state.confirmCalls.at(-1)?.cancelLabel === "取消");
 deleteGate.resolve();
 state.deleteGate = null;
 await flush();
 ok("删除完成后移除卡片", !state.annotations.some((item) => item.id === "c2"));
+await act(async () => { buttonWithText(host, "回收站")?.click(); await tick(); });
+await flush();
+ok("回收站显示刚删除的笔记", text().includes("Beta 原文") && text().includes("恢复"));
+await act(async () => { buttonWithText(host, "恢复")?.click(); await tick(); });
+await flush();
+ok("回收站恢复后笔记回到列表", state.annotations.some((item) => item.id === "c2") && state.annotationTrash.length === 0);
+await act(async () => { buttonWithText(host, "所有标注")?.click(); await tick(); });
+await flush();
 
 const allSearch = host.querySelector("input[aria-label='搜索标注']");
 await setInput(allSearch, "Alpha");
@@ -442,6 +474,12 @@ const allRevisionCard = host.querySelector('.omi-check-revision-card');
 await act(async () => { buttonWithText(allRevisionCard, '删除')?.click(); await tick(); });
 await flush();
 ok('deleting a revision does not delete the owning check history', state.revisionDeletes.at(-1) === 'rev-card-1' && state.knowledgeChecks.some((item) => item.id === 'kc-revision') && !text().includes('修订后的理解'));
+await act(async () => { buttonWithText(host, "回收站")?.click(); await tick(); });
+await flush();
+ok('回收站显示已删除的理解修订', text().includes('修订后的理解') && text().includes('恢复'));
+await act(async () => { buttonWithText(host, "恢复")?.click(); await tick(); });
+await flush();
+ok('恢复理解修订后重新出现在列表', state.revisions.some((item) => item.id === 'rev-card-1') && state.revisionTrash.length === 0);
 state.revisions = [{
   id: 'rev-card-2', checkId: 'kc-revision', createdAt: 62, text: '用于导出的修订', isCard: true,
   source: { path: '/docs/alpha.md', quote: '', start: 0, end: 0, prefix: '', suffix: '', heading: '' },
@@ -463,6 +501,19 @@ await act(async () => { buttonWithText(host, "导出当前结果")?.click(); awa
 await flush();
 const visibleRevisedExport = state.saveCalls.at(-1)?.content ?? "";
 ok("card export follows the visible revision and uses absolute paths only after opting in", visibleRevisedExport.includes("用于导出的修订") && visibleRevisedExport.includes("/docs/alpha.md") && !visibleRevisedExport.includes("““"), visibleRevisedExport.slice(0,240));
+
+await act(async () => {
+  root.render(React.createElement(ThoughtCards, {
+    onClose: () => {},
+    onOpenSource: async () => true,
+    onReadingAi: launch => aiLaunches.push(launch),
+    initialTab: "all",
+    initialFileFilter: "/docs/alpha.md",
+  }));
+  await tick();
+});
+await flush();
+ok("初始页签与文件筛选可直接打开当前文档全部笔记", [...host.querySelectorAll('[role="tab"]')].find((item) => item.getAttribute("aria-selected") === "true")?.textContent?.startsWith("所有标注") && text().includes("Alpha 原文") && text().includes("Underline 原文"));
 
 await act(async () => { root.unmount(); await tick(); });
 console.log(`\n${pass} 通过 · ${fail} 失败\n`);

@@ -140,16 +140,20 @@ async function run() {
 {
   const rust = src("src-tauri/src/agent.rs");
   const takeCtl = must(braceFn(rust, "pub fn take_control_request", { skip: rustSkip }), "take_control_request");
-  ok("take_control_request 会清空请求",
-    /atomic_write\(&path,\s*b"\{\}"\)/.test(takeCtl),
-    `只读不清空 → 前端 700ms 轮询会重复执行\n${takeCtl}`);
-  ok("take_control_request 的清空发生在返回之前",
-    takeCtl.indexOf('b"{}"') < takeCtl.indexOf("Ok(Some("),
-    takeCtl);
-
   const takeApp = must(braceFn(rust, "pub fn take_app_request", { skip: rustSkip }), "take_app_request");
-  ok("take_app_request 会清空请求",
-    /atomic_write\(&path,\s*b"\{\}"\)/.test(takeApp),
+  const claim = must(braceFn(rust, "fn claim_json_request", { skip: rustSkip }), "claim_json_request");
+  // 认领语义从「读后写空」升级成「rename 原子移走」：轮询方不可能
+  // 在读取与清空之间插进来重复消费。
+  const movesRequest = /fs::rename\(path,\s*&claim\)/.test(claim)
+    && /remove_file\(&?claim\)/.test(claim);
+  ok("take_control_request 通过原子认领清空请求",
+    /claim_json_request\(&path,\s*true\)/.test(takeCtl) && movesRequest,
+    `只读不清空 → 前端 700ms 轮询会重复执行\n${takeCtl}`);
+  ok("控制请求补回空文件时不覆盖新请求",
+    /create_new\(true\)/.test(claim) && /b"\{\}"/.test(claim),
+    claim);
+  ok("take_app_request 通过原子认领清空请求",
+    /claim_json_request\(&path,\s*false\)/.test(takeApp) && movesRequest,
     `只读不清空 → convert 会重复执行并重复写盘\n${takeApp}`);
 }
 
@@ -502,6 +506,8 @@ async function run() {
         /pub const CONTROL_LOCK/.test(lineText)
         // 启动清理（lib.rs：agent 崩了会留下锁，必须清）
         || (rel === "src-tauri/src/lib.rs" && /remove_dir_all\(.*CONTROL_LOCK/.test(lineText))
+        // 同一段清理逻辑先算出锁目录再检查 owner
+        || (rel === "src-tauri/src/lib.rs" && /dir\.join\(agent::CONTROL_LOCK\)/.test(lineText))
         // 通道文件清单：报给 App 看有哪些通道文件
         || /\("controlLock",\s*CONTROL_LOCK\)/.test(lineText)
         ;

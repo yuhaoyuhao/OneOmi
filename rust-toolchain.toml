@@ -1,0 +1,7 @@
+[toolchain]
+# MSRV 由 src-tauri/Cargo.toml 的 rust-version = "1.90" 强制：
+# 低于它的工具链会在 cargo 元数据阶段直接报错。这里跟随 rustup 的
+# stable，避免每个开发者再装一份固定版本；profile 保持 minimal，
+# 与 CI 的安装体积一致。
+channel = "stable"
+profile = "minimal"

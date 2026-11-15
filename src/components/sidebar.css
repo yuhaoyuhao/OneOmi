@@ -322,11 +322,46 @@
   gap: 1px;
 }
 
+.omi-select-toggle {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 10px;
+  cursor: pointer;
+}
+.omi-select-toggle:hover { background: var(--bg-hover); color: var(--text); }
+.omi-select-toggle.is-on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.omi-search-global { border: 0; border-radius: 4px; background: transparent; color: var(--text-faint); font-size: 10px; font-family: var(--sans); cursor: pointer; }
+.omi-search-global:hover { background: var(--bg-hover); color: var(--text); }
+.omi-batch-bar { flex: 0 0 auto; padding: 7px 9px; border-bottom: 1px solid var(--border); background: var(--accent-soft); color: var(--text-dim); font-size: 10px; }
+.omi-batch-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.omi-batch-actions button,
+.omi-batch-actions select { height: 23px; padding: 0 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg-raised); color: var(--text-dim); font-size: 9.5px; }
+.omi-batch-actions button { cursor: pointer; }
+.omi-batch-actions button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.omi-batch-actions button:disabled,
+.omi-batch-actions select:disabled { opacity: .45; }
+.omi-file-row.is-selected { background: var(--accent-soft); }
+.omi-file-select { width: 13px; height: 13px; flex: 0 0 auto; margin: 0; }
 .omi-empty-row {
   padding: 5px 8px 6px 30px;
   color: var(--omi-muted);
   font-size: 10.5px;
   line-height: 1.4;
+}
+.omi-empty-row button {
+  margin-left: 6px;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-raised);
+  color: var(--accent);
+  font-size: 9px;
+  cursor: pointer;
 }
 
 .omi-file-row {

@@ -232,7 +232,7 @@ export function useAgentChannel(ctx: UiContext, agentOnline: boolean) {
           const req = app.request;
           const ok = (await (window as any).__oneomiAppRequest?.(req, agentToken())) ?? false;
           await api.replyApp({
-            at: req.at, ok,
+            id: req.id, at: req.at, atUnix: req.atUnix, ok,
             detail: ok ? "已完成" : "OneOmi 没有执行这个请求（见调试日志）",
           });
           setBusy(false);

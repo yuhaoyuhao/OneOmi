@@ -29,6 +29,105 @@ pub fn with_write_lock<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, St
     f()
 }
 
+pub struct DataFileLock {
+    dir: PathBuf,
+    token: String,
+}
+
+impl Drop for DataFileLock {
+    fn drop(&mut self) {
+        let owner = std::fs::read_to_string(self.dir.join("owner")).unwrap_or_default();
+        if owner.contains(&self.token) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
+fn lock_owner_age(owner: &serde_json::Value) -> Option<u64> {
+    let at = owner.get("at")?.as_u64()?;
+    Some(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis() as u64)
+        .map(|now| now.saturating_sub(at))
+}
+
+fn data_lock_is_stale(dir: &Path) -> bool {
+    let owner = std::fs::read_to_string(dir.join("owner"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+    if let Some(owner) = owner {
+        if let Some(pid) = owner.get("pid").and_then(|value| value.as_i64()) {
+            #[cfg(unix)]
+            {
+                let alive = pid > 0
+                    && unsafe { libc::kill(pid as i32, 0) == 0 };
+                if alive && lock_owner_age(&owner).is_some_and(|age| age < 60_000) {
+                    return false;
+                }
+                if alive {
+                    return true;
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = pid;
+            }
+        }
+    }
+    std::fs::metadata(dir)
+        .ok()
+        .and_then(|metadata| metadata.modified().ok())
+        .and_then(|modified| modified.elapsed().ok())
+        .is_some_and(|age| age > std::time::Duration::from_secs(60))
+}
+
+/// CLI（folder/tag）与 App 共用同一把跨进程数据锁，避免 read-modify-write 互相覆盖。
+pub fn lock_app_data(path: &Path) -> Result<DataFileLock, String> {
+    let file_name = path.file_name().and_then(|name| name.to_str()).ok_or("数据文件没有文件名")?;
+    let dir = path.with_file_name(format!(".{file_name}.lock"));
+    let token = format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0)
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match std::fs::create_dir(&dir) {
+            Ok(()) => {
+                let at = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|duration| duration.as_millis() as u64)
+                    .unwrap_or(0);
+                let owner = serde_json::json!({
+                    "pid": std::process::id(),
+                    "token": token,
+                    "at": at,
+                });
+                if let Err(error) = std::fs::write(dir.join("owner"), owner.to_string()) {
+                    let _ = std::fs::remove_dir_all(&dir);
+                    return Err(format!("写数据文件锁失败：{error}"));
+                }
+                return Ok(DataFileLock { dir, token });
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                if data_lock_is_stale(&dir) {
+                    let _ = std::fs::remove_dir_all(&dir);
+                    continue;
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err("数据文件正被另一个进程修改，请稍后重试".into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(error) => return Err(format!("创建数据文件锁失败：{error}")),
+        }
+    }
+}
+
 fn with_lock<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     with_write_lock(f)
 }
@@ -363,8 +462,17 @@ pub fn write_text_checked(
 }
 
 fn write_with_snapshot_locked(path: &Path, bytes: &[u8]) -> Result<Option<String>, String> {
-    let existing = match std::fs::read(path) {
-        Ok(v) => Some(v),
+    let existing = match std::fs::File::open(path) {
+        Ok(file) => {
+            let mut current = Vec::new();
+            file.take(MAX_TEXT_BYTES + 1)
+                .read_to_end(&mut current)
+                .map_err(|e| format!("读原文件失败：{e}"))?;
+            if current.len() as u64 > MAX_TEXT_BYTES {
+                return Err("原文件超过 64MB 上限".into());
+            }
+            Some(current)
+        }
         // 🔴 只有「文件不存在」才等于「没有旧内容可备份」。其余读错误
         //    （权限、目录、I/O 故障）必须报出来：折叠成 None 会让
         //    write_with_snapshot_locked 直接覆盖，用户的旧内容就永久没了。
@@ -419,22 +527,26 @@ fn prune_dir(dir: &Path, keep: usize) -> Result<usize, String> {
     if !dir.exists() {
         return Ok(0);
     }
-    let mut entries: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(dir)
+    let mut entries: Vec<(std::time::SystemTime, u64, PathBuf)> = std::fs::read_dir(dir)
         .map_err(|e| e.to_string())?
         .filter_map(|e| e.ok())
         .filter_map(|e| {
             let m = e.metadata().ok()?;
-            Some((m.modified().ok()?, e.path()))
+            Some((m.modified().ok()?, m.len(), e.path()))
         })
         .collect();
-    if entries.len() <= keep {
-        return Ok(0);
-    }
     entries.sort_by(|a, b| b.0.cmp(&a.0));
     let mut removed = 0;
-    for (_, p) in entries.into_iter().skip(keep) {
-        if std::fs::remove_file(&p).is_ok() {
-            removed += 1;
+    let mut total_bytes = 0u64;
+    for (index, (_, size, path)) in entries.into_iter().enumerate() {
+        let over_count = index >= keep;
+        let over_bytes = index > 0 && total_bytes.saturating_add(size) > SNAPSHOT_BYTES_PER_FILE;
+        if over_count || over_bytes {
+            if std::fs::remove_file(&path).is_ok() {
+                removed += 1;
+            }
+        } else {
+            total_bytes = total_bytes.saturating_add(size);
         }
     }
     Ok(removed)
@@ -446,6 +558,7 @@ fn prune_dir(dir: &Path, keep: usize) -> Result<usize, String> {
 ///    按 mtime 从最旧开始删 —— 于是用户改得多的文件会把别人文件的
 ///    历史版本整片清掉（谁的文件多，谁的版本就没了），而不是自己收敛。
 pub(crate) const SNAPSHOT_CAP_PER_FILE: usize = 20;
+const SNAPSHOT_BYTES_PER_FILE: u64 = 64 * 1024 * 1024;
 
 /// 收敛全部快照目录。
 ///
@@ -517,7 +630,14 @@ pub fn read_snapshot(path: &Path, id: &str) -> Result<String, String> {
         return Err("非法快照 id".into());
     }
     let p = snapshot_dir(path)?.join(id);
-    let bytes = std::fs::read(&p).map_err(|e| format!("读快照失败：{e}"))?;
+    let file = std::fs::File::open(&p).map_err(|e| format!("读快照失败：{e}"))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_TEXT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("读快照失败：{e}"))?;
+    if bytes.len() as u64 > MAX_TEXT_BYTES {
+        return Err(format!("快照超过 {} MB 上限", MAX_TEXT_BYTES / 1024 / 1024));
+    }
     Ok(decode_text_bytes(&bytes))
 }
 
@@ -722,6 +842,20 @@ mod tests {
         let err = write_with_snapshot(&sub, b"new").unwrap_err();
         assert!(err.contains("读原文件失败"), "实际：{err}");
 
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn write_with_snapshot_refuses_oversized_original() {
+        let dir = scratch("oversized");
+        let path = dir.join("big.json");
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(MAX_TEXT_BYTES + 1)
+            .unwrap();
+        let err = write_with_snapshot(&path, b"new").unwrap_err();
+        assert!(err.contains("64MB"), "实际：{err}");
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), MAX_TEXT_BYTES + 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -19,6 +19,7 @@ mod docs;
 pub mod media;
 pub mod paths;
 pub mod store;
+pub mod session_trash;
 pub mod codex_runner;
 pub mod reading_ai;
 pub mod knowledge_ai;
@@ -36,14 +37,91 @@ pub use agent::{
     TAGS_FILE,
 };
 
+/// 进程级单实例锁。返回的文件句柄必须活到 `main` 结束。
+#[cfg(unix)]
+pub fn acquire_instance_lock() -> std::io::Result<Option<std::fs::File>> {
+    use std::os::unix::io::AsRawFd;
+    let dir = data_dir().map_err(std::io::Error::other)?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(dir.join("oneomi-instance.lock"))?;
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc == 0 {
+        return Ok(Some(file));
+    }
+    let error = std::io::Error::last_os_error();
+    match error.raw_os_error() {
+        // EWOULDBLOCK 与 EAGAIN 在支持的平台上同值；用 guard 避免
+        // 匹配模式被判成不可达。
+        Some(code) if code == libc::EWOULDBLOCK || code == libc::EAGAIN => Ok(None),
+        _ => Err(error),
+    }
+}
+
+#[cfg(not(unix))]
+pub fn acquire_instance_lock() -> std::io::Result<Option<std::fs::File>> {
+    let dir = data_dir().map_err(std::io::Error::other)?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(dir.join("oneomi-instance.lock"))?;
+    Ok(Some(file))
+}
+
+fn control_lock_owner_alive(lock_dir: &std::path::Path) -> bool {
+    let owner = std::fs::read_to_string(lock_dir.join("owner.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+    let Some(pid) = owner
+        .as_ref()
+        .and_then(|value| value.get("pid"))
+        .and_then(|value| value.as_i64())
+    else {
+        return false;
+    };
+    if pid <= 0 || pid > i32::MAX as i64 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        let rc = unsafe { libc::kill(pid as i32, 0) };
+        if rc == 0 {
+            return true;
+        }
+        return std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
 /// 对外暴露数据目录给 main.rs 清理陈旧锁用。
 ///
-/// 🔴 启动时清理是必须的：agent 会因为 `agent-control.lock` 残留而
-///    一直报"控制通道忙"，那是最难查的一类问题 —— 用户看到的是
-///    "工具不工作"，但真正的原因是上一次崩溃留下了锁。
+/// 🔴 只回收确认无主的锁：CLI 正在处理请求时启动/重启 App，
+///    不能把活锁和待处理请求一起删掉。
 pub fn cleanup_stale_locks() -> std::io::Result<()> {
     let dir = data_dir().map_err(std::io::Error::other)?;
-    let _ = std::fs::remove_dir_all(dir.join(agent::CONTROL_LOCK));
+    let lock_dir = dir.join(agent::CONTROL_LOCK);
+    if control_lock_owner_alive(&lock_dir) {
+        return Ok(());
+    }
+    if !lock_dir.join("owner.json").is_file() {
+        if let Ok(metadata) = std::fs::metadata(&lock_dir) {
+            if metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.elapsed().ok())
+                .is_some_and(|age| age < std::time::Duration::from_secs(10))
+            {
+                return Ok(());
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&lock_dir);
     std::fs::write(dir.join(agent::CONTROL_REQUEST), "{}")
 }
 

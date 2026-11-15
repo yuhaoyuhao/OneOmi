@@ -2,11 +2,12 @@ import type { ReactNode } from "react";
 import {
   FONT_SIZE_MAX, FONT_SIZE_MIN, FONT_SIZE_STEP,
   LINE_HEIGHT_MAX, LINE_HEIGHT_MIN, LINE_HEIGHT_STEP,
-  READER_FONTS, fontById, type ReaderSettingsApi,
+  READING_WIDTH_MAX, READING_WIDTH_MIN, READING_WIDTH_STEP,
+  READER_FONTS, fontById, type EpubColorMode, type ReaderSettingsApi,
 } from "../lib/readerSettings";
 import "./editor.css";
 
-export function ReaderSettingsPanel({ reader, children }: { reader: ReaderSettingsApi; children?: ReactNode }) {
+export function ReaderSettingsPanel({ reader, epub = false, children }: { reader: ReaderSettingsApi; epub?: boolean; children?: ReactNode }) {
   return (
     <div className="editor-reader-settings" role="group" aria-label="阅读设置">
       <label className="editor-reader-row">
@@ -23,6 +24,24 @@ export function ReaderSettingsPanel({ reader, children }: { reader: ReaderSettin
           onChange={(event) => reader.set({ mdLineHeight: Number(event.target.value) })} />
         <output className="editor-reader-value">{Number(reader.settings.mdLineHeight.toFixed(2))}</output>
       </label>
+      <label className="editor-reader-row">
+        <span className="editor-reader-label">栏宽</span>
+        <input type="range" min={READING_WIDTH_MIN} max={READING_WIDTH_MAX} step={READING_WIDTH_STEP}
+          value={reader.settings.readingWidth} disabled={!reader.ready} aria-label="正文栏宽上限"
+          onChange={(event) => reader.set({ readingWidth: Number(event.target.value) })} />
+        <output className="editor-reader-value">{reader.settings.readingWidth}px</output>
+      </label>
+      {epub && (
+        <label className="editor-reader-row">
+          <span className="editor-reader-label">书页底色</span>
+          <select className="editor-reader-font" value={reader.settings.epubColorMode} disabled={!reader.ready}
+            aria-label="EPUB 书页底色"
+            onChange={(event) => reader.set({ epubColorMode: event.target.value as EpubColorMode })}>
+            <option value="follow">跟随界面</option>
+            <option value="paper">纸白</option>
+          </select>
+        </label>
+      )}
       <label className="editor-reader-row">
         <span className="editor-reader-label">字体</span>
         <select className="editor-reader-font" value={reader.settings.mdFontFamily} disabled={!reader.ready}

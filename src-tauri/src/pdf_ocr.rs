@@ -343,6 +343,7 @@ where
     R: Read + Send + 'static,
 {
     thread::spawn(move || {
+        let cap = limit.saturating_add(1);
         let mut bytes = Vec::with_capacity(limit.min(8192));
         let mut truncated = false;
         let mut buffer = [0u8; 8192];
@@ -350,11 +351,11 @@ where
             match reader.read(&mut buffer) {
                 Ok(0) => break,
                 Ok(count) => {
-                    if bytes.len() < limit {
-                        let remaining = limit - bytes.len();
+                    if bytes.len() < cap {
+                        let remaining = cap - bytes.len();
                         bytes.extend_from_slice(&buffer[..count.min(remaining)]);
                     }
-                    if bytes.len() >= limit && count > 0 {
+                    if bytes.len() > limit {
                         truncated = true;
                     }
                 }
@@ -440,5 +441,18 @@ mod tests {
         let result = run_helper_with_timeout(&script, &image, (1, 1), Duration::from_millis(50));
         let _ = fs::remove_dir_all(&root);
         assert!(result.unwrap_err().contains("超时"));
+    }
+
+    #[test]
+    fn drain_bounded_flags_truncation_only_above_the_limit() {
+        let exact = vec![9u8; 64];
+        let result = drain_bounded(std::io::Cursor::new(exact.clone()), 64).join().unwrap();
+        assert!(!result.truncated, "恰好等于上限不应判为截断");
+        assert_eq!(result.bytes, exact);
+
+        let over = vec![9u8; 65];
+        let result = drain_bounded(std::io::Cursor::new(over), 64).join().unwrap();
+        assert!(result.truncated);
+        assert_eq!(result.bytes.len(), 65);
     }
 }

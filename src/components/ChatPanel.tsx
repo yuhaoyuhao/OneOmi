@@ -9,6 +9,15 @@ import { AGENT_LABELS, AGENT_NAMES } from "../lib/agentNames";
 import { marked } from "marked";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
+import {
+  autoTitleSession,
+  mergeChatSessionMeta,
+  readChatDraft,
+  updateChatSessionMeta,
+  writeChatDraft,
+  type ChatSessionMeta,
+} from "../lib/chatSessions";
+import { sessionTrash, type DeletedSession } from "../lib/sessionTrash";
 import type { ChatMessage } from "../lib/types";
 import "./chat.css";
 
@@ -22,6 +31,11 @@ interface Props {
   onClose?: () => void;
   /** 父层常驻组件时只切换可见性，保留草稿和已选会话。 */
   visible?: boolean;
+  requestedSession?: { id: string; nonce: number } | null;
+  width?: number;
+  onWidthChange?: (width: number) => void;
+  onOpenSetup?: () => void;
+  onNotify?: (message: string) => void;
 }
 
 /** 单次渲染最多铺开的历史消息。会话文件不会被截断。 */
@@ -48,6 +62,14 @@ function fileName(path: string | null): string {
 function shortSession(id: string): string {
   const label = id.replace(/^session-/, "");
   return label.length > 22 ? `${label.slice(0, 22)}…` : label;
+}
+
+function formatTrashDate(stamp: string): string {
+  const milliseconds = Number(stamp);
+  if (!Number.isFinite(milliseconds) || milliseconds <= 0) return "删除时间未知";
+  return new Date(milliseconds).toLocaleString("zh-CN", {
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+  });
 }
 
 function errorMessage(error: unknown): string {
@@ -93,17 +115,38 @@ export function ChatPanel({
   onTagContext,
   onClose,
   visible = true,
+  requestedSession,
+  width,
+  onWidthChange,
+  onOpenSetup,
+  onNotify,
 }: Props) {
   const [msgs, setMsgs] = useState<ChatMessage[]>([]);
   const [sessions, setSessions] = useState<string[]>([]);
+  const [sessionMeta, setSessionMeta] = useState<ChatSessionMeta[]>([]);
   // 只存后端返回或本组件生成的合法 id，绝不会初始化为 current 文件路径。
   const [sid, setSid] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [sendError, setSendError] = useState<string | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [awaitingAgent, setAwaitingAgent] = useState(false);
+  const [activityNow, setActivityNow] = useState(Date.now());
+  const [sendStartedAt, setSendStartedAt] = useState<number | null>(null);
+  const [replyNotice, setReplyNotice] = useState<string | null>(null);
   const [copiedCommand, setCopiedCommand] = useState<string | null>(null);
   const [selectionPreview, setSelectionPreview] = useState("");
+  const [contextFields, setContextFields] = useState({ file: true, page: true, selection: true });
+  const [sessionMenu, setSessionMenu] = useState(false);
+  const [sessionQuery, setSessionQuery] = useState("");
+  const [savedDraftNotice, setSavedDraftNotice] = useState<string | null>(null);
+  const [renamingSession, setRenamingSession] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [deletePending, setDeletePending] = useState<string | null>(null);
+  const [deletedSessions, setDeletedSessions] = useState<DeletedSession[]>([]);
+  const [showTrash, setShowTrash] = useState(false);
+  const [restoringSession, setRestoringSession] = useState<string | null>(null);
+  const [resizing, setResizing] = useState(false);
 
   const panelRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -115,8 +158,20 @@ export function ChatPanel({
   const pollRunningRef = useRef<number | null>(null);
   const loadSeqRef = useRef(0);
   const conversationRevisionRef = useRef(0);
+  const sendSeqRef = useRef(0);
   const selectionRef = useRef("");
   const composingRef = useRef(false);
+  const lastAgentAtRef = useRef<string | null>(null);
+  /** 会话刚加载的一轮消息只用来对齐基线，不触发「Agent 已回复」。 */
+  const switchedSessionRef = useRef(true);
+  const resizeStartRef = useRef({ x: 0, width: width ?? 360 });
+  /** 当前草稿的最新值，供不能依赖 draft 的 effect 读取。 */
+  const draftRef = useRef("");
+  draftRef.current = draft;
+  /** 只有用户真的编辑过或恢复过草稿，才允许把空内容写回本地备份。 */
+  const draftTouchedRef = useRef(false);
+  /** 已处理过的外部会话跳转，避免面板重新显示时重复抢占当前会话。 */
+  const handledSessionRequestRef = useRef<number | null>(null);
 
   // `visible=false` only pauses polling; the component stays mounted and an
   // in-flight send must still settle its UI state. This ref is reserved for
@@ -130,6 +185,30 @@ export function ChatPanel({
     sidRef.current = next;
     setSid(next);
   }, []);
+
+  const sessionTitle = useCallback((id: string) => {
+    return sessionMeta.find((item) => item.id === id)?.title || shortSession(id);
+  }, [sessionMeta]);
+
+  const patchSessionMeta = useCallback((id: string, patch: Partial<Pick<ChatSessionMeta, "title" | "pinned" | "updatedAt" | "manualTitle">>) => {
+    setSessionMeta(updateChatSessionMeta(id, patch));
+  }, []);
+
+  const refreshDeletedSessions = useCallback(async () => {
+    try {
+      const result = await sessionTrash.list();
+      const valid = result.sessions.filter((item) => SESSION_ID_RE.test(item.id) && /^\d{1,32}$/.test(item.stamp));
+      setDeletedSessions(valid);
+    } catch {
+      // Older host builds do not expose the optional recovery commands yet.
+      // The normal session manager remains usable in that case.
+      setDeletedSessions([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (sessionMenu) void refreshDeletedSessions();
+  }, [refreshDeletedSessions, sessionMenu]);
 
   const loadConversation = useCallback(async (id: string, generation = pollGenerationRef.current) => {
     const seq = ++loadSeqRef.current;
@@ -146,6 +225,8 @@ export function ChatPanel({
       ) return;
       setMsgs(result.messages.slice(-MAX_IN_MEMORY));
       setReadError(null);
+      const firstUser = result.messages.find((message) => message.role === "user" && message.text.trim());
+      if (firstUser) setSessionMeta(autoTitleSession(id, firstUser.text));
     } catch (error) {
       if (
         !deadRef.current &&
@@ -169,14 +250,33 @@ export function ChatPanel({
       const result = await api.listSessions();
       const available = result.sessions.filter((id) => SESSION_ID_RE.test(id));
       if (deadRef.current || generation !== pollGenerationRef.current) return;
+      const meta = mergeChatSessionMeta(available);
       setSessions(available);
+      const ordered = [...available].sort((left, right) => {
+        const a = meta.find((item) => item.id === left);
+        const b = meta.find((item) => item.id === right);
+        return Number(b?.pinned ?? false) - Number(a?.pinned ?? false) || (b?.updatedAt ?? 0) - (a?.updatedAt ?? 0);
+      });
 
-      // 新会话在第一次发送成功前还没有文件，轮询不能把它抢回最新会话。
+      // 新会话在第一次发送成功前还没有文件，轮询不能把它抢回最新会话，
+      // 也不能用后端列表覆盖掉它刚写入的「新会话」标题。
       if (draftSessionRef.current) return;
+      setSessionMeta(meta);
 
       const selected = sidRef.current;
-      const next = selected && available.includes(selected) ? selected : (available[0] ?? null);
+      const next = selected && available.includes(selected) ? selected : (ordered[0] ?? null);
       if (next !== selected) {
+        // 当前会话文件已经消失（例如被 CLI 删除）：把草稿留在它自己的
+        // 备份里，然后清空输入框，避免把旧会话的文字带进自动选中的新会话。
+        if (selected) {
+          if (draftTouchedRef.current) writeChatDraft(selected, draftRef.current);
+          setDraft("");
+          draftTouchedRef.current = false;
+          setAwaitingAgent(false);
+          setSendStartedAt(null);
+          lastAgentAtRef.current = null;
+          switchedSessionRef.current = true;
+        }
         updateSid(next);
         setMsgs([]);
         setReadError(null);
@@ -225,6 +325,7 @@ export function ChatPanel({
     if (!text || (anchor && panelRef.current?.contains(anchor))) return;
     selectionRef.current = text;
     setSelectionPreview(text);
+    setContextFields((value) => ({ ...value, selection: true }));
   }, []);
 
   useEffect(() => {
@@ -236,11 +337,107 @@ export function ChatPanel({
     // 文件切换后，旧文档的选区不能悄悄挂到新文件上。
     selectionRef.current = "";
     setSelectionPreview("");
+    setContextFields({ file: true, page: true, selection: true });
   }, [current]);
+
+  useEffect(() => {
+    if (!sid) {
+      setSavedDraftNotice(null);
+      return;
+    }
+    const saved = readChatDraft(sid);
+    setSavedDraftNotice(saved && saved !== draft ? saved : null);
+    // Only inspect when the selected session changes; typing must not resurface the old copy.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sid]);
+
+  useEffect(() => {
+    if (!sid || !draftTouchedRef.current) return;
+    const timer = window.setTimeout(() => writeChatDraft(sid, draft), 500);
+    return () => window.clearTimeout(timer);
+  }, [draft, sid]);
+
+  useEffect(() => {
+    if (!sending && !awaitingAgent && !busy) return;
+    setActivityNow(Date.now());
+    const timer = window.setInterval(() => setActivityNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [awaitingAgent, busy, sending]);
+
+  useEffect(() => {
+    if (!awaitingAgent) return;
+    const timer = window.setTimeout(() => setAwaitingAgent(false), 10 * 60 * 1000);
+    return () => window.clearTimeout(timer);
+  }, [awaitingAgent]);
+
+  useEffect(() => {
+    const lastAgent = [...msgs].reverse().find((message) => message.role === "agent");
+    if (!lastAgent) return;
+    if (switchedSessionRef.current) {
+      switchedSessionRef.current = false;
+      lastAgentAtRef.current = lastAgent.at;
+      return;
+    }
+    if (lastAgent.at !== lastAgentAtRef.current && (awaitingAgent || busy || sending)) {
+      lastAgentAtRef.current = lastAgent.at;
+      setAwaitingAgent(false);
+      setReplyNotice("Agent 已回复");
+      onNotify?.("Agent 已回复");
+      window.setTimeout(() => setReplyNotice(null), 2600);
+      return;
+    }
+    lastAgentAtRef.current = lastAgent.at;
+  }, [awaitingAgent, busy, msgs, onNotify, sending]);
+
+  useEffect(() => {
+    if (!requestedSession?.id || !visible) return;
+    if (handledSessionRequestRef.current === requestedSession.nonce) return;
+    handledSessionRequestRef.current = requestedSession.nonce;
+    // 已经在目标会话里：只把面板打开，不重置等待状态或消息。
+    if (requestedSession.id === sidRef.current) {
+      setSessionMenu(false);
+      return;
+    }
+    // 外部跳转同样要先保存当前会话的草稿，再清空输入框；
+    // 否则上一个会话未发送的文字会被带进新会话，甚至发错对象。
+    if (sidRef.current && draftTouchedRef.current) {
+      writeChatDraft(sidRef.current, draftRef.current);
+    }
+    if (sidRef.current) {
+      setDraft("");
+      draftTouchedRef.current = false;
+    }
+    switchedSessionRef.current = true;
+    draftSessionRef.current = false;
+    setSessionMenu(false);
+    setAwaitingAgent(false);
+    setSendStartedAt(null);
+    setReplyNotice(null);
+    setSendError(null);
+    setReadError(null);
+    lastAgentAtRef.current = null;
+    updateSid(requestedSession.id);
+    setMsgs([]);
+    void loadConversation(requestedSession.id);
+  }, [loadConversation, requestedSession?.id, requestedSession?.nonce, updateSid, visible]);
 
   const chooseSession = useCallback(async (id: string) => {
     if (!id || !SESSION_ID_RE.test(id)) return;
-    draftSessionRef.current = false;
+    if (sidRef.current !== id) {
+      // 只有用户真的编辑过才写回，否则会把目标会话已保存的草稿清空。
+      if (sidRef.current && draftTouchedRef.current) writeChatDraft(sidRef.current, draftRef.current);
+      if (sidRef.current) {
+        setDraft("");
+        draftTouchedRef.current = false;
+      }
+      switchedSessionRef.current = true;
+      draftSessionRef.current = false;
+      setAwaitingAgent(false);
+      setSendStartedAt(null);
+      setReplyNotice(null);
+      lastAgentAtRef.current = null;
+    }
+    setSessionMenu(false);
     updateSid(id);
     setMsgs([]);
     setSendError(null);
@@ -249,13 +446,22 @@ export function ChatPanel({
   }, [loadConversation, updateSid]);
 
   const startNewSession = useCallback(() => {
+    if (sidRef.current && draftTouchedRef.current) writeChatDraft(sidRef.current, draftRef.current);
     const id = makeSessionId();
     draftSessionRef.current = true;
+    switchedSessionRef.current = true;
+    lastAgentAtRef.current = null;
     updateSid(id);
     setMsgs([]);
     setDraft("");
+    draftTouchedRef.current = false;
     setSendError(null);
     setReadError(null);
+    setAwaitingAgent(false);
+    setSendStartedAt(null);
+    setReplyNotice(null);
+    setSessionMenu(false);
+    setSessionMeta(updateChatSessionMeta(id, { title: "新会话", updatedAt: Date.now() }));
     textareaRef.current?.focus();
   }, [updateSid]);
 
@@ -281,11 +487,14 @@ export function ChatPanel({
       draftSessionRef.current = true;
       updateSid(targetSid);
     }
+    const submittedDraft = draft;
+    const sendSeq = ++sendSeqRef.current;
+    conversationRevisionRef.current += 1;
 
-    const selection = selectionRef.current || null;
+    const selection = contextFields.selection ? (selectionRef.current || null) : null;
     const styleTarget = document.querySelector(".doc-body, .code-view");
     const styles: Record<string, string> = {};
-    if (styleTarget) {
+    if (styleTarget && contextFields.file) {
       const computed = getComputedStyle(styleTarget);
       styles.color = computed.color;
       styles.fontSize = computed.fontSize;
@@ -293,35 +502,49 @@ export function ChatPanel({
       styles.fontFamily = computed.fontFamily.slice(0, 90);
     }
     const ctx = {
-      path: current,
-      page: current && page > 0 ? page : null,
-      selection,
-      styles,
+      ...(contextFields.file && current ? { path: current } : {}),
+      ...(contextFields.file && current && contextFields.page && page > 0 ? { page } : {}),
+      ...(selection ? { selection } : {}),
+      ...(contextFields.file && Object.keys(styles).length ? { styles } : {}),
       at: new Date().toISOString(),
     };
     onTagContext(ctx);
     setSending(true);
     setSendError(null);
+    setSendStartedAt(Date.now());
+    setActivityNow(Date.now());
+    // 记录发送前最后一条 Agent 消息：新回复只要 at 不同就提示。
+    // 新会话没有历史消息时用空串占位，避免把第一条回复当成「已读」。
+    switchedSessionRef.current = false;
+    lastAgentAtRef.current = [...msgs].reverse().find((message) => message.role === "agent")?.at ?? "";
 
     try {
       const result = await api.userSay(targetSid, text, ctx);
-      if (deadRef.current) return;
+      if (deadRef.current || sendSeq !== sendSeqRef.current) return;
       conversationRevisionRef.current += 1;
-      draftSessionRef.current = false;
-      sidRef.current = result.id;
-      setSid(result.id);
       setSessions((items) => [result.id, ...items.filter((id) => id !== result.id)]);
-      setMsgs((items) => [...items, result.message].slice(-MAX_IN_MEMORY));
-      // 只有后端确认写入成功才清稿；失败时保留原文供重试。
-      setDraft("");
-      setSelectionPreview("");
-      selectionRef.current = "";
+      setSessionMeta(autoTitleSession(result.id, submittedDraft));
+      // updatedAt 必须写进本地存储；只改 React state 会在下一次轮询合并时丢失。
+      setSessionMeta(updateChatSessionMeta(result.id, { updatedAt: Date.now() }));
+      if (agentOnline) setAwaitingAgent(true);
+      // 请求返回前用户可能已切到别的会话；只在仍停留在发起会话时更新当前面板。
+      if (sidRef.current === targetSid) {
+        draftSessionRef.current = false;
+        updateSid(result.id);
+        setMsgs((items) => [...items, result.message].slice(-MAX_IN_MEMORY));
+        setSelectionPreview("");
+        selectionRef.current = "";
+      }
+      // 只清掉真正提交的那一版；等待期间新输入的草稿必须保留。
+      setDraft((current) => current === submittedDraft ? "" : current);
     } catch (error) {
       setSendError(`发送失败：${errorMessage(error)}。草稿已保留，可直接重试。`);
+      setAwaitingAgent(false);
     } finally {
       if (!deadRef.current) setSending(false);
+      if (!agentOnline) setSendStartedAt(null);
     }
-  }, [current, draft, onTagContext, page, sending, updateSid]);
+  }, [agentOnline, contextFields, current, draft, msgs, onTagContext, page, sending, updateSid]);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // nativeEvent.isComposing 兼容 macOS 中文输入法，避免候选词上屏时误发。
@@ -332,17 +555,128 @@ export function ChatPanel({
     }
   };
 
+  const commitRename = (id: string) => {
+    const title = renameValue.trim();
+    if (!title) {
+      setRenamingSession(null);
+      return;
+    }
+    patchSessionMeta(id, { title, manualTitle: true, updatedAt: Date.now() });
+    setRenamingSession(null);
+    setRenameValue("");
+  };
+
+  const deleteSession = async (id: string) => {
+    if (deletePending !== id) {
+      setDeletePending(id);
+      return;
+    }
+    setDeletePending(null);
+    try {
+      await api.deleteSession(id);
+      const wasCurrent = sidRef.current === id;
+      const remaining = sessions.filter((item) => item !== id);
+      setSessions(remaining);
+      // Keep the local title/pin metadata while the JSONL files are in the
+      // recoverable trash. Restoring the session can then bring its label back.
+      if (wasCurrent) {
+        setDraft("");
+        draftTouchedRef.current = false;
+        if (remaining[0]) await chooseSession(remaining[0]);
+        else startNewSession();
+      }
+      // chooseSession / startNewSession 会用切换前的 draft 再写一次备份；
+      // 删除的场景要把它清掉，避免回收站里的会话还留着可恢复草稿。
+      writeChatDraft(id, "");
+      await refreshDeletedSessions();
+      if (wasCurrent) {
+        setSessionMenu(true);
+        setShowTrash(true);
+        setReplyNotice("当前会话已移入回收站，可在这里恢复");
+        window.setTimeout(() => setReplyNotice(null), 4200);
+      }
+    } catch (reason) {
+      setReadError(`删除会话失败：${errorMessage(reason)}`);
+    }
+  };
+
+  const restoreSession = async (entry: DeletedSession) => {
+    const key = `${entry.id}:${entry.stamp}`;
+    if (restoringSession) return;
+    setRestoringSession(key);
+    setReadError(null);
+    try {
+      await sessionTrash.restore(entry.id, entry.stamp);
+      setSessions((items) => [entry.id, ...items.filter((id) => id !== entry.id)]);
+      setSessionMeta((items) => mergeChatSessionMeta([entry.id, ...items.map((item) => item.id)]));
+      await refreshDeletedSessions();
+      setShowTrash(false);
+      await chooseSession(entry.id);
+      onNotify?.("会话已恢复");
+    } catch (reason) {
+      setReadError(`恢复会话失败：${errorMessage(reason)}`);
+    } finally {
+      setRestoringSession(null);
+    }
+  };
+
   const contextFile = current ? fileName(current) : null;
   const contextPage = current && page > 0 ? page : null;
   const visibleSessionIds = sid && !sessions.includes(sid) ? [sid, ...sessions] : sessions;
-  const statusLabel = busy ? "处理中" : agentOnline ? "已接入" : "未接入";
+  const filteredSessions = visibleSessionIds.filter((id) => {
+    const needle = sessionQuery.trim().toLocaleLowerCase();
+    return !needle || sessionTitle(id).toLocaleLowerCase().includes(needle) || id.toLocaleLowerCase().includes(needle);
+  });
+  const statusLabel = busy ? "正在操作" : awaitingAgent ? "等待回复" : agentOnline ? "已接入" : "未接入";
+  const elapsed = sendStartedAt ? Math.max(0, Math.floor((activityNow - sendStartedAt) / 1000)) : 0;
+  const activity = resizing ? null : busy
+    ? "Agent 正在操作界面"
+    : sending
+      ? "正在提交当前上下文"
+      : awaitingAgent
+        ? (elapsed >= 60 ? `仍在等待 Agent · ${Math.floor(elapsed / 60)} 分 ${elapsed % 60} 秒` : `等待 Agent 处理 · ${elapsed} 秒`)
+        : null;
 
   return (
-    <aside className="chat-panel" ref={panelRef} aria-label="Agent 对话面板" hidden={!visible}>
+    <aside
+      className={`chat-panel${resizing ? " is-resizing" : ""}`}
+      ref={panelRef}
+      aria-label="Agent 对话面板"
+      hidden={!visible}
+      style={width ? { width } : undefined}
+    >
+      {onWidthChange && (
+        <div
+          className="chat-resize-handle"
+          role="separator"
+          aria-label="调整 Agent 面板宽度"
+          aria-orientation="vertical"
+          aria-valuenow={width}
+          aria-valuemin={280}
+          aria-valuemax={620}
+          tabIndex={0}
+          onPointerDown={(event) => {
+            resizeStartRef.current = { x: event.clientX, width: width ?? 360 };
+            event.currentTarget.setPointerCapture(event.pointerId);
+            setResizing(true);
+          }}
+          onPointerMove={(event) => {
+            if (!resizing) return;
+            onWidthChange(Math.max(280, Math.min(620, resizeStartRef.current.width + resizeStartRef.current.x - event.clientX)));
+          }}
+          onPointerUp={() => setResizing(false)}
+          onLostPointerCapture={() => setResizing(false)}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            event.preventDefault();
+            onWidthChange(Math.max(280, Math.min(620, (width ?? 360) + (event.key === "ArrowLeft" ? -20 : 20))));
+          }}
+        />
+      )}
       <div className="chat-head">
-        <span className={`dot ${busy ? "busy" : agentOnline ? "on" : ""}`} aria-hidden="true" />
+        <span className={`dot ${busy || awaitingAgent ? "busy" : agentOnline ? "on" : ""}`} aria-hidden="true" />
         <div className="chat-title-wrap">
-          <strong>Agent</strong>
+          <strong title={sid ? sessionTitle(sid) : "Agent"}>{sid ? sessionTitle(sid) : "Agent"}</strong>
           <span className="chat-status" role="status" aria-live="polite">{statusLabel}</span>
         </div>
         {onClose && (
@@ -361,34 +695,113 @@ export function ChatPanel({
         >
           {!sid && <option value="">暂无会话</option>}
           {visibleSessionIds.map((id) => (
-            <option key={id} value={id}>{id === sid && !sessions.includes(id) ? "新会话 · " : ""}{shortSession(id)}</option>
+            <option key={id} value={id}>{sessionMeta.find((item) => item.id === id)?.pinned ? "★ " : ""}{id === sid && !sessions.includes(id) ? "新会话 · " : ""}{sessionTitle(id)}</option>
           ))}
         </select>
         <button className="chat-new-btn" type="button" onClick={startNewSession}>新会话</button>
+        <button className={`chat-manage-btn${sessionMenu ? " is-on" : ""}`} type="button" aria-expanded={sessionMenu} onClick={() => setSessionMenu((value) => !value)}>管理</button>
       </div>
+
+      {sessionMenu && (
+        <div className="chat-session-manager" aria-label="会话管理">
+          <div className="chat-session-manager-head">
+            <input
+              value={sessionQuery}
+              onChange={(event) => setSessionQuery(event.target.value)}
+              placeholder="搜索会话"
+              aria-label="搜索会话"
+              autoFocus
+            />
+            <button type="button" onClick={() => setSessionMenu(false)} aria-label="关闭会话管理">×</button>
+          </div>
+          <div className="chat-session-manager-list">
+            {filteredSessions.length === 0 ? <div className="chat-session-manager-empty">还没有可管理的会话。</div> : filteredSessions.map((id) => {
+              const meta = sessionMeta.find((item) => item.id === id);
+              return (
+                <div key={id} className={`chat-session-row${id === sid ? " is-current" : ""}`}>
+                  {renamingSession === id ? (
+                    <input
+                      className="chat-session-rename"
+                      value={renameValue}
+                      onChange={(event) => setRenameValue(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") commitRename(id);
+                        if (event.key === "Escape") setRenamingSession(null);
+                      }}
+                      onBlur={() => commitRename(id)}
+                      autoFocus
+                      aria-label="会话名称"
+                    />
+                  ) : (
+                    <button type="button" className="chat-session-open" onClick={() => void chooseSession(id)} title={id}>
+                      <strong>{sessionTitle(id)}</strong>
+                      <small>{meta?.manualTitle ? "已命名" : id}</small>
+                    </button>
+                  )}
+                  <div className="chat-session-actions">
+                    <button type="button" title={meta?.pinned ? "取消置顶" : "置顶会话"} aria-label={meta?.pinned ? "取消置顶会话" : "置顶会话"} onClick={() => patchSessionMeta(id, { pinned: !meta?.pinned, updatedAt: Date.now() })}>{meta?.pinned ? "★" : "☆"}</button>
+                    <button type="button" title="重命名" aria-label="重命名会话" onClick={() => { setRenamingSession(id); setRenameValue(sessionTitle(id)); }}>✎</button>
+                    <button type="button" className={deletePending === id ? "is-danger" : ""} title={deletePending === id ? "再次点击确认删除" : "删除会话"} aria-label={deletePending === id ? "确认删除会话" : "删除会话"} onClick={() => void deleteSession(id)}>{deletePending === id ? "确认" : "×"}</button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="chat-trash-toggle">
+            <button type="button" onClick={() => { setShowTrash((value) => !value); void refreshDeletedSessions(); }} aria-expanded={showTrash}>
+              {showTrash ? "隐藏回收站" : `回收站${deletedSessions.length ? ` · ${deletedSessions.length}` : ""}`}
+            </button>
+          </div>
+          {showTrash && (
+            <div className="chat-trash-list" aria-label="会话回收站">
+              {deletedSessions.length === 0 ? <div className="chat-session-manager-empty">回收站是空的。</div> : deletedSessions.map((entry) => {
+                const key = `${entry.id}:${entry.stamp}`;
+                return <div className="chat-trash-row" key={key}>
+                  <div><strong>{sessionMeta.find((item) => item.id === entry.id)?.title || shortSession(entry.id)}</strong><small>删除于 {formatTrashDate(entry.stamp)}</small></div>
+                  <button type="button" onClick={() => void restoreSession(entry)} disabled={restoringSession !== null}>{restoringSession === key ? "恢复中…" : "恢复"}</button>
+                </div>;
+              })}
+            </div>
+          )}
+          <p className="chat-session-manager-note">会话名称只保存在本机。删除会移除该会话的对话记录。</p>
+        </div>
+      )}
+
+      {activity && (
+        <div className="chat-activity" role="status" aria-live="polite">
+          <span className="chat-activity-pulse" aria-hidden="true" />
+          <span>{activity}</span>
+          {awaitingAgent && <button type="button" onClick={() => { setAwaitingAgent(false); setSendStartedAt(null); }}>停止等待</button>}
+        </div>
+      )}
+      {replyNotice && <div className="chat-reply-notice" role="status">{replyNotice}</div>}
 
       <div className="chat-log" ref={logRef}>
         {!agentOnline && (
           <div className="chat-offline" role="note">
             <div className="chat-offline-title"><span className="chat-offline-dot" />Agent 未接入</div>
-            <div className="chat-offline-copy">在终端运行任一命令接入本地 agent（Codex / Claude Code / MiniMax Code / Hermes）：</div>
-            <div className="chat-command-list">
-              {AGENT_NAMES.map((agent) => {
-                const command = `oneomi watch --agent ${agent}`;
-                return (
-                  <button
-                    key={agent}
-                    type="button"
-                    className="chat-command"
-                    onClick={() => void copyCommand(agent)}
-                    title={`${AGENT_LABELS[agent]} · 点击复制`}
-                  >
-                    <code>{command}</code>
-                    <span>{copiedCommand === agent ? "已复制" : "复制"}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <div className="chat-offline-copy">接入后，Agent 能看见当前文件、页码和选中文字。环境检查和连接测试都可以在应用里完成。</div>
+            {onOpenSetup && <button type="button" className="chat-setup-primary" onClick={onOpenSetup}>打开接入向导</button>}
+            <details className="chat-command-details">
+              <summary>手动连接命令</summary>
+              <div className="chat-command-list">
+                {AGENT_NAMES.map((agent) => {
+                  const command = `oneomi watch --agent ${agent}`;
+                  return (
+                    <button
+                      key={agent}
+                      type="button"
+                      className="chat-command"
+                      onClick={() => void copyCommand(agent)}
+                      title={`${AGENT_LABELS[agent]} · 点击复制`}
+                    >
+                      <code>{command}</code>
+                      <span>{copiedCommand === agent ? "已复制" : "复制"}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </details>
           </div>
         )}
 
@@ -423,11 +836,42 @@ export function ChatPanel({
       </div>
 
       <div className="chat-composer">
+        {savedDraftNotice && (
+          <div className="chat-draft-notice">
+            <span>发现上次未发送的草稿</span>
+            <button type="button" onClick={() => { setDraft(savedDraftNotice); draftTouchedRef.current = true; setSavedDraftNotice(null); textareaRef.current?.focus(); }}>恢复</button>
+            <button type="button" aria-label="忽略上次草稿" onClick={() => { if (sid) writeChatDraft(sid, ""); setSavedDraftNotice(null); }}>×</button>
+          </div>
+        )}
         {(contextFile || contextPage || selectionPreview) && (
           <div className="chat-context-row" aria-label="本次消息上下文">
-            {contextFile && <span className="chat-context-chip" title={current ?? undefined}>文件 · {contextFile}</span>}
-            {contextPage && <span className="chat-context-chip">第 {contextPage} 页</span>}
-            {selectionPreview && <span className="chat-context-chip chat-context-selection">选中 · {selectionPreview.slice(0, 42)}</span>}
+            {contextFields.file && contextFile ? (
+              <span className="chat-context-chip" title={current ?? undefined}>
+                文件 · {contextFile}
+                <button type="button" onClick={() => setContextFields((value) => ({ ...value, file: false, page: false, selection: false }))} aria-label="移除文件上下文">×</button>
+              </span>
+            ) : contextFile ? (
+              <button type="button" className="chat-context-add" onClick={() => setContextFields((value) => ({ ...value, file: true }))}>＋ 文件</button>
+            ) : null}
+            {contextFields.file && contextPage ? (
+              <span className="chat-context-chip">
+                第 {contextPage} 页
+                <button type="button" onClick={() => setContextFields((value) => ({ ...value, page: false }))} aria-label="移除页码上下文">×</button>
+              </span>
+            ) : contextPage ? (
+              <button type="button" className="chat-context-add" onClick={() => setContextFields((value) => ({ ...value, file: true, page: true }))}>＋ 页码</button>
+            ) : null}
+            {contextFields.file && contextFields.selection && selectionPreview ? (
+              <span className="chat-context-chip chat-context-selection" title={selectionPreview}>
+                选中 · {selectionPreview.slice(0, 42)}
+                <button type="button" onClick={() => setContextFields((value) => ({ ...value, selection: false }))} aria-label="移除选中文字上下文">×</button>
+              </span>
+            ) : selectionPreview ? (
+              <button type="button" className="chat-context-add" onClick={() => setContextFields((value) => ({ ...value, file: true, selection: true }))}>＋ 选中文字</button>
+            ) : null}
+            {contextFields.file && !selectionPreview && selectionRef.current && (
+              <button type="button" className="chat-context-add" onClick={() => { setSelectionPreview(selectionRef.current); setContextFields((value) => ({ ...value, selection: true })); }}>＋ 当前选中</button>
+            )}
           </div>
         )}
         {sendError && (
@@ -445,7 +889,7 @@ export function ChatPanel({
             aria-label="发送给 Agent 的消息"
             aria-keyshortcuts="Control+Enter Meta+Enter"
             onPointerDown={captureSelection}
-            onChange={(event) => { setDraft(event.target.value); if (sendError) setSendError(null); }}
+            onChange={(event) => { draftTouchedRef.current = true; setDraft(event.target.value); if (sendError) setSendError(null); }}
             onCompositionStart={() => { composingRef.current = true; }}
             onCompositionEnd={() => { composingRef.current = false; }}
             onKeyDown={handleKeyDown}

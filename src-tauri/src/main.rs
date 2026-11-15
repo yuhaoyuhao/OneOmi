@@ -6,6 +6,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    let args = std::env::args().collect::<Vec<_>>();
+    if let Some(code) = oneomi_lib::cad::maybe_run_worker(&args) {
+        std::process::exit(code);
+    }
+    let _instance_guard = match oneomi_lib::acquire_instance_lock() {
+        Ok(Some(guard)) => guard,
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!("OneOmi 单实例锁失败：{error}");
+            return;
+        }
+    };
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -56,6 +68,10 @@ fn main() {
             oneomi_lib::commands::rename_file,
             oneomi_lib::commands::list_sessions,
             oneomi_lib::commands::read_conversation,
+            oneomi_lib::commands::delete_session,
+            oneomi_lib::session_trash::list_deleted_sessions,
+            oneomi_lib::session_trash::restore_deleted_session,
+            oneomi_lib::knowledge::knowledge_search_text,
             oneomi_lib::commands::user_say,
             oneomi_lib::commands::agent_status,
             oneomi_lib::commands::prepare_onboarding_sample,

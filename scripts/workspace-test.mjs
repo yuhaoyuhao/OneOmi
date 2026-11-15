@@ -250,6 +250,10 @@ let saves;
 let confirmCalls;
 let fileTexts;
 let probeDelays;
+let workspaceData = null;
+let workspaceWrites = [];
+let captureWorkspace = false;
+let missingPaths = new Set();
 
 const resetData = () => {
   persistedSidebar = { folders: [], recent: [], pinned: [], sorts: {} };
@@ -262,6 +266,10 @@ const resetData = () => {
   confirmCalls = [];
   fileTexts = {};
   probeDelays = {};
+  workspaceData = null;
+  workspaceWrites = [];
+  captureWorkspace = false;
+  missingPaths = new Set();
   versionsShape = "ok";
 };
 
@@ -302,6 +310,7 @@ function installApiStubs() {
     probeCalls.push(path);
     const delay = probeDelays[path] ?? 0;
     if (delay) await new Promise((resolvePromise) => setTimeout(resolvePromise, delay));
+    if (missingPaths.has(path)) throw new Error("文件不存在");
     return probeFor(path);
   };
   api.readTextFile = async (path) => {
@@ -335,10 +344,17 @@ function installApiStubs() {
 
   // 阅读设置走通用 app-data 通道，测试里不给它就会一直停在"读取失败"，
   // 面板再正常也调不动字号。
-  api.readAppData = async (name) => (name === "reader-settings.json"
+  api.readAppData = async (name) => (name === "workspace-session.json" && workspaceData
+    ? { name, content: JSON.stringify(workspaceData), fingerprint: "test", exists: true }
+    : name === "reader-settings.json"
     ? { name, content: null, fingerprint: "test", exists: false }
     : { name, content: null, fingerprint: "test", exists: false });
-  api.writeAppData = async (name, content) => ({ name, bytes: content.length, fingerprint: "test", snapshot: null });
+  api.writeAppData = async (name, content) => {
+    if (captureWorkspace && name === "workspace-session.json") {
+      workspaceData = JSON.parse(content); workspaceWrites.push(clone(workspaceData));
+    }
+    return { name, bytes: content.length, fingerprint: "test", snapshot: null };
+  };
 }
 
 const settle = async (turns = 8) => {
@@ -544,7 +560,7 @@ try {
   assert.match(settingsPopover.textContent ?? "", /26px/, "工具栏面板的调整已回写到共享设置");
 
   // 10. 全屏：按钮切换外壳，Esc 还原。
-  const fullscreenButton = host.querySelector(".toolbar button[aria-pressed]");
+  const fullscreenButton = buttonByText(".toolbar button", "全屏");
   assert.ok(fullscreenButton, "工具栏提供全屏按钮");
   await act(async () => fullscreenButton.click());
   await settle();
@@ -579,7 +595,47 @@ try {
   assert.match(junkModal.textContent ?? "", /还没有历史版本/, "脏数据被就地收敛为空列表");
   assert.ok(host.querySelector(".titlebar-file"), "页面其余部分没有被带崩，标题栏还在");
 
-  console.log("\nWorkspace 行为测试通过（12/12）\n");
+  // 13. 重启恢复标签顺序、活动文件和笔记布局；缺失文件只跳过本身。
+  await act(async () => root.unmount()); root = null;
+  resetData();
+  captureWorkspace = true;
+  workspaceData = { version: 1, savedAt: 100, activePath: "/tmp/second.md", tabs: [
+    { path: "/tmp/first.md", page: 1 }, { path: "/tmp/gone.md" }, { path: "/tmp/second.md", page: 4 },
+  ], layout: { sidebarVisible: false, showReaderNotes: true } };
+  missingPaths.add("/tmp/gone.md");
+  await mount(); await settle(20);
+  assert.deepEqual([...host.querySelectorAll(".document-tab [role='tab']")].map(node => node.title), ["/tmp/first.md", "/tmp/second.md"]);
+  assert.equal(host.querySelector(".document-tab [aria-selected='true']").title, "/tmp/second.md");
+  assert.ok(host.querySelector(".reader-notes"), "恢复笔记侧栏");
+  assert.equal(host.querySelector(".body > .sidebar"), null, "恢复侧栏隐藏状态");
+  assert.match(host.querySelector(".app-notice").textContent, /1 个文件无法访问/);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 550)); });
+  assert.equal(workspaceWrites.at(-1).activePath, "/tmp/second.md");
+  assert.equal(workspaceWrites.at(-1).tabs[1].page, 4);
+
+  // 14. 首页也是工作现场的一部分，不应强行打开仍在标签列表里的文件。
+  await act(async () => root.unmount()); root = null;
+  resetData(); captureWorkspace = true;
+  workspaceData = { version: 1, savedAt: 100, activePath: null, tabs: [{ path: "/tmp/first.md" }], layout: {} };
+  await mount(); await settle(12);
+  assert.ok(host.querySelector(".welcome"), "恢复首页而非强行打开标签");
+  await emitMenu("app.quit");
+  assert.equal(workspaceWrites.at(-1).activePath, null, "退出前同步写入首页状态");
+  assert.equal(workspaceWrites.at(-1).tabs[0].path, "/tmp/first.md");
+
+  // 15. 恢复 I/O 未结束时，用户主动打开的文件优先。
+  await act(async () => root.unmount()); root = null;
+  resetData();
+  workspaceData = { version: 1, savedAt: 100, activePath: "/tmp/old.md", tabs: [{ path: "/tmp/old.md" }], layout: {} };
+  probeDelays["/tmp/old.md"] = 80;
+  globalThis.__oneomiTest.open = async () => ["/tmp/user.md"];
+  await mount();
+  await act(async () => buttonByText(".titlebar button", "打开").click());
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
+  assert.equal(host.querySelector(".document-tab [aria-selected='true']").title, "/tmp/user.md");
+  assert.equal(host.querySelector(".document-tab [title='/tmp/old.md']"), null);
+
+  console.log("\nWorkspace 行为测试通过（15/15）\n");
 } finally {
   if (root) await act(async () => root.unmount());
   await vite.close();

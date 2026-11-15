@@ -87,6 +87,32 @@ function clearPathCache(cache: Map<string, TextPage>, path: string): void {
   }
 }
 
+// İ 等字符的小写会变长；逐码元折叠保持偏移与原文 1:1，高亮才不会错位。
+function foldForSearch(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length; i += 1) {
+    const lower = text[i].toLowerCase();
+    out += lower.length === 1 ? lower : lower[0];
+  }
+  return out;
+}
+
+function searchSegments(text: string, positions: number[], length: number, current: number): Array<string | JSX.Element> {
+  const parts: Array<string | JSX.Element> = [];
+  let cursor = 0;
+  positions.forEach((start, index) => {
+    if (start > cursor) parts.push(text.slice(cursor, start));
+    parts.push(
+      <mark key={index} data-current={index === current ? "true" : undefined} style={{ background: index === current ? "#ffb300" : "#fff3b0", color: "inherit" }}>
+        {text.slice(start, start + length)}
+      </mark>,
+    );
+    cursor = start + length;
+  });
+  if (cursor < text.length) parts.push(text.slice(cursor));
+  return parts;
+}
+
 /** 大文本只把当前字节页放进 DOM；搜索范围也明确限制在当前页。 */
 export function LargeTextViewer({ path }: LargeTextViewerProps) {
   const [offset, setOffset] = useState(0);
@@ -161,8 +187,8 @@ export function LargeTextViewer({ path }: LargeTextViewerProps) {
 
   const matches = useMemo(() => {
     if (!page || query.length === 0) return [];
-    const source = page.text.toLocaleLowerCase();
-    const needle = query.toLocaleLowerCase();
+    const source = foldForSearch(page.text);
+    const needle = foldForSearch(query);
     const positions: number[] = [];
     let cursor = 0;
     while (cursor < source.length) {
@@ -177,6 +203,11 @@ export function LargeTextViewer({ path }: LargeTextViewerProps) {
   useEffect(() => {
     setSearchCursor(0);
   }, [page, query]);
+
+  useEffect(() => {
+    if (matches.length === 0) return;
+    document.querySelector<HTMLElement>("[data-current]")?.scrollIntoView?.({ block: "nearest" });
+  }, [matches, searchCursor]);
 
   const jumpOffset = () => {
     if (!page) return;
@@ -238,7 +269,9 @@ export function LargeTextViewer({ path }: LargeTextViewerProps) {
         {busy && <span role="status" style={{ marginLeft: 8 }}>正在更新…</span>}
       </div>
       <div className="viewer-wrap" style={{ overflow: "auto" }}>
-        <pre className="code-view" style={{ margin: 0, userSelect: "text", WebkitUserSelect: "text" }}>{page.text}</pre>
+        <pre className="code-view" style={{ margin: 0, userSelect: "text", WebkitUserSelect: "text" }}>
+          {matches.length === 0 ? page.text : searchSegments(page.text, matches, query.length, searchCursor)}
+        </pre>
       </div>
     </div>
   );

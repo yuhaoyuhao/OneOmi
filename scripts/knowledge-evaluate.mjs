@@ -23,6 +23,9 @@ const helper = resolve(option("--ocr-helper", join(ROOT, "src-tauri/binaries/one
 const stage = option("--stage", "extract");
 const extractionFile = resolve(option("--extractions", "/private/tmp/oneomi-knowledge-extractions-native.json"));
 const split = option("--split", "development");
+// poppler 只用于验证脚本渲染 PDF 页；不要写死 Homebrew 路径，
+// 允许通过 ONEOMI_PDFTOPPM 指向别的安装位置。
+const pdftoppm = process.env.ONEOMI_PDFTOPPM || "pdftoppm";
 
 function normalizedMap(text) {
   let normalized = "";
@@ -131,7 +134,7 @@ async function extract() {
         },
         renderPdfPage: async (page) => {
           const prefix = join(scratch, "page");
-          run("/opt/homebrew/bin/pdftoppm", ["-f", String(page.pageNumber), "-l", String(page.pageNumber), "-singlefile", "-scale-to", "2200", "-png", path, prefix]);
+          run(pdftoppm, ["-f", String(page.pageNumber), "-l", String(page.pageNumber), "-singlefile", "-scale-to", "2200", "-png", path, prefix]);
           return readFileSync(`${prefix}.png`).toString("base64");
         },
         recognizePdfPage: async (base64) => {

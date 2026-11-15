@@ -83,13 +83,25 @@ fn remote_counts_as_skipped(url: &str) -> bool {
 /// 返回 `{ html, inlined, skipped, bytes }`。
 pub fn inline_html(path: &str) -> Result<Value, String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("读元信息失败：{e}"))?;
+    if !meta.is_file() {
+        return Err("HTML 只支持读取普通文件".into());
+    }
     if meta.len() > MAX_HTML {
         return Err(format!(
             "HTML 文件超过 64MB 上限（{} MB）",
             meta.len() / 1024 / 1024
         ));
     }
-    let raw = std::fs::read(path).map_err(|e| format!("读文件失败：{e}"))?;
+    // metadata 与 open 之间文件可能被替换，实际读取也要截断在硬上限内。
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|e| format!("读文件失败：{e}"))?;
+    let mut raw = Vec::new();
+    file.take(MAX_HTML + 1)
+        .read_to_end(&mut raw)
+        .map_err(|e| format!("读文件失败：{e}"))?;
+    if raw.len() as u64 > MAX_HTML {
+        return Err("HTML 文件超过 64MB 上限".into());
+    }
     let html = crate::store::decode_text_bytes(&raw);
     let base = Path::new(path)
         .parent()
@@ -833,6 +845,31 @@ mod tests {
         assert_eq!(remote["skipped"], 2);
         assert_eq!(remote["selfContained"], false);
 
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inline_html_rejects_fifo_and_oversized_files() {
+        let root = std::env::temp_dir().join(format!(
+            "oneomi-htmlinline-guard-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let fifo = root.join("pipe.html");
+        let cpath = std::ffi::CString::new(fifo.to_string_lossy().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(cpath.as_ptr(), 0o600) }, 0);
+        let err = inline_html(fifo.to_str().unwrap()).unwrap_err();
+        assert!(err.contains("普通文件"), "unexpected error: {err}");
+
+        let big = root.join("big.html");
+        std::fs::File::create(&big).unwrap().set_len(MAX_HTML + 1).unwrap();
+        let err = inline_html(big.to_str().unwrap()).unwrap_err();
+        assert!(err.contains("64MB"), "unexpected error: {err}");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

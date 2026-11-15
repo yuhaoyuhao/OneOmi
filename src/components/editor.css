@@ -103,7 +103,7 @@
 }
 
 .editor-markdown {
-  max-width: 820px;
+  max-width: var(--reader-width, 820px);
   margin: 0 auto;
   /* 🔴 字号/字体/行距由 settingsToCss 以 CSS 变量注入在 .editor-preview 上，
    *    这里用 var 兜底，没有设置时（编辑态、非 Markdown）仍是原来的 14px。 */

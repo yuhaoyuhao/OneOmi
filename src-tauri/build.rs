@@ -112,11 +112,17 @@ fn main() {
     println!("cargo:rustc-link-arg={}", obj.display());
 
     println!("cargo:rustc-link-lib=dylib=c++");
-    for lib in occt_lib_names() {
-        let path = lib_dir.join(format!("lib{lib}.7.9.dylib"));
-        if path.exists() {
-            println!("cargo:rustc-link-arg={}", path.display());
-        }
+    // 🔴 不在 build.rs 里手写库清单：清单与 vendor 一旦漂移，
+    //    旧代码只会 `if path.exists()` 静默跳过，直到运行期才炸。
+    //    这里直接以 vendor/occt 的实际文件为准；缺依赖由链接器报错。
+    let libs = occt_libraries(&lib_dir);
+    if libs.is_empty() {
+        println!("cargo:warning=vendor/occt 里没有 lib*.7.9.dylib，CAD 转换不可用");
+        println!("cargo:rustc-cfg=no_occt");
+        return;
+    }
+    for path in libs {
+        println!("cargo:rustc-link-arg={}", path.display());
     }
     // OCCT 内部用 @rpath，运行期从 App 的 Frameworks 目录找
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
@@ -155,7 +161,11 @@ fn prepare_embedding_resources() {
     ];
     for path in required {
         if !path.is_file() {
-            panic!("缺少 offline embedding resource：{}", path.display());
+            panic!(
+                "缺少 offline embedding resource：{}\n\
+                 先运行 node scripts/prepare-embedding-runtime.mjs 查看缺失项与生成步骤",
+                path.display()
+            );
         }
     }
 }
@@ -229,15 +239,22 @@ fn compile_pdf_ocr_helper() {
     println!("cargo:warning=PDF OCR helper 已编译：{}", output.display());
 }
 
-/// 需要的 OCCT 库（按依赖顺序，链接器需要知道顺序）。
-fn occt_lib_names() -> Vec<&'static str> {
-    vec![
-        "TKernel", "TKMath", "TKG2d", "TKG3d", "TKGeomBase", "TKBRep", "TKGeomAlgo",
-        "TKBool", "TKBoolAlgo", "TKBO", "TKPrim", "TKTopAlgo", "TKFillet", "TKOffset",
-        "TKShHealing", "TKMesh", "TKService", "TKHLR", "TKDE", "TKCDF",
-        "TKCAF", "TKLCAF", "TKVCAF", "TKXCAF", "TKXSBase",
-        "TKSTEPBase", "TKSTEPAttr", "TKSTEP209", "TKDESTEP",
-    ]
+/// vendor/occt 下实际的 OCCT 动态库，按文件名排序保证构建可复现。
+fn occt_libraries(lib_dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(lib_dir) else {
+        return Vec::new();
+    };
+    let mut libs: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("lib") && name.ends_with(".7.9.dylib"))
+        })
+        .collect();
+    libs.sort();
+    libs
 }
 /// 维护 `src-tauri/Frameworks` 中供开发与构建检查使用的本地副本。
 ///

@@ -107,6 +107,9 @@ pub fn probe(path: &str) -> Result<Value, String> {
     if md.is_dir() {
         return Ok(json!({ "kind": "folder", "name": file_name(path) }));
     }
+    if !md.is_file() {
+        return Err("不是普通文件，无法预览".into());
+    }
     let mime = guess_mime(path);
     let ext = p
         .extension()
@@ -983,6 +986,23 @@ mod tests {
 
         let directory_error = image_size(&dir.path().to_string_lossy()).unwrap_err();
         assert!(directory_error.contains("普通文件"), "unexpected error: {directory_error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_rejects_fifo_but_follows_symlink_to_regular_file() {
+        let dir = TempDir::new("test-probe-fifo").unwrap();
+        let fifo = dir.path().join("pipe");
+        let cpath = std::ffi::CString::new(fifo.to_string_lossy().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(cpath.as_ptr(), 0o600) }, 0);
+        let err = probe(&fifo.to_string_lossy()).unwrap_err();
+        assert!(err.contains("普通文件"), "unexpected error: {err}");
+
+        let real = dir.path().join("real.txt");
+        std::fs::write(&real, b"hello").unwrap();
+        let link = dir.path().join("link.txt");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert_eq!(probe(&link.to_string_lossy()).unwrap()["kind"], "code");
     }
 
     #[test]

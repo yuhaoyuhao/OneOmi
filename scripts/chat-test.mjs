@@ -23,6 +23,10 @@ const source = readFileSync(join(ROOT, "src/components/ChatPanel.tsx"), "utf8");
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   url: "http://oneomi.test/",
 });
+// React's legacy input polyfill checks these IE hooks in jsdom. Providing
+// no-op shims keeps the test output focused on actual component failures.
+dom.window.HTMLElement.prototype.attachEvent = () => {};
+dom.window.HTMLElement.prototype.detachEvent = () => {};
 const windowKeys = [
   "window", "document", "navigator", "HTMLElement", "Node", "Element", "Text",
   "Event", "KeyboardEvent", "CompositionEvent", "MouseEvent", "MutationObserver",
@@ -44,6 +48,7 @@ if (!globalThis.navigator.clipboard) {
 }
 
 const apiBoundary = {};
+const trashBoundary = { sessions: [], restored: [] };
 const compiled = ts.transpileModule(source, {
   compilerOptions: {
     target: ts.ScriptTarget.ES2022,
@@ -73,11 +78,31 @@ function loadAgentNames() {
   new Function("require", "module", "exports", agentCompiled)(injectedRequire, agentModule, agentModule.exports);
   return agentModule.exports;
 }
+function loadChatSessions() {
+  const sessionSource = readFileSync(new URL("../src/lib/chatSessions.ts", import.meta.url), "utf8");
+  const sessionModule = { exports: {} };
+  const sessionCompiled = ts.transpileModule(sessionSource, {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+      esModuleInterop: true,
+      isolatedModules: true,
+    },
+    fileName: "chatSessions.ts",
+  }).outputText;
+  new Function("require", "module", "exports", sessionCompiled)(injectedRequire, sessionModule, sessionModule.exports);
+  return sessionModule.exports;
+}
 const injectedRequire = (specifier) => {
   if (specifier === "../lib/api") return { api: apiBoundary };
   // agent 名单是纯常量模块：用同一套 transpile 机制读真身，
   // 既不复制一份会漂移的常量，也不依赖 Node 能不能直接 require .ts。
   if (specifier === "../lib/agentNames") return loadAgentNames();
+  if (specifier === "../lib/chatSessions") return loadChatSessions();
+  if (specifier === "../lib/sessionTrash") return { sessionTrash: {
+    list: async () => ({ sessions: structuredClone(trashBoundary.sessions) }),
+    restore: async (id, stamp) => { trashBoundary.restored.push({ id, stamp }); trashBoundary.sessions = trashBoundary.sessions.filter(item => !(item.id === id && item.stamp === stamp)); return { id, stamp, restored: 1 }; },
+  } };
   if (specifier === "./chat.css") return {};
   return require(specifier);
 };
@@ -194,6 +219,60 @@ async function changeTextarea(textarea, value) {
 
 console.log("\nChatPanel 行为回归\n");
 
+// 0.5 删除当前会话后，管理面板保持打开并直接展开可读日期的回收站。
+{
+  trashBoundary.sessions = [];
+  trashBoundary.restored = [];
+  const stub = defaultStub({
+    listSessions: async () => ({ sessions: ["current"] }),
+    readConversation: async () => ({ messages: [{ role: "user", at: "2026-11-13T00:00:00.000Z", text: "当前会话" }] }),
+    deleteSession: async () => {
+      trashBoundary.sessions = [{ id: "current", stamp: "1700000000000", files: ["chat-user-"] }];
+      return { id: "current", moved: ["chat-user-current.1700000000000.jsonl"] };
+    },
+  });
+  const view = await mount();
+  await settle(30);
+  await act(async () => { view.container.querySelector(".chat-manage-btn")?.click(); await wait(); });
+  const firstDelete = view.container.querySelector("button[aria-label='删除会话']");
+  assert.ok(firstDelete, "当前会话应有删除按钮");
+  await act(async () => { firstDelete.click(); await wait(); });
+  const confirmDelete = view.container.querySelector("button[aria-label='确认删除会话']");
+  assert.ok(confirmDelete, "删除应先进入二次确认");
+  await act(async () => { confirmDelete.click(); await wait(); });
+  await settle(30);
+  ok("删除当前会话后管理面板仍保持打开", Boolean(view.container.querySelector(".chat-session-manager")));
+  ok("删除当前会话后自动展开回收站并提示可恢复", Boolean(view.container.querySelector(".chat-trash-list")) && view.container.textContent.includes("可在这里恢复"));
+  ok("回收站显示可读删除日期", view.container.textContent.includes("删除于") && !view.container.textContent.includes("删除批次 1700000000000"));
+  await unmount(view);
+}
+
+// 0. 会话标题：轮询重复读同一条首消息时不能反复刷新 updatedAt。
+{
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    writable: true,
+    value: dom.window.localStorage,
+  });
+  globalThis.localStorage.clear();
+  const { autoTitleSession, readChatSessionMeta, titleFromMessage } = loadChatSessions();
+  const titleOf = () => readChatSessionMeta().find((item) => item.id === "meta-check");
+  autoTitleSession("meta-check", "第一条消息");
+  const first = titleOf();
+  await wait(10);
+  autoTitleSession("meta-check", "第一条消息");
+  const second = titleOf();
+  ok("标题未变化时 updatedAt 保持不变", first.updatedAt === second.updatedAt, `${first.updatedAt} vs ${second.updatedAt}`);
+  await wait(10);
+  autoTitleSession("meta-check", "换一条消息");
+  const third = titleOf();
+  ok("首条消息变化时标题与时间一起更新", third.title !== first.title && third.updatedAt > first.updatedAt);
+  const longEmoji = titleFromMessage("😀".repeat(40));
+  ok("长标题按码点截断，不产生半个 emoji", !/[\uD800-\uDBFF]$/.test(longEmoji), longEmoji);
+  globalThis.localStorage.clear();
+  delete globalThis.localStorage;
+}
+
 // 1. invoke 失败不能伪造 user bubble，且原文必须留在输入框供重试。
 {
   const stub = defaultStub({
@@ -247,6 +326,53 @@ console.log("\nChatPanel 行为回归\n");
   ok("轮询不会强制跳回最新会话", select.value === "older");
   ok("轮询不会覆盖已选会话消息", view.container.textContent.includes("旧会话") && !view.container.textContent.includes("最新会话"));
   await unmount(view);
+}
+
+// 2.5 会话草稿互不串写，也不因切换而清掉另一个会话已保存的草稿。
+{
+  // chatSessions 通过 globalThis.localStorage 读写草稿；测试环境默认没接上，
+  // 这里只在本用例内暴露 jsdom 的存储，避免影响其它用例。
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    writable: true,
+    value: dom.window.localStorage,
+  });
+  globalThis.localStorage.clear();
+  const stub = defaultStub({
+    listSessions: async () => ({ sessions: ["alpha", "beta"] }),
+    readConversation: async () => ({ messages: [] }),
+  });
+  const view = await mount();
+  await settle(20);
+  const select = view.container.querySelector(".chat-session-select");
+  const textarea = textareaOf(view.container);
+  const first = select.value;
+  const second = select.options[1].value;
+  await changeTextarea(textarea, `draft-${first}`);
+  await settle(650);
+  ok("当前会话草稿已落盘", globalThis.localStorage.getItem(`oneomi.chat-draft.${first}`) === `draft-${first}`);
+  await act(async () => { Simulate.change(select, { target: { value: second } }); await wait(20); });
+  ok("切换会话后输入框被清空", textarea.value === "", textarea.value);
+  await settle(650);
+  ok(
+    "切换会话不会把上一个会话的草稿写进新会话",
+    globalThis.localStorage.getItem(`oneomi.chat-draft.${second}`) === null,
+    String(globalThis.localStorage.getItem(`oneomi.chat-draft.${second}`)),
+  );
+  await changeTextarea(textarea, `draft-${second}`);
+  await settle(650);
+  await act(async () => { Simulate.change(select, { target: { value: first } }); await wait(20); });
+  ok("返回原会话时提示恢复上次草稿", /发现上次未发送的草稿/.test(view.container.querySelector(".chat-draft-notice")?.textContent ?? ""));
+  const restore = Array.from(view.container.querySelectorAll(".chat-draft-notice button")).find((button) => button.textContent === "恢复");
+  assert.ok(restore, "应出现「恢复」按钮");
+  await act(async () => { Simulate.click(restore); await wait(); });
+  ok("恢复的是原会话自己的草稿", textarea.value === `draft-${first}`, textarea.value);
+  await settle(650);
+  await act(async () => { Simulate.change(select, { target: { value: second } }); await wait(20); });
+  ok("另一个会话已保存的草稿没有被空输入框清掉", /发现上次未发送的草稿/.test(view.container.querySelector(".chat-draft-notice")?.textContent ?? ""));
+  await unmount(view);
+  globalThis.localStorage.clear();
+  delete globalThis.localStorage;
 }
 
 // 3. 父层隐藏面板时保留草稿和会话，重新显示后恢复轮询而不重置状态。

@@ -22,8 +22,8 @@ export function Icon({ name, size = 18 }: { name: "sidebar" | "plus" | "settings
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
 
-export function Home({ recent, onOpen, onPick, onFolder, onNew, children }: {
-  recent: string[]; onOpen: (path: string) => void; onPick: () => void; onFolder: () => void; onNew: () => void; children?: ReactNode;
+export function Home({ recent, onOpen, onResume, onPick, onFolder, onNew, children }: {
+  recent: string[]; onOpen: (path: string) => void; onResume?: (path: string) => void; onPick: () => void; onFolder: () => void; onNew: () => void; children?: ReactNode;
 }) {
   return <div className="welcome-scroll">{children}<section className="welcome">
     <div className="welcome-kicker">OPEN ANYTHING · MAKE IT YOURS</div>
@@ -36,15 +36,40 @@ export function Home({ recent, onOpen, onPick, onFolder, onNew, children }: {
       <button onClick={onFolder}><Icon name="folder" size={23} /><span>打开文件夹<small>把本地资料整理到工作台</small></span><Icon name="arrow" size={14} /></button>
     </div>
     <p className="drop-hint">也可以将文件或文件夹直接拖到窗口中</p>
-    {recent.length > 0 && <div className="welcome-recent"><h2>继续阅读</h2>{recent.slice(0, 5).map(path => <button key={path} onClick={() => onOpen(path)} title={path}>
+    {recent.length > 0 ? <div className="welcome-recent"><h2>继续阅读</h2>{recent.slice(0, 5).map(path => <button key={path} onClick={() => (onResume ?? onOpen)(path)} title={path}>
       <span className="file-type">{extIcon(path.split(".").pop() ?? "")}</span><span>{path.split("/").pop()}<small>{path.slice(0, path.lastIndexOf("/"))}</small></span><Icon name="arrow" size={14} />
-    </button>)}</div>}
+    </button>)}</div> : <div className="welcome-empty"><strong>从第一份资料开始</strong><span>打开文件后，最近阅读和进度会出现在这里。也可以把文件直接拖进窗口。</span></div>}
     <footer>本地文件 · 离线阅读 · 按需连接 AI</footer>
   </section></div>;
 }
 
-export function Settings({ theme, onTheme, onClose, onVersions }: {
-  theme: Theme; onTheme: (theme: Theme) => void; onClose: () => void; onVersions: () => void;
+export function PathBreadcrumb({ path, folder = false }: { path: string; folder?: boolean }) {
+  const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
+  const rooted = normalized.startsWith("/");
+  const parts = normalized.split("/").filter(Boolean);
+  const name = parts.pop() ?? normalized;
+  const parent = `${rooted ? "/" : ""}${parts.join("/")}`;
+  const parentShort = parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : parent;
+  return (
+    <span className="crumb path-breadcrumb" title={path}>
+      <Icon name={folder ? "folder" : "file"} size={13} />
+      {parentShort && <span className="path-breadcrumb-parent">{parentShort}{parentShort.endsWith("/") ? "" : "/"}</span>}
+      <strong className="path-breadcrumb-name">{name}</strong>
+    </span>
+  );
+}
+
+export function Settings({ theme, onTheme, onClose, onVersions, onAgentSetup, onShortcuts, onKnowledge, onNotes, onFocusMode, focusMode }: {
+  theme: Theme;
+  onTheme: (theme: Theme) => void;
+  onClose: () => void;
+  onVersions: () => void;
+  onAgentSetup?: () => void;
+  onShortcuts?: () => void;
+  onKnowledge?: () => void;
+  onNotes?: () => void;
+  onFocusMode?: () => void;
+  focusMode?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -57,9 +82,27 @@ export function Settings({ theme, onTheme, onClose, onVersions }: {
   }, [onClose]);
   return <div className="settings-popover" role="dialog" aria-label="外观与设置" ref={ref} tabIndex={-1}>
     <div className="settings-heading">设置<button className="tool-btn" onClick={onClose} aria-label="关闭设置">×</button></div>
-    <p>外观</p><div className="theme-options">{([['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']] satisfies [Theme, string][]).map(([value, label]) => <button key={value} aria-pressed={theme === value} onClick={() => onTheme(value)}>{label}</button>)}</div>
-    <p>工作台</p><button className="settings-row" onClick={onVersions}>文件分组与标签的版本历史<Icon name="arrow" size={13} /></button>
-    <div className="settings-shortcuts"><span>打开文件<kbd>⌘ O</kbd></span><span>新建文档<kbd>⌘ N</kbd></span><span>显示侧栏<kbd>⌘ B</kbd></span><span>保存文档<kbd>⌘ S</kbd></span></div>
+    <section className="settings-section">
+      <p>外观</p>
+      <div className="theme-options">{([['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']] satisfies [Theme, string][]).map(([value, label]) => <button key={value} aria-pressed={theme === value} onClick={() => onTheme(value)}>{label}</button>)}</div>
+    </section>
+    <section className="settings-section">
+      <p>工作台</p>
+      {onFocusMode && <button className="settings-row" onClick={onFocusMode}>{focusMode ? "退出专注阅读" : "进入专注阅读"}<kbd>⌘⇧F</kbd></button>}
+      {onKnowledge && <button className="settings-row" onClick={onKnowledge}>本地知识库<Icon name="arrow" size={13} /></button>}
+      {onNotes && <button className="settings-row" onClick={onNotes}>我的笔记<Icon name="arrow" size={13} /></button>}
+      <button className="settings-row" onClick={onVersions}>文件分组与标签的版本历史<Icon name="arrow" size={13} /></button>
+    </section>
+    <section className="settings-section">
+      <p>AI 与隐私</p>
+      {onAgentSetup && <button className="settings-row" onClick={onAgentSetup}>Agent 接入与连接检查<Icon name="arrow" size={13} /></button>}
+      <div className="settings-privacy"><strong>资料留在本机</strong><span>文件、标注和知识库默认不离开设备；只有你主动发起检查时，才会发送当时展示的证据。</span></div>
+    </section>
+    <section className="settings-section">
+      <p>快捷键</p>
+      <div className="settings-shortcuts"><span>全局搜索<kbd>⌘ K</kbd></span><span>打开文件<kbd>⌘ O</kbd></span><span>新建文档<kbd>⌘ N</kbd></span><span>显示侧栏<kbd>⌘ B</kbd></span><span>保存文档<kbd>⌘ S</kbd></span></div>
+      {onShortcuts && <button className="settings-row settings-all-shortcuts" onClick={onShortcuts}>查看全部快捷键<Icon name="arrow" size={13} /></button>}
+    </section>
     <footer>{APP_VERSION ? `OneOmi ${APP_VERSION}` : "OneOmi"} · 本地工作台</footer>
   </div>;
 }

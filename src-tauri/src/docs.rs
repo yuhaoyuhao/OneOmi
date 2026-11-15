@@ -138,11 +138,11 @@ fn xml_text(xml: &str) -> Vec<String> {
 }
 
 fn unescape(s: &str) -> String {
-    s.replace("&amp;", "&")
-        .replace("&lt;", "<")
+    s.replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&apos;", "'")
+        .replace("&amp;", "&")
 }
 
 /// PPTX：每张幻灯片一个数组。
@@ -614,7 +614,7 @@ pub fn parse_xlsx_index(bytes: &[u8]) -> Result<Value, String> {
     let mut sheets = Vec::new();
     for (idx, name) in names.iter().enumerate() {
         if let Ok(xml) = read_zip_string(&mut archive, name) {
-            let rows = xml.matches("<row").count();
+            let rows = xml.matches("<row>").count() + xml.matches("<row ").count();
             let dim = between(&xml, "<dimension ref=\"", "\"");
             sheets.push(json!({
                 "index": idx + 1,
@@ -706,6 +706,25 @@ mod tests {
         let r = parse_docx(&zip_with(&[("word/document.xml", doc)])).unwrap();
         assert_eq!(r["paragraphs"][0]["text"], "Hello big world");
         assert_eq!(r["paragraphs"][0]["heading"], 1);
+    }
+
+    #[test]
+    fn unescape_decodes_ampersand_last() {
+        assert_eq!(unescape("&amp;lt;"), "&lt;");
+        assert_eq!(unescape("&amp;amp;"), "&amp;");
+        assert_eq!(unescape("&lt;"), "<");
+        assert_eq!(unescape("&amp;"), "&");
+        assert_eq!(unescape("&quot;&gt;&apos;"), "\">'" );
+    }
+
+    #[test]
+    fn xlsx_row_count_ignores_row_breaks() {
+        let sheet = "<worksheet><sheetData>\
+            <row r=\"1\"><c r=\"A1\"><v>1</v></c></row>\
+            <row></row>\
+            </sheetData><rowBreaks count=\"1\"><brk id=\"1\"/></rowBreaks></worksheet>";
+        let r = parse_xlsx_index(&zip_with(&[("xl/worksheets/sheet1.xml", sheet)])).unwrap();
+        assert_eq!(r["sheets"][0]["rows"], 2);
     }
 
     /// 造一个最小的两页 pptx：每页各引用一张不同的图。

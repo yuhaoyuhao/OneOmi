@@ -18,7 +18,7 @@ function statusText(status: AgentSetupStatus | null, error: string | null): { la
   return { label: "Agent 已接入", detail: "已收到本机心跳。发送一条消息可以验证它是否能实际处理请求。" };
 }
 
-export function Onboarding({ onOpenSample, practice = false }: { onOpenSample: (path: string) => Promise<boolean>; practice?: boolean }) {
+export function Onboarding({ onOpenSample, onOpenAgentSetup, practice = false }: { onOpenSample: (path: string) => Promise<boolean>; onOpenAgentSetup?: () => void; practice?: boolean }) {
   const [state, setState] = useState<OnboardingState>(EMPTY_ONBOARDING);
   const [open, setOpen] = useState(false);
   const [opening, setOpening] = useState(false);
@@ -131,7 +131,7 @@ export function Onboarding({ onOpenSample, practice = false }: { onOpenSample: (
     <section className="onboarding-panel" aria-label="新人练习">
       <header>
         <div>
-          <p className="onboarding-kicker">FIRST RUN · 5 STEPS</p>
+          <p className="onboarding-kicker">FIRST RUN · 3 STEPS</p>
           <h2>先完成一条真正的阅读路径</h2>
           <p>练习会打开一篇可编辑的本地示例。阅读、标注和保存都能离线完成。</p>
         </div>
@@ -140,60 +140,67 @@ export function Onboarding({ onOpenSample, practice = false }: { onOpenSample: (
         </button>
       </header>
 
-      <ol className="onboarding-steps">
+      <ol className="onboarding-quick-steps" aria-label="快速开始">
         {[
-          ["打开示例", "用内置文章开始，不碰你的现有资料。"],
-          ["选中与标注", "在正文里选中一句话，留下第一条想法。"],
-          ["写下理解", "在检查面板里用自己的话写出理解。"],
-          ["可选 AI 检查", "先确认证据，再主动开始；没有 AI 也能继续。"],
-          ["保存成果", "把修订保存为卡片，并导出带出处的 Markdown。"],
-        ].map(([title, detail], index) => (
-          <li key={title} className={index === step ? "is-current" : index < step ? "is-done" : ""}>
-            <span>{index + 1}</span>
-            <div><strong>{title}</strong><small>{detail}</small></div>
-          </li>
-        ))}
+          ["打开一篇示例", "不碰你的现有资料"],
+          ["留下第一条想法", "选中正文，划线或写笔记"],
+          ["确认你的理解", "先看证据，再决定是否用 AI"],
+        ].map(([title, detail], index) => {
+          const current = step < 2 ? 0 : step < 4 ? 1 : 2;
+          return (
+            <li key={title} className={current === index ? "is-current" : current > index ? "is-done" : ""}>
+              <span>{current > index ? "✓" : index + 1}</span>
+              <div><strong>{title}</strong><small>{detail}</small></div>
+            </li>
+          );
+        })}
       </ol>
 
       <div className="onboarding-actions">
         <button type="button" className="onboarding-primary" onClick={() => void openSample()} disabled={opening}>
           {opening ? "正在准备示例…" : step === 0 ? "打开示例开始练习" : "打开示例继续"}
         </button>
-                <button type="button" className="tool-btn" onClick={() => setStep((value) => Math.min(4, value + 1))} disabled={step === 4}>
+        {practice && <button type="button" className="tool-btn" onClick={() => setStep((value) => Math.min(4, value + 1))} disabled={step === 4}>
           下一步
-        </button>
+        </button>}
         <button type="button" className="tool-btn" onClick={() => finish(false)}>
           跳过练习
         </button>
-        <button type="button" className="tool-btn" onClick={() => finish(true)}>
-          我已了解，结束练习
-        </button>
+        {practice && <button type="button" className="tool-btn onboarding-later" onClick={() => finish(true)}>
+          结束练习
+        </button>}
       </div>
 
-      <section className="onboarding-status" aria-live="polite">
-        <div>
-          <strong>可选：接入右侧 Agent</strong>
-          <span>{agent.label}</span>
-          <p>{agent.detail}</p>
-        </div>
-        <button type="button" className="tool-btn" onClick={() => void refreshStatus()}>刷新状态</button>
-        {status?.command && <div className="onboarding-command"><code>{status.command}</code><button type="button" className="tool-btn" onClick={() => void navigator.clipboard.writeText(status.command ?? "").then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        }).catch((error) => setNotice(`复制失败：${errorMessage(error)}`))}>{copied ? "已复制" : "复制命令"}</button></div>}
-      </section>
-      {status && !status.codexCliAvailable && (
-        <section className="onboarding-reading-ai-status" aria-label="阅读 AI 连接说明">
-          <strong>阅读 AI 尚未就绪</strong>
-          <span>没有找到本机 Codex CLI。安装并登录后，仍需由你主动发起一次检查；此处不会后台调用模型。</span>
+      <details className="onboarding-advanced">
+        <summary>可选：接入 Agent 与阅读 AI</summary>
+        <section className="onboarding-status" aria-live="polite">
+          <div>
+            <strong>右侧 Agent</strong>
+            <span>{agent.label}</span>
+            <p>{agent.detail}</p>
+          </div>
+          <div className="onboarding-status-actions">
+            {onOpenAgentSetup && <button type="button" className="tool-btn" onClick={onOpenAgentSetup}>打开接入向导</button>}
+            <button type="button" className="tool-btn" onClick={() => void refreshStatus()}>刷新状态</button>
+          </div>
+          {status?.command && <div className="onboarding-command"><code>{status.command}</code><button type="button" className="tool-btn" onClick={() => void navigator.clipboard.writeText(status.command ?? "").then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+          }).catch((error) => setNotice(`复制失败：${errorMessage(error)}`))}>{copied ? "已复制" : "复制命令"}</button></div>}
         </section>
-      )}
-      {status?.codexCliAvailable && (
-        <section className="onboarding-reading-ai-status is-ready" aria-label="阅读 AI 连接说明">
-          <strong>已找到 Codex CLI</strong>
-          <span>登录状态尚未核实；进行第一次检查时会给出明确结果，不会把可执行文件当成已验证登录。</span>
-        </section>
-      )}
+        {status && !status.codexCliAvailable && (
+          <section className="onboarding-reading-ai-status" aria-label="阅读 AI 连接说明">
+            <strong>阅读 AI 尚未就绪</strong>
+            <span>没有找到本机 Codex CLI。安装并登录后，仍需由你主动发起一次检查；此处不会后台调用模型。</span>
+          </section>
+        )}
+        {status?.codexCliAvailable && (
+          <section className="onboarding-reading-ai-status is-ready" aria-label="阅读 AI 连接说明">
+            <strong>已找到 Codex CLI</strong>
+            <span>登录状态尚未核实；进行第一次检查时会给出明确结果，不会把可执行文件当成已验证登录。</span>
+          </section>
+        )}
+      </details>
       {notice && <p className="onboarding-notice" role="alert">{notice}</p>}
     </section>
   );

@@ -46,6 +46,12 @@ export interface ReadingRecord {
   /** PDF 记页码，比比例更准；MD 不需要 */
   page?: number;
   pageCount?: number;
+  /**
+   * 可复现的段落锚点：块首文字 + 块内偏移（0~1）。
+   * 比例在字号/栏宽变化后会漂，锚点让「上次读到哪一段」仍然对得上。
+   */
+  anchorText?: string;
+  anchorOffset?: number;
   /** 最后阅读时间（毫秒），列表按它倒序 */
   at: number;
 }
@@ -98,6 +104,12 @@ export function parseStore(content: string | null): Store {
       progress: Math.min(1, Math.max(0, item.progress)),
       ...(typeof item.page === "number" ? { page: item.page } : {}),
       ...(typeof item.pageCount === "number" ? { pageCount: item.pageCount } : {}),
+      ...(typeof item.anchorText === "string" && item.anchorText.trim()
+        ? { anchorText: item.anchorText.trim().slice(0, 160) }
+        : {}),
+      ...(typeof item.anchorOffset === "number" && Number.isFinite(item.anchorOffset)
+        ? { anchorOffset: Math.min(1, Math.max(0, item.anchorOffset)) }
+        : {}),
       at: item.at,
     });
   }
@@ -113,6 +125,18 @@ export function upsert(store: Store, record: ReadingRecord): Store {
   return { records: records.sort((a, b) => b.at - a.at).slice(0, PROGRESS_LIMIT) };
 }
 
+/** Seed only the reopened tab's saved position; never replace a newer reading record. */
+export async function restoreWorkspaceReading(record: ReadingRecord): Promise<void> {
+  const stored = await load();
+  if (isLoadFailed()) throw new Error(loadError ?? "读取阅读记录失败");
+  const validated = parseStore(JSON.stringify({ records: [record] })).records[0];
+  if (!validated) return;
+  const existing = stored.records.find(item => item.path === validated.path);
+  if (existing && existing.at >= validated.at) return;
+  cache = upsert(stored, validated);
+  emit();
+}
+
 /* ── 模块级单例状态 ──────────────────────────────────────────────
  * 应用里 TextEditor 与 PdfViewer 各自持有这个 hook 的实例，它们写的是
  * 同一个文件。权威副本与写队列放在模块级，两个实例才不会各写各的、
@@ -125,6 +149,14 @@ let lastRetryAt = Number.NEGATIVE_INFINITY;
 const READ_RETRY_BACKOFF_MS = 5_000;
 const listeners = new Set<(records: ReadingRecord[]) => void>();
 const errorListeners = new Set<(error: string | null) => void>();
+const flushers = new Set<() => void>();
+
+export async function flushReadingProgress(): Promise<ReadingRecord[]> {
+  await load();
+  for (const flush of flushers) flush();
+  await writeChain;
+  return cache?.records ?? [];
+}
 
 /** 通知所有 hook 实例。TextEditor 记一条进度，侧边栏的列表要立刻跟上。 */
 function emit(): void {
@@ -210,6 +242,8 @@ export interface ProgressInput {
   progress: number;
   page?: number;
   pageCount?: number;
+  anchorText?: string;
+  anchorOffset?: number;
 }
 
 export interface ReadingProgressApi {
@@ -236,6 +270,8 @@ export function useReadingProgress(): ReadingProgressApi {
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
   useEffect(() => {
+    const flushPending = () => { for (const path of [...pendingRef.current.keys()]) commit(path); };
+    flushers.add(flushPending);
     listeners.add(setRecords);
     errorListeners.add(setError);
     void load().then((store) => {
@@ -244,6 +280,7 @@ export function useReadingProgress(): ReadingProgressApi {
       setReady(true);
     });
     return () => {
+      flushers.delete(flushPending);
       listeners.delete(setRecords);
       errorListeners.delete(setError);
       // 关闭前把每条待写的都落盘，否则最后一段永远读不到

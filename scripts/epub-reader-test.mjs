@@ -46,6 +46,12 @@ const epub2Path = join(tempRoot, "fixture-2.epub");
 writeFileSync(epub3Path, fixtureBytes(epub3Entries));
 writeFileSync(epub2Path, fixtureBytes(epub2Entries));
 
+const epubViewerSource = readFileSync(join(root, "src/viewers/EpubViewer.tsx"), "utf8");
+assert(!/minHeight:\s*420/.test(epubViewerSource), "EPUB iframe must not keep a fixed 420px minimum that clips short windows");
+assert.match(epubViewerSource, /palette\.background/, "EPUB frame must follow the reading theme");
+assert.match(epubViewerSource, /reader\.settings\.readingWidth/, "EPUB must use the shared reading width");
+assert.match(epubViewerSource, /oneomi-epub-find/, "EPUB must send exact search locations to the bridge");
+
 const backendSource = readFileSync(join(root, "src-tauri/src/epub.rs"), "utf8");
 assert.match(backendSource, /pub async fn epub_open/);
 assert.match(backendSource, /pub async fn epub_chapter/);
@@ -106,7 +112,7 @@ let invoke = async (command, args) => {
     return books[args.path];
   }
   if (command === "epub_chapter") return { html: chapterHtml[args.href] ?? "<html><body>empty</body></html>", href: args.href, skipped: 0 };
-  if (command === "epub_search") return { hits: [{ chapter: 2, href: "OEBPS/Text/chapter-a.xhtml#fn1", title: "第一章", excerpt: "searchable needle" }], truncated: false };
+  if (command === "epub_search") return { hits: [{ chapter: 2, href: "OEBPS/Text/chapter-a.xhtml#fn1", title: "第一章", excerpt: "searchable needle", occurrence: 0 }], truncated: false };
   if (command === "open_url") return undefined;
   throw new Error(`unexpected invoke ${command}`);
 };
@@ -119,10 +125,16 @@ function compileViewer() {
   const nativeRequire = createRequire(import.meta.url);
   const stubs = { "@tauri-apps/api/core": { invoke: (...args) => invoke(...args) }, dompurify: purifier, react: nativeRequire("react"), "react/jsx-runtime": nativeRequire("react/jsx-runtime") };
   new Function("require", "module", "exports", compiled)((name) => stubs[name] ?? nativeRequire(name), module, module.exports);
-  return module.exports.EpubViewer;
+  return module.exports;
 }
 
-const EpubViewer = compileViewer();
+const viewerModule = compileViewer();
+const EpubViewer = viewerModule.EpubViewer;
+const { parseSavedScroll } = viewerModule;
+assert.equal(parseSavedScroll("123").top, 123, "旧版纯数字阅读位置必须继续可读");
+assert.equal(parseSavedScroll(JSON.stringify({ top: 9, anchorText: "段落", anchorOffset: 2 })).anchorOffset, 1);
+assert.equal(parseSavedScroll("{bad").top, 0);
+console.log("✓ EPUB saved position accepts legacy numbers and clamps anchors");
 const host = document.createElement("div");
 document.body.append(host);
 const rootView = (await import("react-dom/client")).createRoot(host);
@@ -188,6 +200,44 @@ assert(host.textContent.includes("第一章"));
 console.log("✓ Trusted bridge prevents native navigation, validates source/token and opens the linked chapter");
 isolated.window.close();
 
+{
+  const bridgeSource = readFileSync(join(root, "public/epub-frame.js"), "utf8");
+  const positioned = new JSDOM(srcdoc, { url: "http://oneomi.test/epub", runScripts: "outside-only", pretendToBeVisual: true });
+  const located = [];
+  positioned.window.HTMLElement.prototype.scrollIntoView = function scrollIntoView() { located.push(this); };
+  positioned.window.scrollTo = () => { located.push("anchor-scroll"); };
+  positioned.window.eval(bridgeSource);
+  positioned.window.dispatchEvent(new positioned.window.MessageEvent("message", { source: positioned.window, data: { ...init, fragment: "start-b", anchorText: "正文 B", anchorOffset: 0, scrollTop: 0 } }));
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(located[0]?.id, "start-b", "目录 fragment 必须优先于上次阅读锚点");
+  positioned.window.close();
+
+  const anchored = new JSDOM(srcdoc, { url: "http://oneomi.test/epub", runScripts: "outside-only", pretendToBeVisual: true });
+  const restored = [];
+  anchored.window.HTMLElement.prototype.scrollIntoView = function scrollIntoView() { restored.push(this); };
+  anchored.window.scrollTo = () => { restored.push("anchor-scroll"); };
+  anchored.window.eval(bridgeSource);
+  anchored.window.dispatchEvent(new anchored.window.MessageEvent("message", { source: anchored.window, data: { ...init, fragment: "", anchorText: "正文 B", anchorOffset: 0, scrollTop: 0 } }));
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert(restored.includes("anchor-scroll"), "无 fragment 时仍按锚点恢复阅读位置");
+  anchored.window.close();
+  console.log("✓ EPUB init prefers the TOC fragment over the saved anchor and still restores anchors without a fragment");
+
+  const folded = new JSDOM("<html><body><p>İİ needle</p></body></html>", { url: "http://oneomi.test/epub", runScripts: "outside-only", pretendToBeVisual: true });
+  const highlights = {};
+  folded.window.CSS.highlights = { set: (name, value) => { highlights[name] = value; }, delete: (name) => { delete highlights[name]; } };
+  folded.window.Highlight = class { constructor(...ranges) { this.ranges = ranges; } };
+  folded.window.HTMLElement.prototype.scrollIntoView = function scrollIntoView() {};
+  folded.window.eval(bridgeSource);
+  folded.window.dispatchEvent(new folded.window.MessageEvent("message", { source: folded.window, data: { type: "oneomi-epub-init", token: "fold-token" } }));
+  folded.window.dispatchEvent(new folded.window.MessageEvent("message", { source: folded.window, data: { type: "oneomi-epub-find", token: "fold-token", query: "needle", occurrence: 0 } }));
+  const foundRange = highlights["oneomi-epub-find"]?.ranges[0];
+  assert.equal(foundRange?.toString(), "needle", "İ 折叠后命中偏移必须仍落在原文 needle 上");
+  assert.equal(foundRange?.startOffset, 3);
+  folded.window.close();
+  console.log("✓ EPUB find keeps offsets aligned when lowercasing would expand (İ)");
+}
+
 await act(async () => {
   const previousButton = [...host.querySelectorAll("button")].find((button) => button.textContent === "上一章");
   previousButton.click();
@@ -214,7 +264,17 @@ await act(async () => {
 });
 assert(host.textContent.includes("searchable needle"));
 assert(calls.some((entry) => entry.command === "epub_search"));
-console.log("✓ Viewer search returns chapter hits and keeps chapter navigation/read position callbacks alive");
+const liveFrame = host.querySelector("iframe");
+const findMessages = [];
+liveFrame.contentWindow.postMessage = (message) => findMessages.push(message);
+const hitButton = [...host.querySelectorAll("button")].find((button) => button.textContent.includes("searchable needle"));
+assert(hitButton, "search hits must be clickable");
+await act(async () => { hitButton.click(); await new Promise((resolve) => setTimeout(resolve, 5)); });
+const find = findMessages.find((message) => message.type === "oneomi-epub-find");
+assert(find, "clicking a hit must ask the bridge to locate the exact occurrence");
+assert.equal(find.query, "needle");
+assert.equal(find.occurrence, 0);
+console.log("✓ Viewer search returns chapter hits, jumps to the exact occurrence and keeps navigation alive");
 
 await render({ path: epub2Path });
 await act(async () => {

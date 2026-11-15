@@ -11,7 +11,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, renameSync,
 import { homedir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkVersionId, fnv1a as fp, snapshotDirOf, withinDir } from "./common.mjs";
+import { acquireDataFileLock, checkVersionId, fnv1a as fp, snapshotDirOf, withinDir } from "./common.mjs";
 
 // 🔴 stdout 只出 JSON —— 任何未捕获异常都往 stderr 走。
 //    Node 默认会把未捕获异常连堆栈一起打进 stderr，那对 agent 是噪音；
@@ -40,6 +40,26 @@ function checkName(n) {
 
 const fileOf = (n) => join(DATA_DIR, checkName(n));
 const snapDir = (n) => snapshotDirOf(join(DATA_DIR, checkName(n)), DATA_DIR);
+const TRASH_VERSIONS = join(DATA_DIR, ".trash-versions");
+
+function pruneTrash() {
+  if (!existsSync(TRASH_VERSIONS)) return;
+  const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  for (const entry of readdirSync(TRASH_VERSIONS)) {
+    const path = join(TRASH_VERSIONS, entry);
+    try {
+      if (statSync(path).mtimeMs < cutoff) rmSync(path, { recursive: true, force: true });
+    } catch { /* 已不在 */ }
+  }
+}
+
+function trashVersion(name, id, path) {
+  pruneTrash();
+  mkdirSync(TRASH_VERSIONS, { recursive: true });
+  const target = join(TRASH_VERSIONS, `${Date.now()}-${checkName(name)}-${checkVersionId(id)}`);
+  renameSync(path, target);
+  return target;
+}
 
 /**
  * 🔴 `--id` 拼快照路径前必须过两道闸：形状 + 落点。
@@ -171,6 +191,10 @@ function main() {
     if (!existsSync(snap)) throw new Error("这个版本不存在");
     const bytes = readFileSync(snap);
 
+    // 读当前→备份→覆盖是读-改-写，rename 只防半截文件，防不了并发覆盖。
+    const releaseLock = acquireDataFileLock(target);
+    process.once("exit", releaseLock);
+
     // 🔴 恢复之前先备份当前内容 —— 恢复也是一次修改，不留退路两头空
     let backup = null;
     if (existsSync(target)) {
@@ -211,11 +235,11 @@ function main() {
     if (!id) throw new Error("rm 需要版本 id");
     const snap = snapPathOf(name, id);
     if (!existsSync(snap)) throw new Error("这个版本不存在");
-    // 🔴 只删副本，当前内容一个字都不动
-    rmSync(snap);
+    // 🔴 只移动副本，当前内容一个字都不动；保留 30 天可恢复。
+    const trashed = trashVersion(name, id, snap);
     console.log(JSON.stringify({
-      ok: true, deleted: id,
-      note: "只删了这份历史副本，当前内容未受影响。",
+      ok: true, deleted: id, trashed,
+      note: "历史副本已移到可恢复区（30 天后清理），当前内容未受影响。",
     }, null, 2));
     return;
   }
@@ -228,9 +252,12 @@ function main() {
     }
     let n = 0;
     for (const v of vs.slice(keep)) {
-      try { rmSync(join(snapDir(name), v.id)); n++; } catch { /* 已经没了 */ }
+      try { trashVersion(name, v.id, join(snapDir(name), v.id)); n++; } catch { /* 已经没了 */ }
     }
-    console.log(JSON.stringify({ ok: true, pruned: n, keep }, null, 2));
+    console.log(JSON.stringify({
+      ok: true, pruned: n, keep,
+      note: "历史副本已移到可恢复区（30 天后清理）。",
+    }, null, 2));
     return;
   }
 

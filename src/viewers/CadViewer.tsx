@@ -26,16 +26,28 @@ export function CadViewer({ path, onReady }: Props) {
   const [err, setErr] = useState<string | null>(null);
   const [quality, setQuality] = useState("balanced");
   const [presets, setPresets] = useState<Array<{ id: string; label: string; note: string }>>([]);
+  const [cancelled, setCancelled] = useState(false);
+  const [runKey, setRunKey] = useState(0);
+  const [elapsed, setElapsed] = useState(0);
+  const startedAtRef = useRef(Date.now());
   const viewRef = useRef<any>(null);
 
   useEffect(() => {
     api.cadQualityPresets().then(setPresets).catch(() => {});
   }, []);
 
+  useEffect(() => {
+    const timer = window.setInterval(() => setElapsed(Math.max(0, Math.floor((Date.now() - startedAtRef.current) / 1000))), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   // 质量档位变化时重新转换
   useEffect(() => {
+    if (cancelled) return;
     let dead = false;
     let cleanup = () => {};
+    startedAtRef.current = Date.now();
+    setElapsed(0);
     setPhase("probe"); setErr(null); setInfo(null);
 
     (async () => {
@@ -100,6 +112,7 @@ export function CadViewer({ path, onReady }: Props) {
       let raf = 0;
       let ro: ResizeObserver | undefined;
       let root: import("three").Object3D | undefined;
+      let binObjectUrl: string | null = null;
       const disposeRoot = () => {
         root?.traverse((object) => {
           if (object instanceof THREE.Mesh) {
@@ -119,31 +132,33 @@ export function CadViewer({ path, onReady }: Props) {
         cancelAnimationFrame(raf);
         ro?.disconnect();
         disposeRoot();
+        if (binObjectUrl) {
+          URL.revokeObjectURL(binObjectUrl);
+          binObjectUrl = null;
+        }
         renderer.dispose();
         if (el.contains(renderer.domElement)) el.removeChild(renderer.domElement);
       };
       cleanup = abandon;
       if (dead) { abandon(); return; }
 
-      // glTF 从数据 URI 加载：三个文件（gltf + bin）都要拿到字节
-      const [gBuf, binUrl] = await Promise.all([
-        readAsDataUri(gltfPath),
-        readAsDataUri(gltfPath.replace(/\.gltf$/, ".bin")),
+      const [gltfFile, binFile] = await Promise.all([
+        api.readBinaryFile(gltfPath),
+        api.readBinaryFile(gltfPath.replace(/\.gltf$/, ".bin")),
       ]);
       if (dead) { abandon(); return; }
-      const binData = atob(binUrl.split(",")[1] ?? "");
-      const binBytes = new Uint8Array(binData.length);
-      for (let i = 0; i < binData.length; i++) binBytes[i] = binData.charCodeAt(i);
+      if (gltfFile.size > MAX_CAD_GLTF_BYTES || binFile.size > MAX_CAD_BIN_BYTES) {
+        throw new Error(
+          `CAD 网格 ${formatBytes(gltfFile.size)} + ${formatBytes(binFile.size)}，`
+          + `超过 ${formatBytes(MAX_CAD_GLTF_BYTES)} + ${formatBytes(MAX_CAD_BIN_BYTES)} 的预览上限`,
+        );
+      }
+      const gltfJson = JSON.parse(new TextDecoder().decode(decodeBase64Bytes(gltfFile.base64)));
+      const binBytes = decodeBase64Bytes(binFile.base64);
+      binObjectUrl = URL.createObjectURL(new Blob([binBytes], { type: "application/octet-stream" }));
+      gltfJson.buffers = [{ uri: binObjectUrl, byteLength: binBytes.length }];
 
       const loader = new GLTFLoader();
-
-      // 🔴 用 parse 而不是 loadAsync：文件在本机缓存目录里，没有 HTTP 可取。
-      //    glTF 的 bufferView 指向外部 .bin，parse 拿不到它 —— 所以要把
-      //    gltf.buffers[0].uri 改写成 data URI，让 loader 自己解。
-      //    之前试过 URLModifier 兜底，但那只在有 URL 时生效，parse 路径下无效。
-      const gltfJson = JSON.parse(decodeURIComponent(escape(atob(gBuf.split(",")[1]))));
-      gltfJson.buffers = [{ uri: binUrl, byteLength: binBytes.length }];
-
       const gltf = await new Promise<any>((resolve, reject) => {
         loader.parse(JSON.stringify(gltfJson), "", resolve, reject);
       });
@@ -154,6 +169,7 @@ export function CadViewer({ path, onReady }: Props) {
       if (dead) { disposeRoot(); abandon(); return; }
       if (!loadedRoot) throw new Error("CAD 模型缺少场景");
       const model = loadedRoot;
+      assertCadGeometryBudget(model);
       scene.add(model);
 
       const box = new THREE.Box3().setFromObject(model);
@@ -216,7 +232,7 @@ export function CadViewer({ path, onReady }: Props) {
     }
 
     return () => { dead = true; cleanup(); viewRef.current = null; };
-  }, [path, quality]);
+  }, [cancelled, path, quality, runKey]);
 
   return (
     <>
@@ -239,27 +255,41 @@ export function CadViewer({ path, onReady }: Props) {
         )}
       </div>
 
-      {err && (
-        <div className="viewer-wrap">
-          <div className="center-msg" style={{ maxWidth: 560, margin: "0 auto" }}>
-            <h2>CAD 打不开</h2>
-            <p className="hint">{err}</p>
-            <p className="hint" style={{ fontSize: 11 }}>
-              支持 STEP (.step/.stp) 与 BREP。
-            </p>
+      {cancelled && (
+        <div className="center-msg task-error" role="status">
+          <h2>已停止等待 CAD 预览</h2>
+          <p className="hint">后台转换可能仍会完成并进入缓存；原文件不会被修改。</p>
+          <div className="task-error-actions">
+            <button className="tb-btn primary" onClick={() => { setCancelled(false); setRunKey((value) => value + 1); }}>重新查看</button>
+            <button className="tb-btn" onClick={() => api.openExternal(path).catch(() => {})}>用默认程序打开</button>
           </div>
         </div>
       )}
 
-      {!err && (
+      {!cancelled && err && (
+        <div className="viewer-wrap">
+          <div className="center-msg task-error" style={{ maxWidth: 560, margin: "0 auto" }}>
+            <h2>CAD 打不开</h2>
+            <p className="hint">{err}</p>
+            <p className="task-error-hint">支持 STEP (.step/.stp) 与 BREP。原文件没有被修改。</p>
+            <div className="task-error-actions">
+              <button className="tb-btn primary" onClick={() => setRunKey((value) => value + 1)}>重试</button>
+              <button className="tb-btn" onClick={() => api.openExternal(path).catch(() => {})}>用默认程序打开</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!cancelled && !err && (
         <div style={{ position: "relative", flex: 1, minHeight: 0 }}>
           <div ref={host} style={{ width: "100%", height: "100%" }} />
           {phase !== "done" && (
-            <div className="loading">
+            <div className="loading cad-loading">
               <span className="spin" />
-              {phase === "probe" ? "读取几何…"
-                : phase === "convert" ? "三角化中…"
-                : phase === "render" ? "载入视图…" : ""}
+              <span>{phase === "probe" ? "正在读取几何…"
+                : phase === "convert" ? "正在三角化，复杂模型可能需要更久…"
+                : phase === "render" ? "正在载入三维视图…" : ""} · 已等待 {elapsed} 秒</span>
+              <button className="tb-btn" onClick={() => setCancelled(true)}>停止等待</button>
             </div>
           )}
         </div>
@@ -268,14 +298,40 @@ export function CadViewer({ path, onReady }: Props) {
   );
 }
 
-async function readAsDataUri(path: string): Promise<string> {
-  // glTF 与 bin 都在数据目录里，用 Rust 侧读回 base64
-  const r = await api.readBinaryFile(path);
-  const bin = atob(r.base64);
-  const bytes = new Uint8Array(bin.length);
+const MAX_CAD_GLTF_BYTES = 32 * 1024 * 1024;
+const MAX_CAD_BIN_BYTES = 180 * 1024 * 1024;
+const MAX_CAD_VERTICES = 3_000_000;
+const MAX_CAD_TRIANGLES = 5_000_000;
+
+function decodeBase64Bytes(base64: string): Uint8Array<ArrayBuffer> {
+  const bin = atob(base64);
+  const bytes = new Uint8Array(new ArrayBuffer(bin.length));
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  const name = path.endsWith(".bin") ? "application/octet-stream" : "model/gltf+json";
-  return `data:${name};base64,${r.base64}`;
+  return bytes;
+}
+
+function formatBytes(value: number): string {
+  return value >= 1024 * 1024 ? `${(value / 1024 / 1024).toFixed(0)} MB` : `${Math.ceil(value / 1024)} KB`;
+}
+
+function assertCadGeometryBudget(root: import("three").Object3D): void {
+  let vertices = 0;
+  let triangles = 0;
+  root.traverse((object) => {
+    if (!("geometry" in object)) return;
+    const geometry = (object as { geometry?: import("three").BufferGeometry }).geometry;
+    if (!geometry?.getAttribute) return;
+    const count = geometry.getAttribute("position")?.count ?? 0;
+    vertices += count;
+    const index = geometry.getIndex();
+    triangles += index?.count ? index.count / 3 : count / 3;
+  });
+  if (vertices > MAX_CAD_VERTICES || triangles > MAX_CAD_TRIANGLES) {
+    throw new Error(
+      `CAD 网格规模 ${vertices.toLocaleString()} 顶点 / ${Math.floor(triangles).toLocaleString()} 三角，`
+      + `超过 ${MAX_CAD_VERTICES.toLocaleString()} / ${MAX_CAD_TRIANGLES.toLocaleString()} 的预览上限`,
+    );
+  }
 }
 
 function fmtDim(s: [number, number, number]): string {

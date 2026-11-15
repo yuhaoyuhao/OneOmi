@@ -323,6 +323,7 @@ pub async fn read_binary_file(path: String) -> Result<Value, String> {
 
 /// Office 包的上限。与 docs.rs 的 `MAX_TOTAL_BYTES` 对齐。
 const MAX_DOCUMENT_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_APP_DATA_BYTES: u64 = 64 * 1024 * 1024;
 
 /// 读一个文件并卡在硬上限内（先判 metadata，读时再截断一次）。
 fn read_capped(path: &str, cap: u64) -> Result<Vec<u8>, String> {
@@ -411,9 +412,10 @@ fn read_heic_preview_impl(path: String, quality: Option<f64>) -> Result<Value, S
 
 #[tauri::command]
 pub fn read_app_data(name: String) -> Result<Value, String> {
+    use std::io::Read;
     let path = paths::data_path(&name)?;
-    let bytes = match fs::read(&path) {
-        Ok(b) => b,
+    let file = match fs::File::open(&path) {
+        Ok(file) => file,
         // 🔴 只有「不存在」才是 exists:false。其余错误（权限、I/O 故障）
         //    必须报出来：前端拿到 exists:false 会回落默认值，然后整表写回，
         //    于是「读失败」被悄悄升级成「用默认值覆盖用户的真实数据」。
@@ -422,6 +424,16 @@ pub fn read_app_data(name: String) -> Result<Value, String> {
         }
         Err(e) => return Err(format!("读数据文件失败：{e}")),
     };
+    let mut bytes = Vec::new();
+    file.take(MAX_APP_DATA_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("读数据文件失败：{e}"))?;
+    if bytes.len() as u64 > MAX_APP_DATA_BYTES {
+        return Err(format!(
+            "数据文件超过 {} MB 上限",
+            MAX_APP_DATA_BYTES / 1024 / 1024
+        ));
+    }
     let text = store::decode_text_bytes(&bytes);
     Ok(json!({
         "name": name,
@@ -436,10 +448,20 @@ pub fn read_app_data(name: String) -> Result<Value, String> {
 pub fn write_app_data(name: String, content: String, expected_fingerprint: Option<String>) -> Result<Value, String> {
     let path = paths::data_path(&name)?;
     let bytes = content.as_bytes();
-    let snapshot = match expected_fingerprint {
-        Some(expected) => store::write_with_fingerprint(&path, bytes, &expected)?,
-        None => store::write_with_snapshot(&path, bytes)?,
+    if bytes.len() as u64 > MAX_APP_DATA_BYTES {
+        return Err(format!(
+            "数据文件超过 {} MB 上限",
+            MAX_APP_DATA_BYTES / 1024 / 1024
+        ));
+    }
+    let snapshot = {
+        let _data_lock = store::lock_app_data(&path)?;
+        match expected_fingerprint {
+            Some(expected) => store::write_with_fingerprint(&path, bytes, &expected)?,
+            None => store::write_with_snapshot(&path, bytes)?,
+        }
     };
+    // prune 遍历快照目录可能超过锁的 60s stale 阈值，必须在数据锁释放后执行。
     store::prune_snapshots(&path, 20).ok();
     store::prune_global().ok();
     Ok(json!({
@@ -594,6 +616,30 @@ pub fn read_conversation(id: String) -> Result<Value, String> {
     Ok(json!({ "messages": agent::read_conversation(&id)? }))
 }
 
+/// 删除一个会话。文件先移到 .trash-sessions，误删仍可从本机找回。
+#[tauri::command]
+pub fn delete_session(id: String) -> Result<Value, String> {
+    agent::check_session_id(&id)?;
+    let dir = paths::data_dir()?;
+    let trash = dir.join(".trash-sessions");
+    fs::create_dir_all(&trash).map_err(|e| format!("创建会话回收站失败：{e}"))?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or_default();
+    let mut moved = Vec::new();
+    for prefix in [agent::USER_PREFIX, agent::AGENT_PREFIX] {
+        let source = dir.join(format!("{prefix}{id}.jsonl"));
+        if !source.exists() {
+            continue;
+        }
+        let target = trash.join(format!("{prefix}{id}.{stamp}.jsonl"));
+        fs::rename(&source, &target).map_err(|e| format!("移入会话回收站失败：{e}"))?;
+        moved.push(target.to_string_lossy().to_string());
+    }
+    Ok(json!({ "id": id, "moved": moved }))
+}
+
 /// 用户发言（写入 chat-user 那一份）。
 #[tauri::command]
 pub fn user_say(id: Option<String>, text: String, context: Option<Value>) -> Result<Value, String> {
@@ -686,11 +732,17 @@ pub fn reply_app(result: Value) -> Result<(), String> {
 pub fn write_debug_log(message: String) -> Result<(), String> {
     use std::io::Write;
     let path = std::env::temp_dir().join("oneomi-debug.log");
-    let mut f = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .map_err(|e| e.to_string())?;
+    let mut options = fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut f = options.open(&path).map_err(|e| e.to_string())?;
+    if f.metadata().map(|m| m.len()).unwrap_or(0) > 5 * 1024 * 1024 {
+        f.set_len(0).map_err(|e| e.to_string())?;
+    }
     writeln!(f, "[{}] {}", agent::chrono_now(), message).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -698,8 +750,7 @@ pub fn write_debug_log(message: String) -> Result<(), String> {
 
 /// CAD 几何探测：不落盘，只回答"这个文件里有什么"。
 fn probe_cad_impl(path: String, quality: Option<String>) -> Result<Value, String> {
-    let (deflection, _) = cad::quality_preset(quality.as_deref().unwrap_or("balanced"));
-    cad::probe(&path, deflection)
+    cad::run_isolated("probe", &path, quality.as_deref().unwrap_or("balanced"))
 }
 
 #[tauri::command]
@@ -709,7 +760,7 @@ pub async fn probe_cad(path: String, quality: Option<String>) -> Result<Value, S
 
 /// CAD → glTF（走 OCCT 三角化），结果缓存在数据目录。
 fn convert_cad_impl(path: String, quality: Option<String>) -> Result<Value, String> {
-    cad::convert_cached(&path, quality.as_deref().unwrap_or("balanced"))
+    cad::run_isolated("convert", &path, quality.as_deref().unwrap_or("balanced"))
 }
 
 #[tauri::command]
@@ -1232,6 +1283,66 @@ mod tests {
         assert_eq!(result["bytes"], 12);
         assert_eq!(std::fs::read_to_string(&fresh).unwrap(), "new document");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn write_app_data_prunes_snapshots_and_releases_lock() {
+        let name = format!(
+            "oneomi-test-write-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let path = crate::paths::data_path(&name).unwrap();
+        for i in 0..25 {
+            store::write_with_snapshot(&path, format!("old-{i}").as_bytes()).unwrap();
+        }
+        let result = write_app_data(name.clone(), "final".into(), None).unwrap();
+        assert_eq!(result["fingerprint"], store::fingerprint(b"final"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "final");
+        let snapshots = store::list_snapshots(&path).unwrap();
+        assert!(!snapshots.is_empty() && snapshots.len() <= 20, "prune 应已执行：{}", snapshots.len());
+        let lock = path.with_file_name(format!(".{name}.lock"));
+        assert!(!lock.exists(), "数据锁必须已释放");
+        let _ = std::fs::remove_file(&path);
+        if let Ok(dir) = store::snapshot_dir(&path) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn debug_log_rejects_symlinks_and_rotates_when_oversized() {
+        let path = std::env::temp_dir().join("oneomi-debug.log");
+        let backup = std::env::temp_dir().join(format!("oneomi-debug-log-backup-{}", std::process::id()));
+        let had_original = std::fs::symlink_metadata(&path).is_ok();
+        if had_original {
+            std::fs::rename(&path, &backup).unwrap();
+        }
+
+        let target = std::env::temp_dir().join(format!("oneomi-debug-log-target-{}", std::process::id()));
+        std::fs::write(&target, b"sentinel").unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        let link_result = write_debug_log("via-link".into());
+        let target_after = std::fs::read(&target).unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        std::fs::File::create(&path).unwrap().set_len(5 * 1024 * 1024 + 1).unwrap();
+        let rotate_result = write_debug_log("after-rotate".into());
+        let rotated = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_file(&target).unwrap();
+        if had_original {
+            std::fs::rename(&backup, &path).unwrap();
+        }
+
+        assert!(link_result.is_err(), "符号链接必须被拒绝");
+        assert_eq!(target_after, b"sentinel");
+        rotate_result.unwrap();
+        assert!(rotated.len() < 5 * 1024 * 1024);
+        assert!(rotated.contains("after-rotate"));
     }
 }
 

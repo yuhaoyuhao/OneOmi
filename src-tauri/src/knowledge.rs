@@ -8,7 +8,7 @@
 
 use crate::{embedding, paths, reading_ai};
 use parking_lot::Mutex;
-use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
+use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -34,9 +34,13 @@ const MAX_HASH: usize = 64;
 const MAX_EXTRACTION_VERSION: usize = 128;
 const MAX_TEXT: usize = 8 * 1024 * 1024;
 const MAX_SEGMENTS_PER_UPSERT: usize = 20_000;
+const MAX_SECTIONS_PER_UPSERT: usize = 20_000;
+const MAX_ISSUES_PER_UPSERT: usize = 50_000;
+const MAX_UPSERT_PAYLOAD_BYTES: usize = 64 * 1024 * 1024;
 const MAX_EVIDENCE: usize = 200;
 const MAX_CANDIDATES: usize = 10_000;
 const MAX_PREVIEW_ENTRIES: usize = 50_000;
+const MAX_SCAN_ENTRIES: usize = 100_000;
 const MAX_SCAN_DEPTH: usize = 64;
 const MAX_SCAN_FILES: usize = 20_000;
 const MAX_SCAN_BYTES: u64 = 512 * 1024 * 1024;
@@ -482,6 +486,21 @@ pub async fn knowledge_retrieve(input: RetrievalRequest) -> Result<RetrievalPack
     tauri::async_runtime::spawn_blocking(move || retrieve_with_production_embeddings(input, Vec::new()))
         .await
         .map_err(|error| format!("知识库检索线程异常：{error}"))?
+}
+
+/// Search indexed document bodies with the local SQLite FTS5 index. This is a
+/// separate command from `knowledge_retrieve`: the latter validates a quote
+/// against one current article because it feeds an AI understanding check;
+/// body search receives an arbitrary query and therefore must not manufacture
+/// a fake source quote to satisfy that contract.
+#[tauri::command]
+pub async fn knowledge_search_text(input: TextSearchRequest) -> Result<TextSearchResponse, String> {
+    validate_text_search_request(&input)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        with_global_db(|db| db.search_text(&input))
+    })
+    .await
+    .map_err(|_| "知识库正文搜索线程异常".to_string())?
 }
 
 #[cfg(test)]
@@ -1323,6 +1342,101 @@ mod tests {
             wrong_page.evidence[index].page = Some(99);
             assert!(db.validate_packet_public(&source, &[library.id.clone()], &wrong_page).is_err());
         }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn text_search_hits_cjk_body_when_filename_has_no_query() {
+        let root = temp_root("text-search-cjk");
+        let path = root.join("meeting-notes.md");
+        let text = "本段正文讨论机器学习的训练数据与评估方法。";
+        write_file(&path, text);
+        let mut db = KnowledgeDb::open_in_memory().unwrap();
+        let library = db.add_library(root.to_str().unwrap(), "正文搜索库", Vec::new()).unwrap();
+        let document = db.documents(Some(&library.id)).unwrap().pop().unwrap();
+        upsert_one(&mut db, &document, text, "chapter-ml");
+        db.conn
+            .execute(
+                "UPDATE sections SET heading = ?1, heading_path_json = ?2
+                 WHERE document_id = ?3 AND document_hash = ?4 AND extraction_version = ?5 AND id = ?6",
+                params![
+                    "机器学习原理",
+                    json_string(&vec!["机器学习原理"] ).unwrap(),
+                    document.id,
+                    document.hash,
+                    "test-extractor-v1",
+                    "chapter-ml",
+                ],
+            )
+            .unwrap();
+        let request = TextSearchRequest { query: "机器学习".into(), library_ids: vec![library.id.clone()], max_results: 10 };
+        let response = db.search_text(&request).unwrap();
+        assert!(matches!(response.status, TextSearchStatus::Ready));
+        assert_eq!(response.indexed_documents, 1);
+        assert_eq!(response.results.len(), 1);
+        assert_eq!(response.results[0].file_name, "meeting-notes.md");
+        assert_eq!(response.results[0].section.as_deref(), Some("机器学习原理"));
+        assert!(response.results[0].text.contains("机器学习"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn text_search_requires_all_query_tokens() {
+        let root = temp_root("text-search-all-tokens");
+        let exact_path = root.join("exact.md");
+        let weak_path = root.join("weak.md");
+        write_file(&exact_path, "潮汐灯塔记录");
+        write_file(&weak_path, "潮位变化记录");
+        let mut db = KnowledgeDb::open_in_memory().unwrap();
+        let library = db.add_library(root.to_str().unwrap(), "完整匹配库", Vec::new()).unwrap();
+        let documents = db.documents(Some(&library.id)).unwrap();
+        let exact = documents.iter().find(|item| item.path.ends_with("exact.md")).unwrap();
+        let weak = documents.iter().find(|item| item.path.ends_with("weak.md")).unwrap();
+        upsert_one(&mut db, exact, "潮汐灯塔记录", "body");
+        upsert_one(&mut db, weak, "潮位变化记录", "body");
+        let request = TextSearchRequest { query: "潮汐灯塔".into(), library_ids: vec![library.id], max_results: 10 };
+        let response = db.search_text(&request).unwrap();
+        assert_eq!(response.results.len(), 1);
+        assert!(response.results[0].path.ends_with("exact.md"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn text_search_returns_pdf_page_and_current_document_hash() {
+        let root = temp_root("text-search-pdf");
+        let path = root.join("reference.pdf");
+        write_file(&path, "pdf placeholder");
+        let mut db = KnowledgeDb::open_in_memory().unwrap();
+        let library = db.add_library(root.to_str().unwrap(), "PDF 搜索库", Vec::new()).unwrap();
+        let document = db.documents(Some(&library.id)).unwrap().pop().unwrap();
+        upsert_one(&mut db, &document, "机器学习 PDF 正文", "pdf-page-1");
+        let request = TextSearchRequest { query: "机器学习".into(), library_ids: vec![library.id.clone()], max_results: 10 };
+        let response = db.search_text(&request).unwrap();
+        let result = response.results.first().expect("PDF 正文应命中");
+        assert_eq!(result.page, Some(1));
+        let pdf = result.pdf.as_ref().expect("PDF 正文结果应有页码定位");
+        assert_eq!(pdf.document_hash, document.hash);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn text_search_reports_no_index_and_stale_index_separately() {
+        let root = temp_root("text-search-state");
+        let path = root.join("source.md");
+        write_file(&path, "原始正文");
+        let mut db = KnowledgeDb::open_in_memory().unwrap();
+        let library = db.add_library(root.to_str().unwrap(), "状态库", Vec::new()).unwrap();
+        let document = db.documents(Some(&library.id)).unwrap().pop().unwrap();
+        let no_index = TextSearchRequest { query: "正文".into(), library_ids: vec![library.id.clone()], max_results: 10 };
+        let response = db.search_text(&no_index).unwrap();
+        assert!(matches!(response.status, TextSearchStatus::NoIndex));
+        upsert_one(&mut db, &document, "原始正文", "body");
+        write_file(&path, "文件已经被修改，旧索引不能继续使用");
+        let stale = TextSearchRequest { query: "原始".into(), library_ids: vec![library.id.clone()], max_results: 10 };
+        let stale_response = db.search_text(&stale).unwrap();
+        assert!(matches!(stale_response.status, TextSearchStatus::Stale));
+        assert_eq!(stale_response.results.len(), 0);
+        assert_eq!(stale_response.stale_documents.len(), 1);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -3015,6 +3129,44 @@ pub struct Evidence {
     pub locator: QuoteLocator,
 }
 
+/// Dedicated local full-text search does not use the reading-AI
+/// `ReadingSource` contract. A body query is a search term, not a quote from
+/// a current document, so it must never be passed through the understanding
+/// check validator.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TextSearchRequest {
+    pub query: String,
+    pub library_ids: Vec<String>,
+    pub max_results: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TextSearchStatus {
+    Ready,
+    NoIndex,
+    Stale,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TextSearchStaleDocument {
+    pub path: String,
+    pub expected_hash: String,
+    pub actual_hash: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TextSearchResponse {
+    pub query: String,
+    pub status: TextSearchStatus,
+    pub results: Vec<Evidence>,
+    pub indexed_documents: usize,
+    pub stale_documents: Vec<TextSearchStaleDocument>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EvidenceAlias {
@@ -3377,6 +3529,41 @@ fn sha256_file(path: &Path) -> Result<String, String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
+/// Hash a path only after opening it as a regular file. Search runs while the
+/// knowledge DB mutex is held, so a FIFO or symlink must fail immediately
+/// rather than blocking the UI thread on a replacement race.
+fn sha256_regular_file(path: &Path) -> Result<String, String> {
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+            .map_err(|error| format!("打开普通文件失败：{}：{error}", path.display()))?
+    };
+    #[cfg(not(unix))]
+    let file = File::open(path).map_err(|error| format!("打开普通文件失败：{}：{error}", path.display()))?;
+    if !file
+        .metadata()
+        .map_err(|error| format!("读取普通文件元信息失败：{}：{error}", path.display()))?
+        .is_file()
+    {
+        return Err(format!("路径不是普通文件：{}", path.display()));
+    }
+    let mut file = file;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 1024 * 1024];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|error| format!("读取普通文件失败：{}：{error}", path.display()))?;
+        if read == 0 { break; }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
 fn scope_file_fingerprint(path: &Path) -> Option<ScopeFileFingerprint> {
     let metadata = fs::metadata(path).ok()?;
     if !metadata.is_file() {
@@ -3434,6 +3621,23 @@ fn validate_text(value: &str, label: &str, max_chars: usize) -> Result<(), Strin
     }
     if value.chars().any(|character| character == '\0') {
         return Err(format!("{label} 不能包含 NUL 字符"));
+    }
+    Ok(())
+}
+
+fn validate_text_search_request(request: &TextSearchRequest) -> Result<(), String> {
+    validate_text(&request.query, "正文搜索词", 2_000)?;
+    if request.library_ids.is_empty() {
+        return Err("正文搜索至少需要一个知识库".into());
+    }
+    if request.library_ids.len() > 64 {
+        return Err("正文搜索知识库不能超过 64 个".into());
+    }
+    for id in &request.library_ids {
+        validate_id(id, "library id", MAX_DOCUMENT_ID)?;
+    }
+    if request.max_results > 50 {
+        return Err("正文搜索结果不能超过 50 条".into());
     }
     Ok(())
 }
@@ -3606,12 +3810,26 @@ fn scan_root(root: &str, exclusions: &[String]) -> Result<ScanResult, String> {
     let mut stack = vec![(root.clone(), 0usize)];
     let mut discovered_files = 0usize;
     let mut supported_files = 0usize;
+    let mut scanned_entries = 0usize;
     let mut total_bytes = 0u64;
     while let Some((directory, depth)) = stack.pop() {
         // 🔴 单个目录读不出来只跳过该目录并记录原因，不能用 `?` 中止整库扫描：
         // 否则一个无权限的子目录会让预览、添加与同步整体失败。
+        let remaining_entries = MAX_SCAN_ENTRIES.saturating_sub(scanned_entries);
         let mut children = match fs::read_dir(&directory) {
-            Ok(iterator) => iterator.flatten().collect::<Vec<_>>(),
+            Ok(iterator) => {
+                let mut children = iterator
+                    .flatten()
+                    .take(remaining_entries.saturating_add(1))
+                    .collect::<Vec<_>>();
+                if children.len() > remaining_entries {
+                    children.truncate(remaining_entries);
+                    limits.truncated = true;
+                    push_reason(&mut limits.reasons, LimitReason::FileCount);
+                    stack.clear();
+                }
+                children
+            }
             Err(error) => {
                 // 根目录读不出来 = 本次扫描没有可信的“已见文件”集合。
                 // 继续往下走会把整个库都判成已删除（stale），所以必须失败。
@@ -3643,6 +3861,13 @@ fn scan_root(root: &str, exclusions: &[String]) -> Result<ScanResult, String> {
         };
         children.sort_by_key(|entry| entry.file_name());
         for entry in children {
+            if scanned_entries >= MAX_SCAN_ENTRIES {
+                limits.truncated = true;
+                push_reason(&mut limits.reasons, LimitReason::FileCount);
+                stack.clear();
+                break;
+            }
+            scanned_entries += 1;
             let path = entry.path();
             let relative_path = match path.strip_prefix(&root).ok().and_then(|value| normalize_relative(value).ok()) {
                 Some(value) => value,
@@ -4489,6 +4714,62 @@ fn load_chunk_rows(
     Ok(chunks)
 }
 
+fn load_chunk_row(
+    conn: &Connection,
+    document_id: &str,
+    document_hash: &str,
+    extraction_version: &str,
+    chunk_id: &str,
+) -> Result<Option<ChunkRow>, String> {
+    conn.query_row(
+        "SELECT id, section_id, page, text, locator_json
+         FROM chunks
+         WHERE document_id = ?1 AND document_hash = ?2 AND extraction_version = ?3 AND id = ?4",
+        params![document_id, document_hash, extraction_version, chunk_id],
+        |row| {
+            Ok(ChunkRow {
+                id: row.get(0)?,
+                document_id: document_id.to_owned(),
+                document_hash: document_hash.to_owned(),
+                extraction_version: extraction_version.to_owned(),
+                section_id: row.get(1)?,
+                page: row.get::<_, Option<i64>>(2)?.map(|value| value as usize),
+                text: row.get(3)?,
+                locator: json_parse(&row.get::<_, String>(4)?, "chunk locator")
+                    .map_err(|error| rusqlite::Error::FromSqlConversionFailure(
+                        4,
+                        rusqlite::types::Type::Text,
+                        Box::new(StringError(error)),
+                    ))?,
+            })
+        },
+    )
+    .optional()
+    .map_err(|error| format!("读取正文搜索分块失败：{error}"))
+}
+
+fn section_heading(
+    conn: &Connection,
+    document_id: &str,
+    document_hash: &str,
+    extraction_version: &str,
+    section_id: &str,
+) -> Result<Option<String>, String> {
+    let row: Option<(String, String)> = conn
+        .query_row(
+            "SELECT heading, heading_path_json FROM sections
+             WHERE document_id = ?1 AND document_hash = ?2 AND extraction_version = ?3 AND id = ?4",
+            params![document_id, document_hash, extraction_version, section_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|error| format!("读取正文章节标题失败：{error}"))?;
+    let Some((heading, path_json)) = row else { return Ok(None); };
+    let path: Vec<String> = json_parse(&path_json, "section heading path")?;
+    let label = if path.is_empty() { heading } else { path.join(" / ") };
+    Ok(if label.trim().is_empty() { None } else { Some(label) })
+}
+
 fn chunk_public(chunk: ChunkRow) -> Chunk {
     Chunk {
         id: chunk.id,
@@ -4791,6 +5072,33 @@ fn validate_extraction_upsert(input: &ExtractionUpsert) -> Result<(), String> {
     validate_text(&input.extraction_version, "extractionVersion", MAX_EXTRACTION_VERSION)?;
     if input.segments.len() > MAX_SEGMENTS_PER_UPSERT {
         return Err(format!("一次 upsert 不能超过 {MAX_SEGMENTS_PER_UPSERT} 个 segments"));
+    }
+    if input.sections.len() > MAX_SECTIONS_PER_UPSERT {
+        return Err(format!("一次 upsert 不能超过 {MAX_SECTIONS_PER_UPSERT} 个 sections"));
+    }
+    if input.issues.len() > MAX_ISSUES_PER_UPSERT {
+        return Err(format!("一次 upsert 不能超过 {MAX_ISSUES_PER_UPSERT} 个 issues"));
+    }
+    let payload_bytes = input.segments.iter().fold(0usize, |total, segment| {
+        total
+            .saturating_add(segment.text.len())
+            .saturating_add(segment.locator.quote.len())
+            .saturating_add(segment.locator.prefix.len())
+            .saturating_add(segment.locator.suffix.len())
+            .saturating_add(segment.pdf_rects.len().saturating_mul(32))
+    }).saturating_add(input.sections.iter().fold(0usize, |total, section| {
+        total
+            .saturating_add(section.heading.len())
+            .saturating_add(section.heading_path.iter().map(String::len).sum::<usize>())
+            .saturating_add(section.page_numbers.len().saturating_mul(8))
+    })).saturating_add(input.issues.iter().fold(0usize, |total, issue| {
+        total.saturating_add(issue.detail.len()).saturating_add(64)
+    }));
+    if payload_bytes > MAX_UPSERT_PAYLOAD_BYTES {
+        return Err(format!(
+            "一次 upsert 的文本总量超过 {} MB 上限",
+            MAX_UPSERT_PAYLOAD_BYTES / 1024 / 1024
+        ));
     }
     if let Some(total_pages) = input.total_pages {
         if total_pages == 0 || input.processed_pages > total_pages {
@@ -5281,6 +5589,18 @@ fn fts_match_query(text: &str) -> Option<String> {
         .map(|token| format!("\"{}\"", token.replace('"', "\"\"")))
         .collect::<Vec<_>>()
         .join(" OR "))
+}
+
+fn fts_match_query_all(text: &str) -> Option<String> {
+    let mut tokens = tokenize(text);
+    tokens.sort();
+    tokens.dedup();
+    if tokens.is_empty() { return None; }
+    Some(tokens
+        .into_iter()
+        .map(|token| format!("\"{}\"", token.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" AND "))
 }
 
 fn fts_tokens(text: &str) -> String {
@@ -6566,7 +6886,15 @@ impl KnowledgeDb {
             &input.issues,
         )?;
         let status = document_status_for_upsert(&input);
-        let limits = document_limits_for_upsert(&input, all_segments.len());
+        let chunk_count: usize = transaction
+            .query_row(
+                "SELECT COUNT(*) FROM chunks
+                 WHERE document_id = ?1 AND document_hash = ?2 AND extraction_version = ?3",
+                params![row.id, input.document_hash, input.extraction_version],
+                |row| row.get::<_, i64>(0),
+            )
+            .map_err(|e| format!("统计检索分块失败：{e}"))? as usize;
+        let limits = document_limits_for_upsert(&input, chunk_count);
         let page_count = input.total_pages.or_else(|| {
             all_segments.iter().filter_map(|segment| segment.page).max()
         });
@@ -7555,6 +7883,153 @@ impl KnowledgeDb {
         documents.sort_by(|a, b| a.id.cmp(&b.id));
         documents.dedup_by(|a, b| a.id == b.id);
         Ok(documents)
+    }
+
+    fn search_text(&self, request: &TextSearchRequest) -> Result<TextSearchResponse, String> {
+        validate_text_search_request(request)?;
+        let query = request.query.trim().to_owned();
+        let max_results = if request.max_results == 0 { 12 } else { request.max_results };
+        let candidate_limit = max_results.saturating_mul(4).min(MAX_CANDIDATES).max(max_results);
+        let placeholders = (1..=request.library_ids.len())
+            .map(|index| format!("?{index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let indexed_sql = format!(
+            "SELECT COUNT(*) FROM documents
+             WHERE library_id IN ({placeholders}) AND active = 1
+               AND extraction_version IS NOT NULL AND chunk_count > 0"
+        );
+        let indexed_args = request
+            .library_ids
+            .iter()
+            .cloned()
+            .map(Value::Text)
+            .collect::<Vec<_>>();
+        let indexed_documents: i64 = self
+            .conn
+            .query_row(&indexed_sql, params_from_iter(indexed_args), |row| row.get(0))
+            .map_err(|error| format!("统计正文索引失败：{error}"))?;
+
+        // Body search should match the complete query. OR-ing each token would
+        // turn "潮汐灯塔" into unrelated hits containing only "潮" or "潮位".
+        let Some(match_query) = fts_match_query_all(&query) else {
+            return Ok(TextSearchResponse {
+                query,
+                status: if indexed_documents == 0 { TextSearchStatus::NoIndex } else { TextSearchStatus::Ready },
+                results: Vec::new(),
+                indexed_documents: indexed_documents.max(0) as usize,
+                stale_documents: Vec::new(),
+            });
+        };
+        let match_index = request.library_ids.len() + 1;
+        let limit_index = match_index + 1;
+        let candidate_sql = format!(
+            "SELECT chunks_fts.chunk_key, chunks_fts.document_id, chunks_fts.document_hash, chunks_fts.extraction_version
+             FROM chunks_fts
+             JOIN documents AS d ON d.id = chunks_fts.document_id
+             WHERE d.library_id IN ({placeholders}) AND d.active = 1
+               AND d.extraction_version IS NOT NULL AND d.chunk_count > 0
+               AND d.hash = chunks_fts.document_hash AND d.extraction_version = chunks_fts.extraction_version
+               AND chunks_fts MATCH ?{match_index}
+             ORDER BY bm25(chunks_fts) ASC, chunks_fts.chunk_key
+             LIMIT ?{limit_index}"
+        );
+        let mut candidate_args = request
+            .library_ids
+            .iter()
+            .cloned()
+            .map(Value::Text)
+            .collect::<Vec<_>>();
+        candidate_args.push(Value::Text(match_query));
+        candidate_args.push(Value::Integer(candidate_limit as i64));
+        let candidates = self
+            .conn
+            .prepare(&candidate_sql)
+            .map_err(|error| format!("准备正文搜索候选失败：{error}"))?
+            .query_map(params_from_iter(candidate_args), |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(|error| format!("执行正文搜索候选失败：{error}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("读取正文搜索候选失败：{error}"))?;
+
+        let mut documents = HashMap::<String, DbDocumentRow>::new();
+        let mut stale_documents = Vec::new();
+        let mut stale_ids = HashSet::new();
+        let mut results = Vec::new();
+        for (chunk_id, document_id, document_hash, extraction_version) in candidates {
+            if results.len() >= max_results { break; }
+            if stale_ids.contains(&document_id) { continue; }
+            if !documents.contains_key(&document_id) {
+                let document = self.document_row(&document_id)?;
+                if !document.active
+                    || document.hash != document_hash
+                    || document.extraction_version.as_deref() != Some(extraction_version.as_str())
+                {
+                    continue;
+                }
+                let actual_hash = match sha256_regular_file(Path::new(&document.path)) {
+                    Ok(hash) => hash,
+                    Err(_) => {
+                        if stale_ids.insert(document.id.clone()) {
+                            stale_documents.push(TextSearchStaleDocument {
+                                path: document.path.clone(),
+                                expected_hash: document.hash.clone(),
+                                actual_hash: None,
+                            });
+                        }
+                        continue;
+                    }
+                };
+                if actual_hash != document.hash {
+                    if stale_ids.insert(document.id.clone()) {
+                        stale_documents.push(TextSearchStaleDocument {
+                            path: document.path.clone(),
+                            expected_hash: document.hash.clone(),
+                            actual_hash: Some(actual_hash),
+                        });
+                    }
+                    continue;
+                }
+                documents.insert(document_id.clone(), document);
+            }
+            let Some(document) = documents.get(&document_id) else { continue; };
+            let Some(chunk) = load_chunk_row(&self.conn, &document.id, &document.hash, &extraction_version, &chunk_id)? else {
+                continue;
+            };
+            let mut evidence = evidence_from_chunk(&self.conn, document, &chunk, EvidenceRole::CurrentClaim)?;
+            if let Some(section_id) = chunk.section_id.as_deref() {
+                if let Some(label) = section_heading(
+                    &self.conn,
+                    &document.id,
+                    &document.hash,
+                    &extraction_version,
+                    section_id,
+                )? {
+                    evidence.section = Some(label);
+                }
+            }
+            results.push(evidence);
+        }
+        let status = if indexed_documents == 0 {
+            TextSearchStatus::NoIndex
+        } else if results.is_empty() && !stale_documents.is_empty() {
+            TextSearchStatus::Stale
+        } else {
+            TextSearchStatus::Ready
+        };
+        Ok(TextSearchResponse {
+            query,
+            status,
+            results,
+            indexed_documents: indexed_documents.max(0) as usize,
+            stale_documents,
+        })
     }
 
     fn current_document_for_path(&self, path: &str) -> Result<Option<DbDocumentRow>, String> {

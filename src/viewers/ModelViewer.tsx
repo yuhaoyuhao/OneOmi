@@ -76,6 +76,9 @@ export function ModelViewer({ path, onReady }: Props) {
       try {
         const r = await api.readBinaryFile(path);
         if (dead) return;
+        if (r.size > MAX_PLY_BYTES) {
+          throw new Error(`PLY 文件 ${formatBytes(r.size)}，超过 ${formatBytes(MAX_PLY_BYTES)} 的预览上限`);
+        }
         const bytes = decodeBase64Bytes(r.base64);
         if (!/\.ply$/i.test(path)) throw new Error("此格式不再提供内置预览，请使用外部程序打开");
         const parsed = await parsePLY(bytes, THREE);
@@ -204,11 +207,19 @@ export function ModelViewer({ path, onReady }: Props) {
 type Geom = import("three").BufferGeometry;
 type ThreeNS = typeof import("three");
 
+const MAX_PLY_BYTES = 96 * 1024 * 1024;
+const MAX_MODEL_VERTICES = 3_000_000;
+const MAX_MODEL_TRIANGLES = 5_000_000;
+
 function decodeBase64Bytes(base64: string): Uint8Array {
   const bin = atob(base64);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
+}
+
+function formatBytes(value: number): string {
+  return value >= 1024 * 1024 ? `${(value / 1024 / 1024).toFixed(0)} MB` : `${Math.ceil(value / 1024)} KB`;
 }
 
 /** PLY 是纯网格（顶点 + 面 + 可选顶点色），three 自带的解析器就够。 */
@@ -217,7 +228,19 @@ export async function parsePLY(bytes: Uint8Array, THREE: ThreeNS) {
   const loader = new PLYLoader();
   const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
   const geometry = loader.parse(buffer);
-  if (!geometry.getAttribute("position")?.count) throw new Error("PLY 里没有顶点");
+  const vertices = geometry.getAttribute("position")?.count ?? 0;
+  const triangles = geometry.getIndex()?.count ? geometry.getIndex()!.count / 3 : vertices / 3;
+  if (!vertices) {
+    geometry.dispose();
+    throw new Error("PLY 里没有顶点");
+  }
+  if (vertices > MAX_MODEL_VERTICES || triangles > MAX_MODEL_TRIANGLES) {
+    geometry.dispose();
+    throw new Error(
+      `PLY 几何规模 ${vertices.toLocaleString()} 顶点 / ${Math.floor(triangles).toLocaleString()} 三角，`
+      + `超过 ${MAX_MODEL_VERTICES.toLocaleString()} / ${MAX_MODEL_TRIANGLES.toLocaleString()} 的预览上限`,
+    );
+  }
   if (!geometry.getAttribute("normal")) geometry.computeVertexNormals();
   geometry.userData = { colorIndex: 0 };
   return { geometries: [geometry] as Geom[], colors: [new THREE.Color(0xc0c4cc)] };

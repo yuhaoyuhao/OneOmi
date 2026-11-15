@@ -6,7 +6,7 @@
 //   · oneomi.mjs 传的参数与子脚本自己补的参数重复（goto 曾因此永远报用法）；
 //   · 子脚本漏了 import（convert --to glb 曾因此永远报 not defined）。
 
-import { mkdtempSync, mkdirSync, chmodSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, chmodSync, readFileSync, readdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -28,16 +28,19 @@ const seen = { app: [], control: [] };
 const answered = new Set();
 const readJson = (file) => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; } };
 const responder = setInterval(() => {
-  const app = readJson(join(HOME, "app-request.json"));
-  if (app?.at && app.op && !answered.has(app.at)) {
-    answered.add(app.at);
+  const requestName = readdirSync(HOME).find((name) => /^app-request-[A-Za-z0-9-]+\.json$/.test(name));
+  const app = requestName ? readJson(join(HOME, requestName)) : null;
+  if (app?.id && app.op && !answered.has(app.id)) {
+    answered.add(app.id);
     seen.app.push(app);
     // 转换/截图这类要落产物的请求，假 App 必须真写文件：CLI 现在会核对
     // 产物是否存在，只回 ok 不写盘的应答等于"骗它报成功"，那不是本意。
     if (app.op === "convert" || app.op === "convert-cad" || app.op === "shot") {
       try { writeFileSync(app.out ?? join(HOME, "fake-output"), "假 App 产物"); } catch {}
     }
-    writeFileSync(join(HOME, "app-result.json"), JSON.stringify({ at: app.at, ok: true, detail: "已完成" }));
+    writeFileSync(join(HOME, `app-result-${app.id}.json`), JSON.stringify({
+      id: app.id, at: app.at, ok: true, detail: "已完成",
+    }));
   }
   const ctl = readJson(join(HOME, "agent-control-request.json"));
   if (ctl?.id && ctl.op && !answered.has(ctl.id)) {

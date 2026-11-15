@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OneOmi · 图标提案</title>
+<style>
+  * { box-sizing: border-box }
+  :root { color-scheme: light; font: 16px/1.55 -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif; color: #202520; background: #f4f3ef }
+  body { margin: 0 }
+  main { width: min(1180px, calc(100% - 72px)); margin: 45px auto 56px }
+  header { display: flex; justify-content: space-between; align-items: end; gap: 24px; padding-bottom: 23px; border-bottom: 1px solid #c7c9bf }
+  h1 { font-size: clamp(34px, 6vw, 65px); line-height: 1.02; letter-spacing: -.065em; margin: 0 0 12px; font-weight: 640 }
+  h2 { font-size: 22px; margin: 0; letter-spacing: -.025em }
+  p { margin: 0; color: #505750 }
+  small, .code { font: 12px/1.4 ui-monospace, Menlo, monospace; letter-spacing: .06em; color: #555e55 }
+  .variants { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; margin-top: 26px }
+  .plate { display: grid; place-items: center; aspect-ratio: 1.57; background: #e9ebe4; border: 1px solid #dde0d8; border-radius: 6px }
+  article:nth-child(2) .plate { background: #e5e5df; border-color: #dadbd2 }
+  article:nth-child(3) .plate { background: #e8e8ed; border-color: #dedfe8 }
+  .hero { width: 59%; max-height: 193px; overflow: visible; filter: drop-shadow(0 12px 13px #171d1724) }
+  .title { display: flex; gap: 10px; align-items: baseline; margin: 15px 0 5px }
+  article p { font-size: 14px; min-height: 44px }
+  .dock { margin: 15px 0 10px; min-height: 94px; display: flex; align-items: center; justify-content: center; gap: clamp(8px, 1.4vw, 17px); border-radius: 8px; background: #282d2e }
+  .dock span { display: grid; justify-items: center; align-content: end; gap: 2px; height: 85px; padding-bottom: 2px }
+  .dock small { color: #d5dbd9; font-size: 12px }
+  .light .dock { background: #d4d8cf }
+  .light .dock small { color: #39443b }
+  button { font: inherit; font-size: 13px; color: #2b3e2f; border: 1px solid #bec6ba; background: transparent; border-radius: 5px; padding: 5px 9px; cursor: pointer }
+  button:hover { background: #e5eae1 }
+  button:focus-visible { outline: 2px solid #557743; outline-offset: 2px }
+  .extras { border-top: 1px solid #c7c9bf; margin-top: 25px; padding-top: 17px }
+  .extras h2 { font-size: 16px }
+  .six { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-top: 10px }
+  .study { display: grid; grid-template-columns: 44px 1fr; gap: 6px; align-items: center; font-size: 13px }
+  .study small { display: block; letter-spacing: 0 }
+  .foot { margin-top: 16px; font-size: 13px }
+  .library { position: absolute; width: 0; height: 0; overflow: hidden }
+  @media (max-width: 740px) {
+    main { width: min(430px, calc(100% - 32px)); margin-top: 24px }
+    header { align-items: start; flex-direction: column; gap: 12px }
+    .variants { grid-template-columns: 1fr; gap: 24px }
+    .six { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  }
+</style>
+<svg class="library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="folio" viewBox="0 0 256 256">
+    <defs><linearGradient id="folio-base" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#33483a"/><stop offset="1" stop-color="#14241c"/></linearGradient></defs>
+    <path d="M78 17h100q61 0 61 61v100q0 61-61 61H78q-61 0-61-61V78q0-61 61-61Z" fill="url(#folio-base)" stroke="#506555" stroke-width="1.2"/>
+    <path d="M128 61c-37 0-64 28-64 67 0 39 27 67 64 67 12 0 23-3 32-8l-19-24c-4 1-8 2-13 2-20 0-33-15-33-37 0-23 13-38 33-38 21 0 34 15 34 38 0 8-2 16-6 22l20 22c11-12 17-27 17-44 0-39-27-67-65-67Z" fill="#f0f3e6"/>
+    <path d="M143 161c14-1 26-7 36-18l-2 24c-1 12-8 20-18 24l-16-30Z" fill="#a5c48b"/>
+  </symbol>
+  <symbol id="selection" viewBox="0 0 256 256">
+    <defs><linearGradient id="selection-base" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#fdfcf7"/><stop offset="1" stop-color="#deded2"/></linearGradient></defs>
+    <path d="M78 17h100q61 0 61 61v100q0 61-61 61H78q-61 0-61-61V78q0-61 61-61Z" fill="url(#selection-base)" stroke="#c2c5b7" stroke-width="1.3"/>
+    <path d="M78 69h65l35 35v13H104v17h74v42a10 10 0 0 1-10 10H78a10 10 0 0 1-10-10V79a10 10 0 0 1 10-10Z" fill="#26312a"/>
+    <path d="M143 69v25a10 10 0 0 0 10 10h25Z" fill="#566758"/>
+    <path d="M131 117h61l9 8.5-9 8.5h-61Z" fill="#789259"/>
+  </symbol>
+  <symbol id="spread" viewBox="0 0 256 256">
+    <defs><linearGradient id="spread-base" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#34374e"/><stop offset="1" stop-color="#15172b"/></linearGradient></defs>
+    <path d="M78 17h100q61 0 61 61v100q0 61-61 61H78q-61 0-61-61V78q0-61 61-61Z" fill="url(#spread-base)" stroke="#515673" stroke-width="1.2"/>
+    <path d="M58 77c0-5 5-9 10-7l49 19c7 3 11 9 11 16v77l-65-26a8 8 0 0 1-5-7Z" fill="#f0effc"/>
+    <path d="M199 72a8 8 0 0 1 8 8v60a8 8 0 0 1-5 7l-62 28v-72a13 13 0 0 1 8-12l48-19Z" fill="#a9a9dd"/>
+    <path d="m140 144 67-31v27a8 8 0 0 1-5 7l-62 28Z" fill="#8c92cb"/>
+  </symbol>
+  <symbol id="register" viewBox="0 0 256 256">
+    <rect x="17" y="17" width="222" height="222" rx="61" fill="#d8e0cc"/>
+    <path d="M75 181V75h106v31h-28v-3h-50v50h3v28Z" fill="#223329"/>
+    <path d="M126 126h55v55h-55Z" fill="#5b754d"/>
+  </symbol>
+  <symbol id="index" viewBox="0 0 256 256">
+    <rect x="17" y="17" width="222" height="222" rx="61" fill="#292a29"/>
+    <path d="M81 63h63v32h32v97l-48-22-47 22Z" fill="#e8e7db"/>
+    <path d="M144 63v32h32Z" fill="#a39e81"/>
+    <path d="M102 115h52v14h-52Z" fill="#393b34"/>
+  </symbol>
+  <symbol id="relay" viewBox="0 0 256 256">
+    <rect x="17" y="17" width="222" height="222" rx="61" fill="#e6d9cf"/>
+    <path d="m61 132 60-61h53l-61 61Zm20 51 62-61h52l-61 61Z" fill="#453531"/>
+    <path d="m121 71-60 61h20l60-61Z" fill="#816253"/>
+  </symbol>
+</svg>
+<main>
+  <header>
+    <div><h1>OneOmi</h1><p>图标提案 · 本地阅读与 Agent 工作台</p></div>
+    <button id="toggle" type="button" aria-pressed="false">切换为浅色 Dock</button>
+  </header>
+  <section class="variants" aria-label="三版图标" id="variants"></section>
+  <section class="extras" aria-labelledby="sketches">
+    <h2 id="sketches">六个轮廓方向</h2>
+    <div class="six" id="six"></div>
+    <p class="foot">颜色取自 OneOmi 界面的纸白、墨灰与柔绿，另试一版偏冷的蓝紫。三个图标均为手绘矢量初稿。</p>
+  </section>
+</main>
+<script>
+  const designs = [
+    ['A','folio','折页 O','圆环取自 OneOmi 的 O，右下留一片折起的页角。'],
+    ['B','selection','选区','一段高亮越过纸边，像把选中的原文交给 Agent。'],
+    ['C','spread','双页','一明一暗两张纸，中间的缝像阅读区与 Agent 侧栏。'],
+    ['D','register','定位框'], ['E','index','索引签'], ['F','relay','接力线']
+  ];
+  const icon = (id, size, cls = '') => `<svg class="${cls}" width="${size}" height="${size}" viewBox="0 0 256 256" aria-hidden="true"><use href="#${id}"/></svg>`;
+  document.querySelector('#variants').innerHTML = designs.slice(0, 3).map(([key,id,name,desc]) => `
+    <article>
+      <div class="plate">${icon(id, 192, 'hero')}</div>
+      <div class="title"><span class="code">${key}</span><h2>${name}</h2></div>
+      <p>${desc}</p>
+      <div class="dock" aria-label="深浅 Dock 下的小尺寸效果">${[64,48,32,16].map(size => `<span>${icon(id,size)}<small>${size}</small></span>`).join('')}</div>
+      <button type="button" data-export="${id}">下载 ${key} 版 SVG</button>
+    </article>`).join('');
+  document.querySelector('#six').innerHTML = designs.map(([key,id,name], i) => `
+    <div class="study">${icon(id,44)}<div>${name}<small>${key} · ${i < 3 ? '入选' : '备选'}</small></div></div>`).join('');
+  document.querySelector('#toggle').addEventListener('click', e => {
+    const light = document.body.classList.toggle('light');
+    e.currentTarget.setAttribute('aria-pressed', light);
+    e.currentTarget.textContent = light ? '切换为深色 Dock' : '切换为浅色 Dock';
+  });
+  document.querySelector('#variants').addEventListener('click', e => {
+    const id = e.target.closest('[data-export]')?.dataset.export;
+    if (!id) return;
+    const artwork = document.getElementById(id).innerHTML.trim();
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">${artwork}</svg>`;
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([svg], {type: 'image/svg+xml'}));
+    link.download = `oneomi-${id}.svg`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  });
+</script>
+</html>

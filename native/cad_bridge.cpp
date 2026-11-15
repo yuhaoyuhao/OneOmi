@@ -42,6 +42,11 @@
 #include <sstream>
 #include <cmath>
 
+static constexpr size_t MAX_CAD_FACES = 500000;
+static constexpr size_t MAX_CAD_VERTICES = 3000000;
+static constexpr size_t MAX_CAD_TRIANGLES = 5000000;
+static constexpr size_t MAX_CAD_OUTPUT_BYTES = 300u * 1024u * 1024u;
+
 extern "C" {
 
 // 统计信息：调用方按这个结构读
@@ -65,6 +70,23 @@ static std::string ext_of(const std::string& p) {
   std::string e = p.substr(d + 1);
   for (auto& c : e) c = (char)tolower((unsigned char)c);
   return e;
+}
+
+// macOS 文件名可含引号、反斜杠与控制字符，不转义会拼出非法 glTF JSON。
+static std::string json_escape(const std::string& s) {
+  std::string out;
+  for (unsigned char c : s) {
+    if (c == '"') out += "\\\"";
+    else if (c == '\\') out += "\\\\";
+    else if (c < 0x20) {
+      char buf[7];
+      std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+      out += buf;
+    } else {
+      out += (char)c;
+    }
+  }
+  return out;
 }
 
 /// 读 CAD 文件 → TopoDS_Shape。失败返回空。
@@ -153,8 +175,12 @@ static int cad_to_gltf(const char* in_path,
     area += props.Mass();
 
     faces++;
+    if ((size_t)faces > MAX_CAD_FACES) return 7;
     uint32_t base = (uint32_t)(positions.size() / 3);
     int nb = tri->NbNodes();
+    int nt = tri->NbTriangles();
+    if (positions.size() / 3 + (size_t)nb > MAX_CAD_VERTICES) return 7;
+    if (indices.size() / 3 + (size_t)nt > MAX_CAD_TRIANGLES) return 7;
 
     // 节点的局部坐标要过 loc 变换才是全局坐标
     gp_Trsf trsf = loc.Transformation();
@@ -182,6 +208,9 @@ static int cad_to_gltf(const char* in_path,
   }
 
   if (indices.empty()) return 4;
+  if ((positions.size() + normals.size() + indices.size()) * sizeof(float) > MAX_CAD_OUTPUT_BYTES) {
+    return 7;
+  }
 
   // 面积加权法线
   for (size_t t = 0; t + 2 < indices.size(); t += 3) {
@@ -243,7 +272,7 @@ static int cad_to_gltf(const char* in_path,
   j << "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1},\"indices\":2,\"material\":0}]}],\n";
   j << "\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.76,0.79,0.84,1.0],"
        "\"metallicFactor\":0.15,\"roughnessFactor\":0.6},\"doubleSided\":true}],\n";
-  j << "\"buffers\":[{\"uri\":\"" << binName << "\",\"byteLength\":" << totalLen << "}],\n";
+  j << "\"buffers\":[{\"uri\":\"" << json_escape(binName) << "\",\"byteLength\":" << totalLen << "}],\n";
   j << "\"bufferViews\":["
        "{\"buffer\":0,\"byteOffset\":" << posOff << ",\"byteLength\":" << positions.size() * 4 << ",\"target\":34962},"
        "{\"buffer\":0,\"byteOffset\":" << nrmOff << ",\"byteLength\":" << normals.size() * 4 << ",\"target\":34962},"

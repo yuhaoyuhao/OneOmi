@@ -151,12 +151,22 @@ async function main() {
     assert.equal(version.code, 0, `soffice --version failed: ${version.stderr}`);
     console.log(`LibreOffice: ${version.stdout.trim().split(/\r?\n/)[0]}`);
 
+    // xlsx 夹具用 openpyxl 生成。缺依赖时必须在生成前说清楚，
+    // 否则后面只会得到一句 "source file could not be loaded"。
+    const openpyxl = await run("python3", ["-c", "import openpyxl"], { timeoutMs: 10000 });
+    if (openpyxl.code !== 0) {
+      console.log("office-runtime-test: SKIP (缺少 python3 openpyxl；安装：python3 -m pip install openpyxl)");
+      return;
+    }
+
     const docx = join(root, "sample.docx");
     const pptx = join(root, "sample.pptx");
     const xlsx = join(root, "sample.xlsx");
     await writeFile(docx, zipFixture(DOCX_ENTRIES));
     await writeFile(pptx, zipFixture(PPTX_ENTRIES));
-    await run("python3", ["-c", PYTHON_XLSX, xlsx]);
+    const generated = await run("python3", ["-c", PYTHON_XLSX, xlsx]);
+    assert.equal(generated.code, 0, `生成 xlsx 夹具失败：${generated.stderr.slice(-2000)}`);
+    assert.equal(Buffer.from((await readFile(xlsx)).subarray(0, 2)).toString(), "PK", "xlsx 夹具不是 ZIP 文件");
 
     const legacyDocDir = join(root, "legacy-doc");
     const legacyPptDir = join(root, "legacy-ppt");
