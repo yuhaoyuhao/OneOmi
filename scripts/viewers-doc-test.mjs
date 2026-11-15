@@ -1,28 +1,11 @@
 // src/viewers/DocViewer.tsx 回归：Markdown 查找与大纲、HTML 预览拦截、JSON 格式化。
 // 组件真的挂载到 jsdom，api 用假实现。
 // docx、pptx、xlsx 走 OfficeViewer，csv、tsv 走 PagedTableViewer，各有自己的测试。
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import vm from "node:vm";
-import ts from "typescript";
 import React, { act } from "react";
-import { JSDOM } from "jsdom";
+import { createChecks, installDom, loadTs, nativeRequire } from "./lib/harness.mjs";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-let pass = 0, fail = 0;
-const ok = (name, cond, detail = "") => {
-  if (cond) { pass++; console.log(`  ✓ ${name}`); }
-  else { fail++; console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`); }
-};
-
-const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://oneomi.test/" });
-for (const key of ["window", "document", "navigator", "HTMLElement", "Node"]) {
-  Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
-}
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-const nativeRequire = createRequire(import.meta.url);
+const { ok, finish } = createChecks();
+const dom = installDom();
 
 const state = { text: "", failRead: null, html: "" };
 const fakeApi = {
@@ -46,28 +29,15 @@ function stubMarkdownHtml(text) {
   return `${headings}<p><img src="data:image/png;base64,dGVzdA==" alt="测试图片"></p>`;
 }
 
-function compileModule(relativePath, stubs) {
-  const sourcePath = join(ROOT, relativePath);
-  const compiled = ts.transpileModule(readFileSync(sourcePath, "utf8"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
-    fileName: sourcePath,
-  }).outputText;
-  const mod = { exports: {} };
-  const localRequire = (spec) => (spec in stubs ? stubs[spec] : nativeRequire(spec));
-  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath });
-  factory(localRequire, mod, mod.exports);
-  return mod.exports;
-}
-
 // 大纲侧栏挂的是**真实组件**，不替身：它自己扫 DOM、自己节流滚动，
 // 替身会把「扫不到标题」「点了不跳」这类回归全放过去。
-const outlineModule = compileModule("src/components/MarkdownOutline.tsx", {
+const outlineModule = loadTs("src/components/MarkdownOutline.tsx", {
   react: nativeRequire("react"),
   "react/jsx-runtime": nativeRequire("react/jsx-runtime"),
 });
 
 function compileDocViewer() {
-  return compileModule("src/viewers/DocViewer.tsx", {
+  return loadTs("src/viewers/DocViewer.tsx", {
     "../lib/api": { api: fakeApi },
     "dompurify": { default: { sanitize: (html) => html } },
     "../lib/markdownSanitize": { sanitizeMarkdownHtml: (html) => html },
@@ -284,5 +254,4 @@ await show("/data/events.jsonl", { text: jsonl });
 ok("JSONL 界面提供逐行格式化", Boolean([...host.querySelectorAll("button")].find((button) => button.textContent === "格式化")));
 
 await act(async () => { root.unmount(); });
-if (fail > 0) { console.error(`\n${pass} 通过 · ${fail} 失败`); process.exitCode = 1; }
-else console.log(`\n${pass} 通过 · 0 失败`);
+finish();

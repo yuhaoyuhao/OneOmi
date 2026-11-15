@@ -8,7 +8,7 @@
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { snapshotDirOf } from "./common.mjs";
+import { snapshotDirOf } from "../cli/common.mjs";
 
 const HOME = mkdtempSync(join(tmpdir(), "oneomi-selftest-"));
 process.env.ONEOMI_HOME = HOME;
@@ -21,7 +21,7 @@ const { execFileSync, spawn, spawnSync } = await import("node:child_process");
 const { fileURLToPath: _f2p } = await import("node:url");
 const { pathToFileURL } = await import("node:url");
 const { createInterface } = await import("node:readline");
-let HERE = _f2p(new URL(".", import.meta.url));
+let HERE = _f2p(new URL("../cli/", import.meta.url));
 if (!HERE.endsWith("/")) HERE += "/";
 
 // 🔴 版本号从 package.json 读，不写死：写死的话每发一版都得改测试，
@@ -75,7 +75,7 @@ console.log("\n通道协议自检\n");
 
 // ── 1. 心跳：时间戳必须在**内容**里 ──
 {
-  const { beat, isOnline, readOnline, ONLINE_FILE } = await import("./channel.mjs");
+  const { beat, isOnline, readOnline, ONLINE_FILE } = await import("../cli/channel.mjs");
   beat("tester");
   ok("心跳文件已创建", existsSync(ONLINE_FILE));
   const info = readOnline();
@@ -91,7 +91,7 @@ console.log("\n通道协议自检\n");
 
 // ── 2. 会话 id 闸门：路径穿越必须被挡 ──
 {
-  const { say, userFile, agentFile } = await import("./channel.mjs");
+  const { say, userFile, agentFile } = await import("../cli/channel.mjs");
   let blocked = false;
   try { userFile("../../etc/passwd"); } catch { blocked = true; }
   ok("会话 id 拒绝 ../", blocked);
@@ -107,7 +107,7 @@ console.log("\n通道协议自检\n");
 
 // ── 3. 控制通道：原子锁 + 不重放 ──
 {
-  const { submitControlRequest, CONTROL_LOCK } = await import("./channel.mjs");
+  const { submitControlRequest, CONTROL_LOCK } = await import("../cli/channel.mjs");
   mkdirSync(CONTROL_LOCK, { recursive: true });   // 假装另一个请求正占着锁
 
   let err = "";
@@ -123,7 +123,7 @@ console.log("\n通道协议自检\n");
 
   // 锁等待与执行等待是两段独立预算：延迟释放锁后，App 的正常轮询回执
   // 仍应在第二段预算内成功返回。
-  const { CONTROL_REQUEST, CONTROL_RESULT_PREFIX } = await import("./channel.mjs");
+  const { CONTROL_REQUEST, CONTROL_RESULT_PREFIX } = await import("../cli/channel.mjs");
   writeFileSync(CONTROL_REQUEST, "{}");
   mkdirSync(CONTROL_LOCK, { recursive: true });
   const release = setTimeout(() => rmSync(CONTROL_LOCK, { recursive: true, force: true }), 100);
@@ -151,7 +151,7 @@ console.log("\n通道协议自检\n");
 
 // ── 4. 控制请求作废：App 消费后不应重放 ──
 {
-  const { submitControlRequest, CONTROL_REQUEST, CONTROL_LOCK } = await import("./channel.mjs");
+  const { submitControlRequest, CONTROL_REQUEST, CONTROL_LOCK } = await import("../cli/channel.mjs");
   // 先造一个 App 不会回的结果文件
   writeFileSync(CONTROL_REQUEST, "{}");
   let threw = "";
@@ -173,7 +173,7 @@ console.log("\n通道协议自检\n");
 
 // ── 5. 对话流双文件：各自追加，互不覆盖 ──
 {
-  const { say, userFile, agentFile, ensureHome, USER_PREFIX, AGENT_PREFIX } = await import("./channel.mjs");
+  const { say, userFile, agentFile, ensureHome, USER_PREFIX, AGENT_PREFIX } = await import("../cli/channel.mjs");
   const id = "selftest";
   ensureHome();   // 目录必须先在，say 才能追加
   writeFileSync(userFile(id), JSON.stringify({ role: "user", at: new Date().toISOString(), text: "用户第一句" }) + "\n");
@@ -552,7 +552,7 @@ console.log("\n通道协议自检\n");
 //    锁永久留在原地，之后所有控制请求都报"通道忙"，只有等 App 重启才恢复。
 {
   const { acquireControlLock, isStaleLock, submitControlRequest,
-    CONTROL_LOCK, CONTROL_RESULT_PREFIX, LOCK_OWNER } = await import("./channel.mjs");
+    CONTROL_LOCK, CONTROL_RESULT_PREFIX, LOCK_OWNER } = await import("../cli/channel.mjs");
   const nowIso2 = () => new Date().toISOString();
   const DEAD_PID = 2_147_483_600;   // 高于任何系统的 pid 上限，必定不存在
 
@@ -621,7 +621,7 @@ console.log("\n通道协议自检\n");
 
 // ── 18. 应用请求：超时作废 + 返回值而不是 exit ──
 {
-  const { submitAppRequest, APP_REQUEST_PREFIX } = await import('./channel.mjs');
+  const { submitAppRequest, APP_REQUEST_PREFIX } = await import('../cli/channel.mjs');
   const pendingRequests = () => readdirSync(HOME)
     .filter((name) => name.startsWith(APP_REQUEST_PREFIX) && name.endsWith('.json'));
 
@@ -781,7 +781,7 @@ console.log("\n通道协议自检\n");
 
 // ── 23. watch：在线身份、心跳 pid、agent 名要在占槽位前校验 ──
 {
-  const { beat, readOnline, ONLINE_FILE } = await import('./channel.mjs');
+  const { beat, readOnline, ONLINE_FILE } = await import('../cli/channel.mjs');
   beat('tester');
   const info = readOnline();
   ok('🔴 心跳带 pid（同名 watch 才分得清是谁）', info?.pid === process.pid, JSON.stringify(info));
@@ -944,7 +944,7 @@ console.log("\n通道协议自检\n");
   // MiniMax Code：prompt 只能靠 --input - 从 stdin 读；headless 下
   // --permission smart 会拒掉写操作，接进来等于只能看，必须给 full。
   {
-    const { AGENTS } = await import("./chat.mjs");
+    const { AGENTS } = await import("../cli/chat.mjs");
     const command = AGENTS.minimax({ dir: "/tmp/书 架" });
     ok('minimax 走 mcode exec 的 stdin 入口',
       command.includes("mcode exec --input -"), command);
@@ -956,8 +956,8 @@ console.log("\n通道协议自检\n");
   // 🔴 agent 名单散在 chat.mjs / oneomi.mjs / 前端三处，改一处忘一处
   //    就会出现"CLI 认得、watch 用不了"的空档。selftest 直接比键集合。
   {
-    const { AGENTS } = await import("./chat.mjs");
-    const { COMMANDS } = await import("./oneomi.mjs");
+    const { AGENTS } = await import("../cli/chat.mjs");
+    const { COMMANDS } = await import("../cli/oneomi.mjs");
     const declared = COMMANDS.watch.input.properties.agent.enum;
     const implemented = Object.keys(AGENTS);
     ok('AGENTS 的键与 oneomi watch 的 agent 枚举一致',
@@ -969,7 +969,7 @@ console.log("\n通道协议自检\n");
   //    shq 拼出来的串会进 /bin/sh -c，转义错了就是命令注入 —— 这里直接
   //    调用它做运行时断言，并且真的让 shell 解析一次，确认注入不成立。
   {
-    const { shellQuote } = await import("./chat.mjs");
+    const { shellQuote } = await import("../cli/chat.mjs");
     ok('shq 运行时转义单引号（POSIX 注入面）',
       shellQuote("/tmp/it's; touch /tmp/oneomi-pwned") === "'/tmp/it'\\''s; touch /tmp/oneomi-pwned'",
       shellQuote("/tmp/it's; touch /tmp/oneomi-pwned"));
@@ -988,7 +988,7 @@ console.log("\n通道协议自检\n");
 
 // ── 文件名约定：与 Rust 共用同一份 resources/agent-channel.json ──
 {
-  const ch = await import("./channel.mjs");
+  const ch = await import("../cli/channel.mjs");
   const spec = JSON.parse(readFileSync(new URL("../src-tauri/resources/agent-channel.json", import.meta.url), "utf8"));
   const base = (p) => p.slice(HOME.length + 1);
   const expected = {

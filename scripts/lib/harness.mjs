@@ -1,0 +1,109 @@
+// 测试脚本的共用脚手架：断言计数、TypeScript 源文件加载、jsdom 环境。
+//
+// 每个 *-test.mjs 以前各自抄一份这三样东西，改一处要改几十处。
+// 这里只放与被测模块无关的部分；假 api、夹具、观察器替身仍留在各测试里。
+
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+import ts from "typescript";
+
+/** 仓库根目录。 */
+export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+/** 从仓库的 node_modules 解析真实依赖。 */
+export const nativeRequire = createRequire(import.meta.url);
+
+const absolute = (path) => (isAbsolute(path) ? path : join(ROOT, path));
+
+/** 读取仓库内的文本文件；路径相对仓库根目录。 */
+export function readSource(path) {
+  return readFileSync(absolute(path), "utf8");
+}
+
+/**
+ * 断言计数器。
+ *
+ *   const { ok, finish } = createChecks();
+ *   ok("名字", 条件, "失败时附带的细节");
+ *   finish();
+ *
+ * finish() 打印汇总并设置退出码。测试里有未关闭的定时器或句柄、
+ * 需要强制结束进程时，用 finish({ exit: true })。
+ */
+export function createChecks() {
+  const counts = { pass: 0, fail: 0, skipped: 0 };
+  const ok = (name, condition, detail = "") => {
+    if (condition) {
+      counts.pass += 1;
+      console.log(`  ✓ ${name}`);
+    } else {
+      counts.fail += 1;
+      console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`);
+    }
+  };
+  const skip = (name, reason = "") => {
+    counts.skipped += 1;
+    console.log(`  - ${name}${reason ? ` — 跳过：${reason}` : ""}`);
+  };
+  const finish = ({ exit = false } = {}) => {
+    const skipped = counts.skipped ? ` · ${counts.skipped} 跳过` : "";
+    console.log(`\n${counts.pass} 通过 · ${counts.fail} 失败${skipped}\n`);
+    process.exitCode = counts.fail === 0 ? 0 : 1;
+    if (exit) process.exit(process.exitCode);
+  };
+  return { ok, skip, finish, counts };
+}
+
+/**
+ * 把一个 .ts / .tsx 源文件转成 CommonJS 并执行，返回它的导出。
+ *
+ * stubs：模块说明符 → 替身。说明符按源文件里 import 的原样书写。
+ * 没有替身的说明符走 options.resolve（返回 undefined 表示不处理），
+ * 最后回落到真实的 node_modules。样式文件（*.css）一律得到空对象。
+ *
+ * options.transform 在转译前改写源码，只用于被测模块依赖构建期注入的场合。
+ */
+export function loadTs(path, stubs = {}, options = {}) {
+  const sourcePath = absolute(path);
+  let source = readFileSync(sourcePath, "utf8");
+  if (options.transform) source = options.transform(source);
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+      jsx: ts.JsxEmit.ReactJSX,
+      esModuleInterop: true,
+      ...options.compilerOptions,
+    },
+    fileName: sourcePath,
+  }).outputText;
+  const localRequire = (specifier) => {
+    if (Object.hasOwn(stubs, specifier)) return stubs[specifier];
+    if (specifier.endsWith(".css")) return {};
+    const resolved = options.resolve?.(specifier);
+    return resolved === undefined ? nativeRequire(specifier) : resolved;
+  };
+  const mod = { exports: {} };
+  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath });
+  factory(localRequire, mod, mod.exports);
+  return mod.exports;
+}
+
+const DOM_GLOBALS = ["window", "document", "navigator", "HTMLElement", "Node"];
+
+/**
+ * 建一个 jsdom 并把常用对象挂到 globalThis，供 React 组件测试使用。
+ * globals 追加要从 dom.window 暴露出来的名字。返回 JSDOM 实例。
+ */
+export function installDom({ html = "<!doctype html><html><body></body></html>", url = "http://oneomi.test/", globals = [], ...jsdomOptions } = {}) {
+  const { JSDOM } = nativeRequire("jsdom");
+  const dom = new JSDOM(html, { url, ...jsdomOptions });
+  for (const key of [...DOM_GLOBALS, ...globals]) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: dom.window[key] });
+  }
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  return dom;
+}

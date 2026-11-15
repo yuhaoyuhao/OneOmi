@@ -11,11 +11,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { COMMANDS } from "./oneomi.mjs";
+import { COMMANDS } from "../cli/oneomi.mjs";
 
 const HOME = mkdtempSync(join(tmpdir(), "oneomi-dispatch-"));
 process.env.ONEOMI_HOME = HOME;
-const HERE = fileURLToPath(new URL(".", import.meta.url));
+const HERE = fileURLToPath(new URL("../cli/", import.meta.url));
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail = "") => {
