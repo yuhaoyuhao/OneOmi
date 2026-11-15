@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["answer", "questions", "limitations", "sources", "checks", "supplements", "missingEvidence"],
+  "properties": {
+    "answer": { "type": "string", "maxLength": 12000 },
+    "questions": {
+      "type": "array",
+      "maxItems": 50,
+      "items": { "type": "string", "maxLength": 12000 }
+    },
+    "limitations": {
+      "type": "array",
+      "maxItems": 50,
+      "items": { "type": "string", "maxLength": 12000 }
+    },
+    "sources": {
+      "type": "array",
+      "maxItems": 100,
+      "items": { "$ref": "#/$defs/source" }
+    },
+    "checks": {
+      "type": "array",
+      "maxItems": 50,
+      "items": { "$ref": "#/$defs/check" }
+    },
+    "supplements": {
+      "type": "array",
+      "maxItems": 50,
+      "items": { "$ref": "#/$defs/supplement" }
+    },
+    "missingEvidence": { "$ref": "#/$defs/missingEvidence" }
+  },
+  "$defs": {
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["evidenceId", "exactQuote"],
+      "properties": {
+        "evidenceId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "exactQuote": { "type": "string", "minLength": 1, "maxLength": 12000 }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "text", "sources", "suggestion"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["correct", "missing", "misread", "unsupported"] },
+        "text": { "type": "string", "maxLength": 12000 },
+        "sources": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "$ref": "#/$defs/source" }
+        },
+        "suggestion": { "type": "string", "maxLength": 12000 }
+      }
+    },
+    "supplement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "text", "sources"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["support", "context", "conflict"] },
+        "text": { "type": "string", "maxLength": 12000 },
+        "sources": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "$ref": "#/$defs/source" }
+        }
+      }
+    },
+    "missingEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["queries"],
+      "properties": {
+        "queries": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "type": "string", "minLength": 1, "maxLength": 2000 }
+        }
+      }
+    }
+  }
+}

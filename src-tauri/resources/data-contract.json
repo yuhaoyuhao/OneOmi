@@ -1,0 +1,32 @@
+{
+  "_comment": "应用（Rust，src-tauri/src/store.rs、versions.rs、paths.rs）与 CLI（Node，cli/common.mjs、cli/versions.mjs）各自实现了同一套数据规则。两边的测试都以这份文件为准：改规则先改这里，两边的测试会同时变红。空串与 a 的指纹是 FNV-1a 32 位的公开测试向量。",
+  "fingerprints": [
+    { "text": "", "fingerprint": "811c9dc5" },
+    { "text": "a", "fingerprint": "e40c292c" },
+    { "text": "OneOmi", "fingerprint": "eea9161a" },
+    { "text": "{\"version\":1}", "fingerprint": "7d4a6cd2" },
+    { "text": "标注与思考卡片", "fingerprint": "7853e6b5" },
+    { "text": "/Users/someone/.oneomi", "fingerprint": "5b18da37" },
+    { "text": "/Users/某人/文档 资料/项目 A", "fingerprint": "c520b739" }
+  ],
+  "snapshotKeys": [
+    { "parent": "/Users/someone/.oneomi", "name": "tags.json", "key": "5b18da37-tags.json" },
+    { "parent": "/Users/someone/.oneomi", "name": "sidebar.json", "key": "5b18da37-sidebar.json" },
+    { "parent": "/Users/某人/文档 资料/项目 A", "name": "笔记.md", "key": "c520b739-笔记.md" },
+    { "parent": "/tmp", "name": "a.b-c_d.json", "key": "29f1fc7b-a.b-c_d.json" }
+  ],
+  "dataNames": {
+    "valid": ["tags.json", "sidebar.json", "a-b_c.1.json", "A", "knowledge-check-revisions-trash.json"],
+    "invalid": ["", ".", "..", "a/b", "a\\b", "../tags.json", "标签.json", "a b.json", "tags.json\u0000", "~tags.json"]
+  },
+  "versionIds": {
+    "valid": ["1794577345491-81eba6bf", "1794577345491-81eba6bf-0", "1794577345491-81eba6bf-12", "0-00000000"],
+    "invalid": ["", "81eba6bf", "1794577345491", "1794577345491-81eba6b", "1794577345491-81eba6bfa", "1794577345491-81EBA6BF", "1794577345491-81eba6bg", "1794577345491-81eba6bf-", "1794577345491-81eba6bf-x", "-81eba6bf", "../1794577345491-81eba6bf", "1794577345491-81eba6bf/0", "1794577345491-81eba6bf-0-1"]
+  },
+  "snapshots": {
+    "capPerFile": 20,
+    "bytesPerFile": 67108864,
+    "trashDir": ".trash-versions",
+    "trashRetentionDays": 30
+  }
+}

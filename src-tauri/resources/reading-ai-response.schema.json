@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["answer", "claims", "checks", "questions", "limitations"],
+  "properties": {
+    "answer": { "type": "string", "maxLength": 12000 },
+    "claims": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/claim" } },
+    "checks": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/check" } },
+    "questions": { "type": "array", "maxItems": 50, "items": { "type": "string", "maxLength": 12000 } },
+    "limitations": { "type": "array", "maxItems": 50, "items": { "type": "string", "maxLength": 12000 } }
+  },
+  "$defs": {
+    "claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "text", "evidence"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["source", "interpretation", "inference"] },
+        "text": { "type": "string", "maxLength": 12000 },
+        "evidence": { "type": "array", "maxItems": 50, "items": { "type": "string", "maxLength": 12000 } }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "text", "evidence", "suggestion"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["correct", "missing", "misread", "unsupported"] },
+        "text": { "type": "string", "maxLength": 12000 },
+        "evidence": { "type": "array", "maxItems": 50, "items": { "type": "string", "maxLength": 12000 } },
+        "suggestion": { "type": "string", "maxLength": 12000 }
+      }
+    }
+  }
+}

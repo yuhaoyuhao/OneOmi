@@ -6,7 +6,7 @@ src-tauri/gen/
 src-tauri/binaries/
 
 # 体积大、可再生成的运行时资源（LibreOffice 414MB / embedding 模型 146MB / OCCT 副本）
-src-tauri/resources/
+src-tauri/resources/office/
 src-tauri/Frameworks/
 vendor/
 

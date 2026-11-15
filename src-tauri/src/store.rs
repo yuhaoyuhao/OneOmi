@@ -378,11 +378,14 @@ fn snapshot_key(path: &Path) -> Result<String, String> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let real = parent.canonicalize().unwrap_or_else(|_| parent.to_path_buf());
-    Ok(format!(
-        "{}-{}",
-        fingerprint(real.to_string_lossy().as_bytes()),
-        name
-    ))
+    Ok(snapshot_key_for(&real.to_string_lossy(), name))
+}
+
+/// 快照目录名：`<父目录真实路径的指纹>-<文件名>`。
+/// CLI 的 `snapshotKey` 是同一条规则，两边由 resources/data-contract.json 约束；
+/// 任何一边算出不同的名字，同一个文件的历史就会分裂到两个目录里。
+pub(crate) fn snapshot_key_for(real_parent: &str, name: &str) -> String {
+    format!("{}-{}", fingerprint(real_parent.as_bytes()), name)
 }
 
 /// 写前若目标已有内容且指纹不同，先存快照。
@@ -580,7 +583,7 @@ fn prune_dir(dir: &Path, keep: usize) -> Result<usize, String> {
 ///    按 mtime 从最旧开始删 —— 于是用户改得多的文件会把别人文件的
 ///    历史版本整片清掉（谁的文件多，谁的版本就没了），而不是自己收敛。
 pub(crate) const SNAPSHOT_CAP_PER_FILE: usize = 20;
-const SNAPSHOT_BYTES_PER_FILE: u64 = 64 * 1024 * 1024;
+pub(crate) const SNAPSHOT_BYTES_PER_FILE: u64 = 64 * 1024 * 1024;
 
 /// 收敛全部快照目录。
 ///

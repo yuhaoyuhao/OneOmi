@@ -337,7 +337,59 @@ export function snapshotFile(file) {
   } catch { /* 目录读不到就当没有 */ }
   const p = join(dir, `${Date.now()}-${digest}`);
   writeFileSync(p, bytes);
+  pruneSnapshotDir(dir);
   return p;
+}
+
+/** 单个文件保留的快照上限，与应用一致（src-tauri/resources/data-contract.json）。 */
+export const SNAPSHOT_CAP_PER_FILE = 20;
+export const SNAPSHOT_BYTES_PER_FILE = 64 * 1024 * 1024;
+
+/**
+ * 新增快照后收敛这个文件的快照目录：按修改时间保留最近 20 份且合计不超过 64MB，
+ * 最新的一份无论多大都保留。规则与应用的 store::prune_dir 相同 ——
+ * 以前 CLI 只写不清，要等应用下一次写入才收敛。
+ */
+export function pruneSnapshotDir(dir) {
+  let entries;
+  try {
+    entries = readdirSync(dir).map((name) => {
+      const path = join(dir, name);
+      const stat = statSync(path);
+      return { path, mtimeMs: stat.mtimeMs, size: stat.size };
+    });
+  } catch { return 0; }
+  entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  let removed = 0, totalBytes = 0;
+  entries.forEach((entry, index) => {
+    const overCount = index >= SNAPSHOT_CAP_PER_FILE;
+    const overBytes = index > 0 && totalBytes + entry.size > SNAPSHOT_BYTES_PER_FILE;
+    if (overCount || overBytes) {
+      try { rmSync(entry.path, { force: true }); removed += 1; } catch { /* 已不在 */ }
+    } else {
+      totalBytes += entry.size;
+    }
+  });
+  return removed;
+}
+
+/**
+ * 数据文件名校验 —— 与应用的 paths::check_data_name 同一套规则：
+ * 1 到 128 个字符，只含字母、数字、点、下划线、连字符，且不是 `.` 或 `..`。
+ */
+export function checkDataName(name) {
+  if (!/^[A-Za-z0-9._-]{1,128}$/.test(name) || name === "." || name === "..") {
+    throw new Error(`非法数据文件名：${name}`);
+  }
+  return name;
+}
+
+/**
+ * 快照目录名：`<父目录真实路径的指纹>-<文件名>`，与应用的 store::snapshot_key_for 相同。
+ * 两边算出不同的名字，同一个文件的历史就会分裂到两个目录里。
+ */
+export function snapshotKey(realParent, name) {
+  return `${fnv1a(Buffer.from(realParent, "utf8"))}-${name}`;
 }
 
 /**
@@ -347,7 +399,7 @@ export function snapshotFile(file) {
 export function snapshotDirOf(file, dataDir = process.env.ONEOMI_HOME ?? join(homedir(), ".oneomi")) {
   const abs = resolve(file);
   const parent = (() => { try { return realpathSync(dirname(abs)); } catch { return dirname(abs); } })();
-  const dir = join(dataDir, ".snapshots", `${fnv1a(Buffer.from(parent, "utf8"))}-${basename(abs)}`);
+  const dir = join(dataDir, ".snapshots", snapshotKey(parent, basename(abs)));
   migrateLegacySnapshots(dataDir, abs, dir);
   return dir;
 }

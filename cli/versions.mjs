@@ -11,7 +11,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, renameSync,
 import { homedir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { acquireDataFileLock, checkVersionId, fnv1a as fp, snapshotDirOf, withinDir } from "./common.mjs";
+import { acquireDataFileLock, checkDataName, checkVersionId, fnv1a as fp, snapshotDirOf, withinDir } from "./common.mjs";
 
 // 🔴 stdout 只出 JSON —— 任何未捕获异常都往 stderr 走。
 //    Node 默认会把未捕获异常连堆栈一起打进 stderr，那对 agent 是噪音；
@@ -30,13 +30,7 @@ process.on("unhandledRejection", (e) => {
 //    这个坑看起来像"路径有中文"，实际是执行顺序问题，容易跑偏。
 const DATA_DIR = process.env.ONEOMI_HOME ?? join(homedir(), ".oneomi");
 
-/** 数据文件名校验 —— 与 Rust 侧 check_data_name 同一套字符集。 */
-function checkName(n) {
-  if (!/^[A-Za-z0-9._-]{1,128}$/.test(n) || n === "." || n === "..") {
-    throw new Error(`非法数据文件名：${n}`);
-  }
-  return n;
-}
+const checkName = checkDataName;
 
 const fileOf = (n) => join(DATA_DIR, checkName(n));
 const snapDir = (n) => snapshotDirOf(join(DATA_DIR, checkName(n)), DATA_DIR);

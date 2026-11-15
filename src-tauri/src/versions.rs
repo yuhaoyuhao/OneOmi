@@ -30,7 +30,9 @@ pub fn read_version(name: String, id: String) -> Result<Value, String> {
 
 /// 删一个快照。
 ///
-/// 🔴 只删快照副本，**永远不动当前文件** —— 删错了还能找回来。
+/// 🔴 只动快照副本，**永远不动当前文件**。副本移进可恢复区保留 30 天，
+///    与 `oneomi versions rm` 的行为一致：同一个操作在应用里和命令行里
+///    不应该一个能找回、一个找不回。
 #[tauri::command]
 pub fn delete_version(name: String, id: String) -> Result<Value, String> {
     paths::check_data_name(&name)?;
@@ -39,7 +41,7 @@ pub fn delete_version(name: String, id: String) -> Result<Value, String> {
     if !path.exists() {
         return Err("快照不存在（可能已被清理）".into());
     }
-    std::fs::remove_file(&path).map_err(|e| format!("删除失败：{e}"))?;
+    trash_version(&paths::data_dir()?, &name, &id, &path)?;
     Ok(json!({ "deleted": id, "name": name }))
 }
 
@@ -201,17 +203,49 @@ fn version_path(name: &str, id: &str) -> Result<PathBuf, String> {
 
 /// 快照 id 是我们自己生成的 `毫秒-指纹`，但仍要挡分隔符 ——
 // 数据目录里可能有别的进程写的文件，不能只靠"我们写的应该安全"。
+///
+/// 形状与 CLI 的 `VERSION_ID_RE`（`^\d+-[0-9a-f]{8}(-\d+)?$`）相同，
+/// 两边由 resources/data-contract.json 的同一组用例约束。
 fn validate_id(id: &str) -> Result<(), String> {
-    if id.is_empty() || id.len() > 64 {
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    let fingerprint = |part: &str| part.len() == 8 && part.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let parts: Vec<&str> = id.split('-').collect();
+    let well_formed = match parts.as_slice() {
+        [stamp, fp] => digits(stamp) && fingerprint(fp),
+        [stamp, fp, sequence] => digits(stamp) && fingerprint(fp) && digits(sequence),
+        _ => false,
+    };
+    if id.len() > 64 || !well_formed {
         return Err("快照 id 不合法".into());
     }
-    if !id
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    {
-        return Err("快照 id 含非法字符".into());
-    }
     Ok(())
+}
+
+/// 被删除的快照存放处，与 CLI 的 `oneomi versions rm` 共用。
+const TRASH_DIR: &str = ".trash-versions";
+const TRASH_RETENTION: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
+
+/// 把一个快照移进可恢复区，并顺手清掉其中超过保留期的旧条目。
+/// 条目命名 `<毫秒>-<数据文件名>-<快照 id>`，与 CLI 一致。
+fn trash_version(data_dir: &std::path::Path, name: &str, id: &str, path: &std::path::Path) -> Result<PathBuf, String> {
+    let trash = data_dir.join(TRASH_DIR);
+    std::fs::create_dir_all(&trash).map_err(|e| format!("建可恢复区失败：{e}"))?;
+    if let Ok(entries) = std::fs::read_dir(&trash) {
+        for entry in entries.flatten() {
+            let expired = entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .ok()
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age > TRASH_RETENTION);
+            if expired {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let target = trash.join(format!("{}-{name}-{id}", now_ms()));
+    std::fs::rename(path, &target).map_err(|e| format!("删除失败：{e}"))?;
+    Ok(target)
 }
 
 fn now_ms() -> u128 {
@@ -235,6 +269,63 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// 应用与 CLI 共用的数据规则：指纹、快照目录名、文件名与版本号的合法形状、
+    /// 快照上限。CLI 侧由 scripts/data-contract-test.mjs 用同一份用例检查。
+    #[test]
+    fn data_contract_matches_the_shared_vectors() {
+        let contract: Value = serde_json::from_str(include_str!("../resources/data-contract.json")).unwrap();
+        let list = |path: &[&str]| -> Vec<Value> {
+            path.iter().fold(&contract, |value, key| &value[*key]).as_array().expect("契约里缺少列表").clone()
+        };
+        let text = |value: &Value| value.as_str().unwrap().to_owned();
+
+        for case in list(&["fingerprints"]) {
+            assert_eq!(crate::store::fingerprint(text(&case["text"]).as_bytes()), text(&case["fingerprint"]), "指纹：{case}");
+        }
+        for case in list(&["snapshotKeys"]) {
+            assert_eq!(
+                crate::store::snapshot_key_for(&text(&case["parent"]), &text(&case["name"])),
+                text(&case["key"]),
+                "快照目录名：{case}"
+            );
+        }
+        for name in list(&["dataNames", "valid"]) {
+            assert!(paths::check_data_name(&text(&name)).is_ok(), "应接受数据文件名 {name}");
+        }
+        for name in list(&["dataNames", "invalid"]) {
+            assert!(paths::check_data_name(&text(&name)).is_err(), "应拒绝数据文件名 {name}");
+        }
+        for id in list(&["versionIds", "valid"]) {
+            assert!(validate_id(&text(&id)).is_ok(), "应接受版本号 {id}");
+        }
+        for id in list(&["versionIds", "invalid"]) {
+            assert!(validate_id(&text(&id)).is_err(), "应拒绝版本号 {id}");
+        }
+        let snapshots = &contract["snapshots"];
+        assert_eq!(snapshots["capPerFile"].as_u64(), Some(crate::store::SNAPSHOT_CAP_PER_FILE as u64));
+        assert_eq!(snapshots["bytesPerFile"].as_u64(), Some(crate::store::SNAPSHOT_BYTES_PER_FILE));
+        assert_eq!(snapshots["trashDir"].as_str(), Some(TRASH_DIR));
+        assert_eq!(snapshots["trashRetentionDays"].as_u64(), Some(TRASH_RETENTION.as_secs() / 86_400));
+    }
+
+    /// 删除版本是移进可恢复区，不是抹掉；内容必须原样还在。
+    #[test]
+    fn deleting_a_version_moves_it_to_the_recoverable_area() {
+        let data = scratch("trash");
+        let snapshots = data.join(".snapshots").join("probe");
+        std::fs::create_dir_all(&snapshots).unwrap();
+        let id = "1794577345491-81eba6bf";
+        let snapshot = snapshots.join(id);
+        std::fs::write(&snapshot, b"old content").unwrap();
+
+        let trashed = trash_version(&data, "tags.json", id, &snapshot).unwrap();
+        assert!(!snapshot.exists(), "快照应离开快照目录");
+        assert_eq!(std::fs::read(&trashed).unwrap(), b"old content");
+        assert_eq!(trashed.parent().unwrap(), data.join(TRASH_DIR));
+        assert!(trashed.file_name().unwrap().to_string_lossy().ends_with(&format!("-tags.json-{id}")));
+        std::fs::remove_dir_all(&data).unwrap();
     }
 
     /// 🔴 恢复之前必须先把当前内容存成快照 —— 恢复本身也是一次修改。

@@ -1,0 +1,14 @@
+{
+  "_comment": "agent 通道的文件名约定。Rust（src-tauri/src/agent.rs）与 Node（cli/channel.mjs）各有一份常量，两边的测试都以这份文件为准；改任何名字先改这里。",
+  "userPrefix": "chat-user-",
+  "agentPrefix": "chat-agent-",
+  "onlineFile": "agent-online.json",
+  "busyFile": "agent-busy.json",
+  "controlRequest": "agent-control-request.json",
+  "controlLock": "agent-control.lock",
+  "controlResultPrefix": "agent-control-result-",
+  "appRequest": "app-request.json",
+  "appResult": "app-result.json",
+  "appRequestPrefix": "app-request-",
+  "appResultPrefix": "app-result-"
+}
