@@ -225,7 +225,7 @@ HTML 文件同理（`read_html_inlined`）。相对路径里的 `..` 会在字�
 - Rust >= 1.90（`rust-toolchain.toml` 跟随 stable，MSRV 由 `Cargo.toml` 强制）
 - Xcode Command Line Tools（`swiftc`、`clang++`、`otool`、`codesign`）
 - poppler（仅测试 PDF 夹具需要：`brew install poppler`；设 `ONEOMI_REQUIRE_POPPLER=1` 可让缺失直接失败）
-- python3 + openpyxl（仅 `test:office-runtime` 生成 xlsx 夹具需要；缺失时测试明确 SKIP）
+- python3 + openpyxl（仅 `npm test -- office-runtime` 生成 xlsx 夹具需要；缺失时测试明确 SKIP）
 - OCCT 头文件（`src-tauri/vendor/occt/include` 或 `.scratch/occt-src/...`）与 `vendor/occt` 下的 dylib
 - `vendor/embedding`（离线 embedding 模型、分词器与 ONNX Runtime，不入库；用 `scripts/embedding-runtime.mjs` 生成）
 
