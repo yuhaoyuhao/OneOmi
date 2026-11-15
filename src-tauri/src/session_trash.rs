@@ -65,7 +65,7 @@ pub fn list() -> Result<Value, String> {
 }
 
 /// Tauri IPC wrapper for the renderer's optional recovery panel.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_deleted_sessions() -> Result<Value, String> {
     list()
 }
@@ -231,7 +231,7 @@ pub fn restore(id: String, stamp: String) -> Result<Value, String> {
 }
 
 /// Tauri IPC wrapper for restoring one deleted conversation batch.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn restore_deleted_session(id: String, stamp: String) -> Result<Value, String> {
     restore(id, stamp)
 }

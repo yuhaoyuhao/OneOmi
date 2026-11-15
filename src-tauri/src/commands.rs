@@ -22,13 +22,13 @@ where
 }
 
 /// 文件元信息探测 —— 前端据此选 viewer。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn probe_file(path: String) -> Result<Value, String> {
     media::probe(&path)
 }
 
 /// 列目录（单层）。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_dir(path: String) -> Result<Value, String> {
     let p = Path::new(&path);
     if !p.is_dir() {
@@ -378,7 +378,7 @@ fn read_heic_preview_impl(path: String, quality: Option<f64>) -> Result<Value, S
 
 // ───────────────────────── 数据目录读写 ─────────────────────────
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_app_data(name: String) -> Result<Value, String> {
     use std::io::Read;
     let path = paths::data_path(&name)?;
@@ -412,7 +412,7 @@ pub fn read_app_data(name: String) -> Result<Value, String> {
 }
 
 /// 写数据文件。🔴 **前端传进来的永远是文件内容，不是路径。**
-#[tauri::command]
+#[tauri::command(async)]
 pub fn write_app_data(name: String, content: String, expected_fingerprint: Option<String>) -> Result<Value, String> {
     let path = paths::data_path(&name)?;
     let bytes = content.as_bytes();
@@ -444,7 +444,7 @@ pub fn write_app_data(name: String, content: String, expected_fingerprint: Optio
 }
 
 /// 在系统默认程序里打开文件。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_external(path: String) -> Result<(), String> {
     if !Path::new(&path).exists() {
         return Err(format!("文件不存在：{path}"));
@@ -468,7 +468,7 @@ fn run_system_open(command: &mut std::process::Command) -> Result<(), String> {
 ///    所以只放行 http/https，且按 RFC 3986 的 scheme 语法**解析**后判定，
 ///    不能用字符串前缀（`starts_with("http")` 会放过 `httpfoo:`，
 ///    不剥空白更会放过 " javascript:alert(1)"）。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
     let safe = check_web_url(&url)?;
     use tauri_plugin_opener::OpenerExt;
@@ -534,7 +534,7 @@ fn split_scheme(url: &str) -> Result<(&str, &str), String> {
 }
 
 /// 在访达中显示。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reveal_in_finder(path: String) -> Result<(), String> {
     run_system_open(std::process::Command::new("open")
         .arg("-R")
@@ -543,18 +543,18 @@ pub fn reveal_in_finder(path: String) -> Result<(), String> {
 
 // ───────────────────────── Agent 通道 ─────────────────────────
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_sessions() -> Result<Value, String> {
     Ok(json!({ "sessions": agent::sessions() }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_conversation(id: String) -> Result<Value, String> {
     Ok(json!({ "messages": agent::read_conversation(&id)? }))
 }
 
 /// 删除一个会话。文件先移到 .trash-sessions，误删仍可从本机找回。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_session(id: String) -> Result<Value, String> {
     agent::check_session_id(&id)?;
     let dir = paths::data_dir()?;
@@ -578,7 +578,7 @@ pub fn delete_session(id: String) -> Result<Value, String> {
 }
 
 /// 用户发言（写入 chat-user 那一份）。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn user_say(id: Option<String>, text: String, context: Option<Value>) -> Result<Value, String> {
     let id = id
         .or_else(agent::current_session)
@@ -605,7 +605,7 @@ pub fn user_say(id: Option<String>, text: String, context: Option<Value>) -> Res
 }
 
 /// agent 是否在线。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn agent_status() -> Result<Value, String> {
     Ok(json!({
         "online": agent::is_agent_online(),
@@ -615,7 +615,7 @@ pub fn agent_status() -> Result<Value, String> {
 
 /// Materialize the bundled tour as a user-editable file. The file lives under
 /// the app data directory so reinstalling the app never overwrites it.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn prepare_onboarding_sample() -> Result<Value, String> {
     crate::onboarding::prepare_sample()
 }
@@ -628,13 +628,12 @@ pub async fn agent_setup_status(app: tauri::AppHandle, agent_name: Option<String
 }
 
 /// 取控制请求（前端轮询调用）。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn take_control_request() -> Result<Value, String> {
     Ok(json!({ "request": agent::take_control_request()? }))
 }
 
-/// 回控制结果。
-#[tauri::command]
+#[tauri::command(async)]
 /// 回写控制通道的结果。
 ///
 /// 🔴 **不要碰 `agent-control.lock`** —— 那把锁是 CLI（agent 侧）的所有权，
@@ -654,12 +653,12 @@ pub fn reply_control(result: Value) -> Result<(), String> {
 }
 
 /// 取应用请求（convert / goto）。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn take_app_request() -> Result<Value, String> {
     Ok(json!({ "request": agent::take_app_request()? }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reply_app(result: Value) -> Result<(), String> {
     agent::reply_app(result)
 }
@@ -745,7 +744,7 @@ pub fn cad_quality_presets() -> Result<Value, String> {
 ///    负责（selftest 也在断言 javascript:/data: 链接被拒）。
 ///    要不要额外收口（例如只允许写进用户选定的目录），是需要单独决策的
 ///    策略问题，不在本次修复范围内。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn write_output(path: String, base64_data: String) -> Result<Value, String> {
     use base64::Engine;
     let p = PathBuf::from(&path);
@@ -786,7 +785,7 @@ pub fn write_output(path: String, base64_data: String) -> Result<Value, String> 
 const MAX_OUTPUT_BYTES: u64 = 512 * 1024 * 1024;
 
 /// 需要「viewer 解析结果」的文本类转换：把当前视图里的文字落盘。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn extract_view_text(path: String) -> Result<Value, String> {
     let bytes = read_capped(&path, MAX_DOCUMENT_BYTES)?;
     let ext = Path::new(&path)
@@ -852,7 +851,7 @@ fn main_window_region(app: &tauri::AppHandle) -> Option<crate::capture::Region> 
 }
 
 /// PSD 内嵌合成预览 → data URI。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_psd_preview(path: String) -> Result<Value, String> {
     use base64::Engine;
     let (bytes, mime, w, h) = media::psd_preview(&path)?;
@@ -916,7 +915,7 @@ pub fn set_theme(app: tauri::AppHandle, dark: Option<bool>) -> Result<(), String
 /// 🔴 为什么自己复制而不用 fs 插件：注册 fs 插件等于给前端**任意**文件
 ///    读写能力，那与我们「前端只能调被审查过的命令」的设计相冲突。
 ///    这里把「复制到哪」限制在用户刚在系统保存面板里确认过的路径。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn copy_file(src: String, dst: String) -> Result<Value, String> {
     let s = PathBuf::from(&src);
     if !s.is_file() {

@@ -174,7 +174,7 @@ pub async fn office_prepare(
 }
 
 /// Cancel a conversion, kill its process group, and wait for the child.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn office_cancel(request_id: String) -> Result<(), String> {
     validate_request_id(&request_id)?;
     cancel_request(&request_id);

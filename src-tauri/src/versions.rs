@@ -16,14 +16,14 @@ use std::path::PathBuf;
 const MAX_KEEP: usize = crate::store::SNAPSHOT_CAP_PER_FILE;
 
 /// 单个文件的所有快照（新到旧）。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_versions(name: String) -> Result<Value, String> {
     paths::check_data_name(&name)?;
     Ok(json!({ "versions": crate::store::list_snapshots(&paths::data_path(&name)?) }))
 }
 
 /// 读某个快照的完整内容。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_version(name: String, id: String) -> Result<Value, String> {
     Ok(json!({ "content": crate::store::read_snapshot(&paths::data_path(&name)?, &id)? }))
 }
@@ -33,7 +33,7 @@ pub fn read_version(name: String, id: String) -> Result<Value, String> {
 /// 🔴 只动快照副本，**永远不动当前文件**。副本移进可恢复区保留 30 天，
 ///    与 `oneomi versions rm` 的行为一致：同一个操作在应用里和命令行里
 ///    不应该一个能找回、一个找不回。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_version(name: String, id: String) -> Result<Value, String> {
     paths::check_data_name(&name)?;
     validate_id(&id)?;
@@ -46,7 +46,7 @@ pub fn delete_version(name: String, id: String) -> Result<Value, String> {
 }
 
 /// 把当前内容存成快照（用户在动手改之前先存一份）。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn snapshot_now(name: String) -> Result<Value, String> {
     paths::check_data_name(&name)?;
     let path = paths::data_path(&name)?;
@@ -84,7 +84,7 @@ pub fn snapshot_now(name: String) -> Result<Value, String> {
 /// 🔴 「读当前 → 存备份 → 写回」三步整段持写锁，且读失败必须报错：
 ///    `unwrap_or_default()` 会把权限/IO 错误吞成空内容，于是
 ///    「内容为空，不相同，备份一个空文件」—— 恢复完真正内容直接没了。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn restore_version(name: String, id: String) -> Result<Value, String> {
     paths::check_data_name(&name)?;
     validate_id(&id)?;
@@ -134,7 +134,7 @@ fn restore_into(
 }
 
 /// 清理快照：单个文件只留最近 `keep` 份，全部文件受全局上限约束。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn prune_versions(name: Option<String>, keep: Option<usize>) -> Result<Value, String> {
     // store::prune_global 会再次按每文件 20 份收敛；先在入口统一契约，
     // 避免返回 keep=50 但随后静默删除 21..50 的历史版本。

@@ -221,4 +221,51 @@ mod registry_tests {
             "定义了 command 宏却没进 generate_handler：{missing:?}"
         );
     }
+
+    /// 🔴 Tauri 把「非 async 的 fn + 不带参数的 command 宏」放在**主线程**执行。
+    ///    在那里做磁盘读写或等子进程，界面就跟着卡住：复制一个大文件、等一把
+    ///    文件锁，窗口都会失去响应。这类命令必须写成 `#[tauri::command(async)]`
+    ///    或 `async fn`。只有下面这几个可以留在主线程：纯计算，或者必须在
+    ///    主线程调用的菜单与窗口操作，再加上要保持写入顺序的调试日志。
+    #[test]
+    fn only_listed_commands_run_on_the_main_thread() {
+        const MAIN_THREAD_COMMANDS: &[&str] = &[
+            "cad_quality_presets",
+            "cad_supported",
+            "close_file_reader",
+            "set_theme",
+            "update_menu",
+            "write_debug_log",
+        ];
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut on_main_thread: Vec<String> = Vec::new();
+        for entry in std::fs::read_dir(&src).expect("读 src 目录失败") {
+            let path = entry.expect("目录项读取失败").path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let body = std::fs::read_to_string(&path).expect("读 .rs 失败");
+            let mut plain_attribute = false;
+            for line in body.lines() {
+                let t = line.trim();
+                if t == "#[tauri::command]" {
+                    plain_attribute = true;
+                } else if t.starts_with("#[tauri::command(") {
+                    plain_attribute = false;
+                } else if plain_attribute && (t.starts_with("pub fn ") || t.starts_with("fn ")) {
+                    let name = t.split("fn ").nth(1).unwrap_or_default();
+                    let name: String = name.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                    on_main_thread.push(name);
+                    plain_attribute = false;
+                } else if t.starts_with("pub async fn ") || t.starts_with("async fn ") {
+                    plain_attribute = false;
+                }
+            }
+        }
+        on_main_thread.sort();
+        assert_eq!(
+            on_main_thread, MAIN_THREAD_COMMANDS,
+            "有命令会在主线程执行却不在名单里：做磁盘读写的命令请改用 #[tauri::command(async)]"
+        );
+    }
 }
