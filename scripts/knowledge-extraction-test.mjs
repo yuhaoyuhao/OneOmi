@@ -2,39 +2,12 @@
 // OCR is injected only at the local recognition boundary so this test stays
 // deterministic and never uploads fixture pages.
 import { readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import vm from "node:vm";
-import ts from "typescript";
-import { JSDOM } from "jsdom";
+import { join } from "node:path";
+import { ROOT, createChecks, installDom, loadTs } from "./lib/harness.mjs";
 
-const ROOT = resolve(join(dirname(fileURLToPath(import.meta.url)), ".."));
-const dom = new JSDOM("<!doctype html><html><body></body></html>");
-globalThis.window = dom.window;
-globalThis.document = dom.window.document;
-globalThis.Node = dom.window.Node;
-globalThis.NodeFilter = dom.window.NodeFilter;
-globalThis.DOMParser = dom.window.DOMParser;
+installDom({ url: "about:blank", globals: ["NodeFilter", "DOMParser"] });
 
-function compileModule(sourcePath, requireMap) {
-  const source = readFileSync(sourcePath, "utf8");
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.CommonJS,
-      esModuleInterop: true,
-      isolatedModules: true,
-    },
-    fileName: sourcePath,
-  }).outputText;
-  const nativeRequire = createRequire(import.meta.url);
-  const localModule = { exports: {} };
-  const localRequire = (specifier) => requireMap[specifier] ?? nativeRequire(specifier);
-  const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath });
-  factory(localRequire, localModule, localModule.exports);
-  return localModule.exports;
-}
+const compileModule = (sourcePath, requireMap) => loadTs(sourcePath, requireMap, { compilerOptions: { isolatedModules: true } });
 
 const extractionPath = join(ROOT, "src/lib/documentExtraction.ts");
 const markdownSanitize = compileModule(join(ROOT, "src/lib/markdownSanitize.ts"), {});
@@ -51,17 +24,7 @@ const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
 const pdfFixtures = join(ROOT, "examples/knowledge-validation/pdf");
 const textFixtures = join(ROOT, "examples/knowledge-validation/materials");
 
-let pass = 0;
-let fail = 0;
-const ok = (name, condition, detail = "") => {
-  if (condition) {
-    pass += 1;
-    console.log(`  ✓ ${name}`);
-  } else {
-    fail += 1;
-    console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ""}`);
-  }
-};
+const { ok, finish } = createChecks();
 
 async function waitFor(label, predicate, timeoutMs = 2_000) {
   const deadline = Date.now() + timeoutMs;
@@ -777,6 +740,33 @@ await waitFor("retryable failure cap", () => retryService.failureCounts?.get(ret
 retryService.stop();
 ok("permanent retryable failures are capped", retryAttempts <= 6 && retryService.failureCounts?.get(retryPath) === 3);
 
+// 窗口不可见时周期同步停下，回到前台立即补一次。每轮同步都要遍历目录并写库，
+// 最小化的应用不该每 30 秒做一遍。
+{
+  let syncRounds = 0;
+  const idleStore = { ...retryStore, async knowledgePendingDocuments() { return []; }, async knowledgeLibraries() { syncRounds += 1; return []; } };
+  let visibility = "visible";
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+  const idleService = new service.KnowledgeService({ store: idleStore, extraction: txtAdapter.transport, autoStart: false, syncIntervalMs: 10 });
+  idleService.start();
+  await waitFor("visible window keeps syncing", () => syncRounds >= 3);
+  visibility = "hidden";
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const roundsWhenHidden = syncRounds;
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  ok("窗口不可见时不做周期同步", syncRounds === roundsWhenHidden, `${roundsWhenHidden} → ${syncRounds}`);
+  visibility = "visible";
+  document.dispatchEvent(new window.Event("visibilitychange"));
+  await waitFor("becoming visible syncs at once", () => syncRounds > roundsWhenHidden);
+  ok("回到前台立即补一次同步", syncRounds > roundsWhenHidden);
+  idleService.stop();
+  const roundsAfterStop = syncRounds;
+  document.dispatchEvent(new window.Event("visibilitychange"));
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  ok("停止后不再响应可见性变化", syncRounds === roundsAfterStop);
+  delete document.visibilityState;
+}
+
 // KL-13：提取完成后必须从 native 读回最终文档；读回为空时不能把内存里的
 // ready 对象冒充落库成功返回给调用方。
 const readbackStore = {
@@ -1148,5 +1138,4 @@ const deepAgain = await deepJobs.createDeepJob({ ...deepInput, id: "deep-again" 
 const deepFinal = (await deepJobs.readDeepJobs()).map((item) => item.id);
 ok("连续超限仍能新建，且不淘汰未结束的任务", deepAgain?.id === "deep-again" && deepFinal.includes("deep-49") && !deepFinal.includes("deep-1"), deepFinal.join(","));
 
-console.log(`\n${pass} passed · ${fail} failed\n`);
-process.exit(fail === 0 ? 0 : 1);
+finish({ exit: true });

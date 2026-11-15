@@ -16,7 +16,7 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
@@ -101,18 +101,6 @@ pub(crate) fn retrieve(request: RetrievalRequest) -> Result<RetrievalPacket, Str
     })
 }
 
-/// Retrieval entry point for a ready local embedding provider. Query vectors
-/// are generated outside the SQLite mutex by the runtime worker and are
-/// fused with the durable lexical FTS5 ranks here.
-pub(crate) fn retrieve_with_vectors(
-    request: RetrievalRequest,
-    query_vectors: Vec<Vec<f32>>,
-) -> Result<RetrievalPacket, String> {
-    with_verified_scope(Some(&request.source.path), &request.library_ids, |db, scope| {
-        db.retrieve_with_vectors_with_scope(&request, &query_vectors, Some(scope))
-    })
-}
-
 /// Return the bounded lexical/semantic query windows used by retrieval. The
 /// embedding worker must embed every returned window; it must not concatenate
 /// them into a long input that the fixed 256-token runtime would reject.
@@ -121,17 +109,6 @@ pub(crate) fn retrieval_query_texts(request: &RetrievalRequest) -> Vec<String> {
         .into_iter()
         .map(|query| query.text)
         .collect()
-}
-
-/// Read current chunk texts for an embedding worker. The caller generates
-/// vectors outside the SQLite mutex, then writes them with
-/// `store_chunk_vectors` after checking the same document hash/version.
-pub(crate) fn chunk_texts_for_embedding(
-    document_id: String,
-    document_hash: String,
-    extraction_version: String,
-) -> Result<Vec<(String, String)>, String> {
-    with_global_db(|db| db.chunk_texts_for_embedding(&document_id, &document_hash, &extraction_version))
 }
 
 /// One explicit supplemental retrieval pass. It remains separate from
@@ -1605,13 +1582,53 @@ mod tests {
     }
 
     #[test]
+    fn file_hash_cache_reuses_settled_files_and_never_serves_stale_content() {
+        use std::sync::atomic::Ordering;
+        let root = temp_root("hash-cache");
+        let path = root.join("stable.md");
+        write_file(&path, "内容甲");
+        let expected = sha256_file_uncached(&path).unwrap();
+
+        // 刚写完的文件不入缓存：同一时间戳粒度内再写一次也必须读到新内容。
+        assert_eq!(sha256_file(&path).unwrap(), expected);
+        assert!(
+            !FILE_HASH_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock().contains_key(&path),
+            "刚修改的文件不得进入缓存"
+        );
+
+        // 把 mtime 拨回一小时前模拟「静置」。ctime 是刚才 utimes 的时间，
+        // 所以还要等它也越过静置窗口，缓存才生效。
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+        std::thread::sleep(HASH_CACHE_SETTLE + Duration::from_millis(300));
+        assert_eq!(sha256_file(&path).unwrap(), expected);
+        let hits_before = FILE_HASH_CACHE_HITS.load(Ordering::Relaxed);
+        assert_eq!(sha256_file(&path).unwrap(), expected);
+        assert_eq!(sha256_regular_file(&path).unwrap(), expected);
+        assert!(
+            FILE_HASH_CACHE_HITS.load(Ordering::Relaxed) >= hits_before + 2,
+            "静置文件的第二、三次哈希应命中缓存"
+        );
+
+        // 同字节数改写，再把 mtime 拨回与缓存时完全相同的值：ctime 仍然变了，必须重算。
+        write_file(&path, "内容乙");
+        File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+        let rewritten = sha256_file_uncached(&path).unwrap();
+        assert_ne!(rewritten, expected);
+        assert_eq!(sha256_file(&path).unwrap(), rewritten, "伪造 mtime 后不得返回旧哈希");
+        assert_eq!(sha256_regular_file(&path).unwrap(), rewritten);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn archiving_the_same_hash_twice_does_not_break_the_sync_transaction() {
         let root = temp_root("archive-conflict");
         let path = root.join("note.md");
         write_file(&path, "版本一");
         let mut db = KnowledgeDb::open_in_memory().unwrap();
         let library = db.add_library(root.to_str().unwrap(), "归档库", Vec::new()).unwrap();
-        // A→B→A→B：第三次归档会再次归档 (doc, A, NULL)，version_id 与第一次完全相同。
+        // A→B→A→B：同一个 hash 反复出现时，每次同步都必须推进到磁盘上的最新内容。
+        // 三次写入的字节数相同、间隔极短，同时覆盖哈希缓存不得返回旧值。
         for version in ["版本二", "版本一", "版本二"] {
             write_file(&path, version);
             let synced = db.sync_library(&library.id).expect("同一 (文档, hash) 第二次归档不应撞主键");
@@ -1623,15 +1640,6 @@ mod tests {
         }
         let document = db.documents(Some(&library.id)).unwrap().pop().unwrap();
         assert_eq!(document.hash, sha256_file(&path).unwrap(), "同步没有推进到最新版本");
-        let versions: i64 = db
-            .conn
-            .query_row(
-                "SELECT COUNT(*) FROM document_versions WHERE document_id = ?1",
-                params![document.id],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(versions, 2, "A 与 B 两个历史快照各一行，实际 {versions}");
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -3515,7 +3523,90 @@ fn sha256_text(text: &str) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+/// 文件内容哈希的进程内缓存。
+///
+/// 目录同步每 30 秒跑一次，检索与校验每次请求还要把范围内的文件再哈希几遍。
+/// 文件没变时这些都是重复劳动：这里按「路径 + 元数据指纹」记住上次的结果。
+///
+/// 🔴 安全语义不变：指纹含大小、mtime、inode、ctime，任何一项变化都重算；
+///    ctime 不能从用户态改回去，所以「改内容再把 mtime 改回」也会失效。
+///    刚改过的文件（`HASH_CACHE_SETTLE` 以内）不入缓存，避免同一时间戳粒度内
+///    两次写入得到相同指纹。哈希前后指纹不一致（读的过程中被改）同样不入缓存。
+static FILE_HASH_CACHE: OnceLock<Mutex<HashMap<PathBuf, (ScopeFileFingerprint, String)>>> = OnceLock::new();
+const FILE_HASH_CACHE_MAX: usize = 50_000;
+const HASH_CACHE_SETTLE: Duration = Duration::from_secs(2);
+
+#[cfg(test)]
+static FILE_HASH_CACHE_HITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn fingerprint_of(metadata: &fs::Metadata) -> ScopeFileFingerprint {
+    ScopeFileFingerprint {
+        length: metadata.len(),
+        modified: metadata.modified().ok(),
+        #[cfg(unix)]
+        inode: metadata.ino(),
+        #[cfg(unix)]
+        ctime: metadata.ctime(),
+        #[cfg(unix)]
+        ctime_nsec: metadata.ctime_nsec(),
+    }
+}
+
+/// 指纹对应的文件是否已经「静置」足够久，可以放心缓存。
+fn fingerprint_is_settled(fingerprint: &ScopeFileFingerprint) -> bool {
+    let now = SystemTime::now();
+    let Some(modified) = fingerprint.modified else { return false; };
+    let modified_settled = now
+        .duration_since(modified)
+        .map(|age| age >= HASH_CACHE_SETTLE)
+        .unwrap_or(false);
+    #[cfg(unix)]
+    let changed_settled = {
+        let now_secs = now.duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        now_secs - fingerprint.ctime >= HASH_CACHE_SETTLE.as_secs() as i64
+    };
+    #[cfg(not(unix))]
+    let changed_settled = true;
+    modified_settled && changed_settled
+}
+
+fn cached_file_hash(path: &Path, fingerprint: &ScopeFileFingerprint) -> Option<String> {
+    let cache = FILE_HASH_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock();
+    let (cached_fingerprint, hash) = cache.get(path)?;
+    if cached_fingerprint != fingerprint {
+        return None;
+    }
+    #[cfg(test)]
+    FILE_HASH_CACHE_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Some(hash.clone())
+}
+
+fn remember_file_hash(path: &Path, before: ScopeFileFingerprint, after: Option<fs::Metadata>, hash: &str) {
+    let Some(after) = after else { return; };
+    if !after.is_file() || fingerprint_of(&after) != before || !fingerprint_is_settled(&before) {
+        return;
+    }
+    let mut cache = FILE_HASH_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock();
+    if cache.len() >= FILE_HASH_CACHE_MAX {
+        cache.clear();
+    }
+    cache.insert(path.to_path_buf(), (before, hash.to_owned()));
+}
+
+/// 文件内容的 SHA-256。元数据指纹没变时返回缓存结果，见 `FILE_HASH_CACHE`。
 fn sha256_file(path: &Path) -> Result<String, String> {
+    let before = fs::metadata(path).ok().filter(|metadata| metadata.is_file()).map(|metadata| fingerprint_of(&metadata));
+    if let Some(hash) = before.as_ref().and_then(|fingerprint| cached_file_hash(path, fingerprint)) {
+        return Ok(hash);
+    }
+    let hash = sha256_file_uncached(path)?;
+    if let Some(before) = before {
+        remember_file_hash(path, before, fs::metadata(path).ok(), &hash);
+    }
+    Ok(hash)
+}
+
+fn sha256_file_uncached(path: &Path) -> Result<String, String> {
     let mut file = File::open(path).map_err(|e| format!("读取文件以计算 SHA-256 失败：{}：{e}", path.display()))?;
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 1024 * 1024];
@@ -3533,6 +3624,20 @@ fn sha256_file(path: &Path) -> Result<String, String> {
 /// knowledge DB mutex is held, so a FIFO or symlink must fail immediately
 /// rather than blocking the UI thread on a replacement race.
 fn sha256_regular_file(path: &Path) -> Result<String, String> {
+    // symlink_metadata 不跟随符号链接：只有路径本身是普通文件时才查缓存，
+    // FIFO 与符号链接照旧走下面的 O_NOFOLLOW 打开并在那里被拒绝。
+    let before = fs::symlink_metadata(path).ok().filter(|metadata| metadata.is_file()).map(|metadata| fingerprint_of(&metadata));
+    if let Some(hash) = before.as_ref().and_then(|fingerprint| cached_file_hash(path, fingerprint)) {
+        return Ok(hash);
+    }
+    let hash = sha256_regular_file_uncached(path)?;
+    if let Some(before) = before {
+        remember_file_hash(path, before, fs::symlink_metadata(path).ok(), &hash);
+    }
+    Ok(hash)
+}
+
+fn sha256_regular_file_uncached(path: &Path) -> Result<String, String> {
     #[cfg(unix)]
     let file = {
         use std::os::unix::fs::OpenOptionsExt;
@@ -3569,17 +3674,7 @@ fn scope_file_fingerprint(path: &Path) -> Option<ScopeFileFingerprint> {
     if !metadata.is_file() {
         return None;
     }
-    let fingerprint = ScopeFileFingerprint {
-        length: metadata.len(),
-        modified: metadata.modified().ok(),
-        #[cfg(unix)]
-        inode: metadata.ino(),
-        #[cfg(unix)]
-        ctime: metadata.ctime(),
-        #[cfg(unix)]
-        ctime_nsec: metadata.ctime_nsec(),
-    };
-    Some(fingerprint)
+    Some(fingerprint_of(&metadata))
 }
 
 fn scope_disk_state(path: &Path) -> String {
@@ -4240,9 +4335,6 @@ fn invalidate_legacy_extraction_tx(
         return Ok(());
     }
     transaction
-        .execute("UPDATE document_versions SET active = 0 WHERE document_id = ?1", params![document_id])
-        .map_err(|e| format!("归档旧提取版本失败：{e}"))?;
-    transaction
         .execute("DELETE FROM segments WHERE document_id = ?1", params![document_id])
         .map_err(|e| format!("清理旧文档片段失败：{e}"))?;
     transaction
@@ -4320,25 +4412,6 @@ fn ensure_document_row_tx(
             }
             return Ok(());
         }
-        transaction
-            .execute("UPDATE document_versions SET active = 0 WHERE document_id = ?1", params![document_id])
-            .map_err(|e| format!("归档文档历史版本失败：{e}"))?;
-        let old_version_id = stable_id("ver", &[document_id, &old_hash, old_version.as_deref().unwrap_or("")]);
-        // 🔴 归档行的 `extraction_version` 可能是 NULL，而 `id` 由
-        // (document_id, hash, version) 确定性派生：同一 (文档, hash) 第二次归档
-        // 会撞 `document_versions.id` 主键，`ON CONFLICT(document_id, hash,
-        // extraction_version)` 覆盖不到它（NULL 之间互不冲突），整库同步事务回滚。
-        transaction
-            .execute(
-                "INSERT OR REPLACE INTO document_versions
-                 (id, document_id, hash, extraction_version, status_json, limits_json,
-                  processed_pages, total_pages, issues_json, active, created_at)
-                 SELECT ?1, id, hash, extraction_version, status_json, limits_json,
-                        processed_pages, total_pages, issues_json, 0, ?2
-                 FROM documents WHERE id = ?3",
-                params![old_version_id, now_ms(), document_id],
-            )
-            .map_err(|e| format!("保存旧文档快照失败：{e}"))?;
         transaction
             .execute("DELETE FROM segments WHERE document_id = ?1", params![document_id])
             .map_err(|e| format!("清理旧文档片段失败：{e}"))?;
@@ -4430,9 +4503,6 @@ fn mark_document_stale_tx(transaction: &Transaction<'_>, document_id: &str) -> R
             params![document_id, json_string(&old_status)?],
         )
         .map_err(|e| format!("标记历史文档快照失败：{e}"))?;
-    transaction
-        .execute("UPDATE document_versions SET active = 0 WHERE document_id = ?1", params![document_id])
-        .map_err(|e| format!("归档历史文档版本失败：{e}"))?;
     transaction
         .execute("DELETE FROM chunks_fts WHERE document_id = ?1", params![document_id])
         .map_err(|e| format!("清理历史关键词索引失败：{e}"))?;
@@ -5621,13 +5691,18 @@ fn semantic_rank(
         return Err("semantic query/vector 数量不一致".into());
     }
     let mut stored = Vec::with_capacity(chunks.len());
+    // 语句只编译一次：范围内每个 chunk 都要取一遍向量。
+    let mut load_vector = conn
+        .prepare(
+            "SELECT dimension, vector FROM chunk_vectors
+             WHERE document_id = ?1 AND document_hash = ?2 AND extraction_version = ?3 AND chunk_id = ?4
+               AND model_id = ?5 AND model_revision = ?6
+             ORDER BY model_revision DESC LIMIT 1",
+        )
+        .map_err(|e| format!("读取 chunk vector 失败：{e}"))?;
     for chunk in chunks {
-        let row: Option<(i64, Vec<u8>)> = conn
+        let row: Option<(i64, Vec<u8>)> = load_vector
             .query_row(
-                "SELECT dimension, vector FROM chunk_vectors
-                 WHERE document_id = ?1 AND document_hash = ?2 AND extraction_version = ?3 AND chunk_id = ?4
-                   AND model_id = ?5 AND model_revision = ?6
-                 ORDER BY model_revision DESC LIMIT 1",
                 params![
                     chunk.document_id,
                     chunk.document_hash,
@@ -5914,21 +5989,6 @@ impl KnowledgeDb {
                     size_bytes INTEGER NOT NULL DEFAULT 0,
                     mtime_ns INTEGER NOT NULL DEFAULT 0,
                     UNIQUE(library_id, path)
-                );
-
-                CREATE TABLE IF NOT EXISTS document_versions (
-                    id TEXT PRIMARY KEY NOT NULL,
-                    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-                    hash TEXT NOT NULL,
-                    extraction_version TEXT,
-                    status_json TEXT NOT NULL,
-                    limits_json TEXT NOT NULL,
-                    processed_pages INTEGER NOT NULL DEFAULT 0,
-                    total_pages INTEGER,
-                    issues_json TEXT NOT NULL DEFAULT '[]',
-                    active INTEGER NOT NULL DEFAULT 0,
-                    created_at INTEGER NOT NULL,
-                    UNIQUE(document_id, hash, extraction_version)
                 );
 
                 CREATE TABLE IF NOT EXISTS segments (
@@ -6749,41 +6809,6 @@ impl KnowledgeDb {
             .conn
             .transaction()
             .map_err(|e| format!("开始提取 upsert 事务失败：{e}"))?;
-        let version_id = stable_id("ver", &[&row.id, &input.document_hash, &input.extraction_version]);
-        transaction
-            .execute(
-                "UPDATE document_versions SET active = 0 WHERE document_id = ?1",
-                params![row.id],
-            )
-            .map_err(|e| format!("归档旧文档版本失败：{e}"))?;
-        transaction
-            .execute(
-                "INSERT INTO document_versions
-                 (id, document_id, hash, extraction_version, status_json, limits_json,
-                  processed_pages, total_pages, issues_json, active, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, ?10)
-                 ON CONFLICT(document_id, hash, extraction_version) DO UPDATE SET
-                   status_json=excluded.status_json, limits_json=excluded.limits_json,
-                   processed_pages=excluded.processed_pages, total_pages=excluded.total_pages,
-                   issues_json=excluded.issues_json, active=1",
-                params![
-                    version_id,
-                    row.id,
-                    input.document_hash,
-                    input.extraction_version,
-                    json_string(&DocumentStatus::Extracting {
-                        completed_segments: input.processed_pages,
-                        total_segments: input.total_pages,
-                    })?,
-                    json_string(&DocumentLimits::default())?,
-                    input.processed_pages,
-                    input.total_pages,
-                    json_string(&input.issues)?,
-                    now_ms(),
-                ],
-            )
-            .map_err(|e| format!("保存文档版本失败：{e}"))?;
-
         for section in &input.sections {
             transaction
                 .execute(
@@ -6937,21 +6962,6 @@ impl KnowledgeDb {
                 ],
             )
             .map_err(|e| format!("保存文档提取状态失败：{e}"))?;
-        transaction
-            .execute(
-                "UPDATE document_versions SET status_json = ?2, limits_json = ?3,
-                    processed_pages = ?4, total_pages = ?5, issues_json = ?6, active = 1
-                 WHERE id = ?1",
-                params![
-                    version_id,
-                    json_string(&status)?,
-                    json_string(&limits)?,
-                    input.processed_pages as i64,
-                    input.total_pages.map(|value| value as i64),
-                    json_string(&input.issues)?,
-                ],
-            )
-            .map_err(|e| format!("保存文档版本状态失败：{e}"))?;
         transaction
             .commit()
             .map_err(|e| format!("提交提取 upsert 事务失败：{e}"))?;
@@ -7246,6 +7256,7 @@ impl KnowledgeDb {
         self.scope_hash_for(library_ids, source_path)
     }
 
+    #[cfg(test)]
     fn retrieve_request(&self, request: &RetrievalRequest) -> Result<RetrievalPacket, String> {
         self.retrieve_request_with_scope(request, None)
     }
@@ -7259,6 +7270,7 @@ impl KnowledgeDb {
         self.retrieve_with_queries_and_vectors(request, Vec::new(), None, scope_hash)
     }
 
+    #[cfg(test)]
     fn retrieve_with_vectors(
         &self,
         request: &RetrievalRequest,
@@ -7267,6 +7279,7 @@ impl KnowledgeDb {
         self.retrieve_with_vectors_with_scope(request, query_vectors, None)
     }
 
+    #[cfg(test)]
     fn retrieve_with_vectors_with_scope(
         &self,
         request: &RetrievalRequest,
@@ -7274,15 +7287,6 @@ impl KnowledgeDb {
         scope_hash: Option<&str>,
     ) -> Result<RetrievalPacket, String> {
         self.retrieve_with_vectors_and_queries_scoped(request, &[], query_vectors, scope_hash)
-    }
-
-    fn retrieve_with_vectors_and_queries(
-        &self,
-        request: &RetrievalRequest,
-        extra_queries: &[String],
-        query_vectors: &[Vec<f32>],
-    ) -> Result<RetrievalPacket, String> {
-        self.retrieve_with_vectors_and_queries_scoped(request, extra_queries, query_vectors, None)
     }
 
     fn retrieve_with_vectors_and_queries_scoped(
@@ -7306,14 +7310,6 @@ impl KnowledgeDb {
             }
         }
         self.retrieve_with_queries_and_vectors(request, extra_queries.to_vec(), Some(query_vectors), scope_hash)
-    }
-
-    pub(crate) fn refine_request(
-        &self,
-        request: &RetrievalRequest,
-        extra_queries: &[String],
-    ) -> Result<RetrievalPacket, String> {
-        self.refine_request_with_scope(request, extra_queries, None)
     }
 
     fn refine_request_with_scope(
@@ -8123,26 +8119,6 @@ impl KnowledgeDb {
         Ok(chunks)
     }
 
-    fn chunk_texts_for_embedding(
-        &self,
-        document_id: &str,
-        document_hash: &str,
-        extraction_version: &str,
-    ) -> Result<Vec<(String, String)>, String> {
-        validate_id(document_id, "document id", MAX_DOCUMENT_ID)?;
-        validate_hash(document_hash, "document hash")?;
-        validate_text(extraction_version, "extractionVersion", MAX_EXTRACTION_VERSION)?;
-        let document = self.document_row(document_id)?;
-        if !document.active
-            || document.hash != document_hash
-            || document.extraction_version.as_deref() != Some(extraction_version)
-        {
-            return Err("embedding chunk 不是当前活动文档版本".into());
-        }
-        let chunks = load_chunk_rows(&self.conn, document_id, document_hash, extraction_version)?;
-        Ok(chunks.into_iter().map(|chunk| (chunk.id, chunk.text)).collect())
-    }
-
     fn embedding_work_for_request(
         &self,
         request: &RetrievalRequest,
@@ -8159,14 +8135,19 @@ impl KnowledgeDb {
         }
         let chunks = self.load_selected_chunks(&documents)?;
         let mut grouped: BTreeMap<(String, String, String), Vec<(String, String)>> = BTreeMap::new();
+        // 语句只编译一次：范围内每个 chunk 都要查一遍。
+        let mut vector_exists = self
+            .conn
+            .prepare(
+                "SELECT 1 FROM chunk_vectors
+                 WHERE document_id = ?1 AND document_hash = ?2 AND extraction_version = ?3
+                   AND chunk_id = ?4 AND model_id = ?5 AND model_revision = ?6
+                 LIMIT 1",
+            )
+            .map_err(|error| format!("检查 chunk vector 失败：{error}"))?;
         for chunk in chunks {
-            let exists: Option<i64> = self
-                .conn
+            let exists: Option<i64> = vector_exists
                 .query_row(
-                    "SELECT 1 FROM chunk_vectors
-                     WHERE document_id = ?1 AND document_hash = ?2 AND extraction_version = ?3
-                       AND chunk_id = ?4 AND model_id = ?5 AND model_revision = ?6
-                     LIMIT 1",
                     params![
                         chunk.document_id,
                         chunk.document_hash,
@@ -8208,6 +8189,7 @@ impl KnowledgeDb {
             .map_err(|e| format!("读取文档路径失败：{e}"))
     }
 
+    #[cfg(test)]
     fn validate_packet(
         &self,
         source: &reading_ai::ReadingSource,
@@ -8556,6 +8538,7 @@ impl KnowledgeDb {
         Ok(json_string(&expected)? == json_string(anchor)?)
     }
 
+    #[cfg(test)]
     pub(crate) fn validate_packet_public(
         &self,
         source: &reading_ai::ReadingSource,
@@ -8565,6 +8548,7 @@ impl KnowledgeDb {
         self.validate_packet(source, library_ids, packet)
     }
 
+    #[cfg(test)]
     fn validate_packet_focus(
         &self,
         source: &reading_ai::ReadingSource,
@@ -8612,6 +8596,7 @@ impl KnowledgeDb {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn validate_packet_focus_public(
         &self,
         source: &reading_ai::ReadingSource,

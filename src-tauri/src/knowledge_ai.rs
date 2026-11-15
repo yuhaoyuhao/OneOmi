@@ -243,6 +243,7 @@ pub struct CheckAssemblyPreview {
 /// Exact material selected by the same first-round fitting path used by the
 /// production worker. The evaluation harness serializes this value alongside
 /// its native packet/doc summary without invoking Codex.
+#[cfg(test)]
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct EvaluationFit {
@@ -370,6 +371,7 @@ pub async fn knowledge_check(task: CheckTask) -> Result<CheckResponse, String> {
 /// Evaluation-only synchronous entry point. The native harness initializes
 /// GLOBAL_DB before calling this function, so it exercises the same packet
 /// validation, lease, retrieval, CLI, and response paths as Tauri.
+#[cfg(test)]
 pub(crate) fn run_task_for_eval(task: CheckTask) -> Result<CheckResponse, String> {
     validate_task(&task)?;
     let request_id = task.request_id.clone();
@@ -380,6 +382,7 @@ pub(crate) fn run_task_for_eval(task: CheckTask) -> Result<CheckResponse, String
 /// Return the exact first-round packet that production prompt fitting would
 /// send. This intentionally does not touch GLOBAL_DB; the harness uses it
 /// after its own in-memory native packet verification.
+#[cfg(test)]
 pub(crate) fn fit_task_for_eval(task: CheckTask) -> Result<EvaluationFit, String> {
     validate_task(&task)?;
     let selected = selected_packet(&task, &task.packet)?;

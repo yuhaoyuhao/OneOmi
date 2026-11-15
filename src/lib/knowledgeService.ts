@@ -149,6 +149,10 @@ function resumeIssuesFor(existing: Document | null): ExtractionIssue[] {
   return issues;
 }
 
+function windowHidden(): boolean {
+  return typeof document !== "undefined" && document.visibilityState === "hidden";
+}
+
 export class KnowledgeService {
   private readonly store: KnowledgeStoreTransport;
   private readonly extraction?: ExtractionTransport;
@@ -165,6 +169,7 @@ export class KnowledgeService {
   private started = false;
   private pauseRequested = false;
   private syncTimer: ReturnType<typeof setInterval> | null = null;
+  private onVisible: (() => void) | null = null;
   private syncPromise: Promise<void> | null = null;
   private statusValue: KnowledgeQueueStatus = {
     state: "stopped",
@@ -200,9 +205,16 @@ export class KnowledgeService {
       this.publish({ state: "running", pauseRequested: false });
       void this.syncPending().catch(() => undefined).finally(() => { void this.drain(); });
       if (this.syncIntervalMs > 0 && this.syncTimer === null) {
-        this.syncTimer = setInterval(() => {
+        const sync = () => {
           void this.syncPending().catch(() => undefined).finally(() => { if (this.started) void this.drain(); });
-        }, this.syncIntervalMs);
+        };
+        // 窗口不可见（最小化、被隐藏）时不做周期同步：每轮同步都要遍历目录并写库，
+        // 没人看的时候是纯粹的空转。回到前台时立即补一次。
+        this.syncTimer = setInterval(() => { if (!windowHidden()) sync(); }, this.syncIntervalMs);
+        if (typeof document !== "undefined") {
+          this.onVisible = () => { if (this.started && !windowHidden()) sync(); };
+          document.addEventListener("visibilitychange", this.onVisible);
+        }
       }
     } else {
       // Re-opening the manager calls start() again. Preserve an explicit
@@ -229,6 +241,10 @@ export class KnowledgeService {
   stop(): void {
     this.started = false;
     this.pauseRequested = false;
+    if (this.onVisible !== null) {
+      document.removeEventListener("visibilitychange", this.onVisible);
+      this.onVisible = null;
+    }
     if (this.syncTimer !== null) {
       clearInterval(this.syncTimer);
       this.syncTimer = null;
