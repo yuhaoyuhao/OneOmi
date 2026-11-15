@@ -152,7 +152,6 @@ export default function App() {
   const readingProgress = useReadingProgress();
   const progressRef = useRef(readingProgress.records);
   progressRef.current = readingProgress.records;
-  const sidebarQueue = useRef<Promise<unknown>>(Promise.resolve());
   const navigationRevision = useRef(0);
   const openPathsRef = useRef<(paths: string[]) => Promise<void>>(async () => {});
   const newDocRef = useRef<() => void>(() => {});
@@ -488,22 +487,17 @@ export default function App() {
 
   /**
    * 🔴 侧栏写盘的唯一入口：App 的「记最近 / 挂载文件夹」和 Sidebar 的
-   *    「置顶 / 改名 / 拖入」共用这一条串行队列，且**每次都在队列里重读**。
+   *    「置顶 / 改名 / 拖入」共用 `store.mutateSidebar` 这一条串行队列，
+   *    且**每次都在队列里重读**、带指纹写入。
    *    两条路径各排各的队时，一次 listDirDeep（最多 4000 个文件）的几秒里，
    *    用户在侧栏做的任何修改都会被先读后写的老快照整个盖掉。
    */
   const commitSidebarAsync = useCallback(async (
     mutate: (latest: SidebarState) => SidebarState | Promise<SidebarState>,
   ): Promise<SidebarState> => {
-    const work = sidebarQueue.current.then(async () => {
-      const latest = await store.readSidebar();
-      const next = { ...EMPTY_SIDEBAR, ...latest, ...await mutate(latest) };
-      await store.writeSidebar(next);
-      applySidebar(next);
-      return next;
-    });
-    sidebarQueue.current = work.then(() => undefined, () => undefined);
-    return work;
+    const next = await store.mutateSidebar(async (latest) => ({ ...EMPTY_SIDEBAR, ...latest, ...await mutate(latest) }));
+    applySidebar(next);
+    return next;
   }, [applySidebar]);
   /** 供 Sidebar 组件调用；失败在这里提示，不打断交互。 */
   const commitSidebar = useCallback((mutate: (latest: SidebarState) => SidebarState | Promise<SidebarState>) => {

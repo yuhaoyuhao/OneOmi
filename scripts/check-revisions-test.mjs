@@ -32,7 +32,10 @@ function loadModule(relativePath, requireMap = {}) {
   });
 }
 
-const revisionsModule = loadModule("src/lib/checkRevisions.ts", { "./api": { api: fakeApi } });
+const revisionsModule = loadModule("src/lib/checkRevisions.ts", {
+  "./jsonStore": loadModule("src/lib/jsonStore.ts", { "./api": { api: fakeApi } }),
+  "./storageValidators": loadModule("src/lib/storageValidators.ts"),
+});
 const {
   CheckRevisionStorageError,
   CHECK_REVISIONS_FILE,

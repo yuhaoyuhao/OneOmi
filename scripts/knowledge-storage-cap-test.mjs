@@ -7,8 +7,9 @@ const { ok, finish } = createChecks();
 
 const state = { deep: null, checks: null };
 const api = { readAppData: async (name) => ({ name, content: name === "knowledge-deep-jobs.json" ? state.deep : state.checks, exists: true }), writeAppData: async (name, content) => { if (name === "knowledge-deep-jobs.json") state.deep = content; else state.checks = content; return { name, bytes: content.length, fingerprint: "test", snapshot: null }; } };
-const checkModule = compile("src/lib/knowledgeChecks.ts", { "./api": { api } });
-const deepModule = compile("src/lib/knowledgeDeepJobs.ts", { "./api": { api }, "./knowledgeChecks": checkModule });
+const storage = { "./jsonStore": compile("src/lib/jsonStore.ts", { "./api": { api } }), "./storageValidators": compile("src/lib/storageValidators.ts", {}) };
+const checkModule = compile("src/lib/knowledgeChecks.ts", { "./api": { api }, ...storage });
+const deepModule = compile("src/lib/knowledgeDeepJobs.ts", { ...storage, "./knowledgeChecks": checkModule });
 const { makeKnowledgeCheckRecord, checkHistoryKey, deleteKnowledgeCheck, saveKnowledgeCheck } = checkModule;
 const { createDeepJob, saveDeepJob } = deepModule;
 

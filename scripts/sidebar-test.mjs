@@ -52,7 +52,7 @@ try {
   ({ store } = await vite.ssrLoadModule(resolve(ROOT, "src/lib/api.ts")));
 
   // 只替换持久化边界；Sidebar 仍然走真实的队列、搜索和 React 事件。
-  store.readSidebar = async () => clone(persistedSidebar);
+  store.readSidebarSnapshot = async () => ({ value: clone(persistedSidebar), fingerprint: "test" });
   store.writeSidebar = async (next) => {
     const snapshot = clone(next);
     sidebarWrites.push(snapshot);

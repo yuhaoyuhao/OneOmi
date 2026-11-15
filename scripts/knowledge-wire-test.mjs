@@ -2,13 +2,8 @@
 // This is an offline contract check; it never starts Codex or writes app data.
 import { readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import vm from "node:vm";
-import ts from "typescript";
+import { loadTs } from "./lib/harness.mjs";
 
-const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
 const arg = (key) => args[args.indexOf(key) + 1];
 // 这个脚本要拿真实的 native 输出才能跑，缺参数不是回归 —— 给一句能照着
@@ -26,16 +21,13 @@ const output = JSON.parse(readFileSync(arg("--results"), "utf8"));
 const inputHash = createHash("sha256").update(inputBytes).digest("hex");
 if (output.inputHash !== inputHash) throw new Error("Native output belongs to a different input");
 
-const sourcePath = join(root, "src/lib/knowledgeChecks.ts");
-const compiled = ts.transpileModule(readFileSync(sourcePath, "utf8"), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  fileName: sourcePath,
-}).outputText;
-const module = { exports: {} };
-const nativeRequire = createRequire(import.meta.url);
-vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath })(
-  (name) => name === "./api" ? { api: {} } : nativeRequire(name), module, module.exports,
-);
+const module = {
+  exports: loadTs("src/lib/knowledgeChecks.ts", {
+    "./api": { api: {} },
+    "./jsonStore": loadTs("src/lib/jsonStore.ts", { "./api": { api: {} } }),
+    "./storageValidators": loadTs("src/lib/storageValidators.ts"),
+  }),
+};
 
 const inputRequestIds = (input.cases ?? []).map((item) => item.request?.requestId);
 for (const [name, value] of [["cases", input.cases], ["packets", output.packets], ["aiResponses", output.aiResponses]]) {

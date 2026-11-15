@@ -1,5 +1,7 @@
 import { api } from "./api";
+import { createJsonStore } from "./jsonStore";
 import type { PdfAnchor, PdfRect } from "./pdfTypes";
+import { createValidators, isFiniteInteger, isFiniteNumber, type StorageValidators } from "./storageValidators";
 import type {
   CheckBudget,
   CheckResponse,
@@ -70,39 +72,13 @@ export class KnowledgeCheckStorageError extends Error {
 
 const listeners = new Set<KnowledgeCheckListener>();
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isFiniteInteger(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value);
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
-function assertRecord(value: unknown, label: string): asserts value is Record<string, unknown> {
-  if (!isRecord(value)) throw new KnowledgeCheckStorageError(`${label} 必须是对象`);
-}
-
-function assertKeys(value: Record<string, unknown>, keys: readonly string[], label: string): void {
-  const allowed = new Set(keys);
-  for (const key of Object.keys(value)) {
-    if (!allowed.has(key)) throw new KnowledgeCheckStorageError(`${label} 包含未知字段：${key}`);
-  }
-}
-
-function assertString(value: unknown, label: string, max = MAX_SMALL_TEXT_CHARS): asserts value is string {
-  if (typeof value !== "string") throw new KnowledgeCheckStorageError(`${label} 必须是字符串`);
-  if (Array.from(value).length > max) throw new KnowledgeCheckStorageError(`${label} 超过长度上限`);
-  if (value.includes("\0")) throw new KnowledgeCheckStorageError(`${label} 不能包含 NUL 字符`);
-}
-
-function assertNonEmptyString(value: unknown, label: string, max = MAX_SMALL_TEXT_CHARS): asserts value is string {
-  assertString(value, label, max);
-  if (value.trim().length === 0) throw new KnowledgeCheckStorageError(`${label} 不能为空`);
-}
+const createError = (message: string): KnowledgeCheckStorageError => new KnowledgeCheckStorageError(message);
+const validators = createValidators(createError, MAX_SMALL_TEXT_CHARS);
+const { assertKeys } = validators;
+const assertRecord: StorageValidators["assertRecord"] = validators.assertRecord;
+const assertString: StorageValidators["assertString"] = validators.assertString;
+const assertNonEmptyString: StorageValidators["assertNonEmptyString"] = validators.assertNonEmptyString;
+const assertNonNegativeInteger: StorageValidators["assertNonNegativeInteger"] = validators.assertNonNegativeInteger;
 
 function parseStringArray(value: unknown, label: string, maxItems = MAX_ARRAY_ITEMS, maxChars = MAX_SMALL_TEXT_CHARS): string[] {
   if (!Array.isArray(value) || value.length > maxItems) throw new KnowledgeCheckStorageError(`${label} 必须是有限数组`);
@@ -114,10 +90,6 @@ function parseStringArray(value: unknown, label: string, maxItems = MAX_ARRAY_IT
 
 function assertPositiveInteger(value: unknown, label: string): asserts value is number {
   if (!isFiniteInteger(value) || value <= 0) throw new KnowledgeCheckStorageError(`${label} 必须是正整数`);
-}
-
-function assertNonNegativeInteger(value: unknown, label: string): asserts value is number {
-  if (!isFiniteInteger(value) || value < 0) throw new KnowledgeCheckStorageError(`${label} 必须是非负整数`);
 }
 
 function parsePdfRect(value: unknown, label: string): PdfRect {
@@ -601,14 +573,7 @@ function parseRecord(value: unknown, index: number): KnowledgeCheckRecord {
   };
 }
 
-function parseDocument(content: string | null | undefined): KnowledgeChecksDocument {
-  if (content === null || content === undefined || content.trim() === "") return { version: KNOWLEDGE_CHECKS_VERSION, records: [] };
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(content);
-  } catch {
-    throw new KnowledgeCheckStorageError(`${KNOWLEDGE_CHECKS_FILE} 不是有效 JSON`);
-  }
+function parseDocument(parsed: unknown): KnowledgeChecksDocument {
   assertRecord(parsed, KNOWLEDGE_CHECKS_FILE);
   assertKeys(parsed, ["version", "records"], KNOWLEDGE_CHECKS_FILE);
   if (parsed.version !== KNOWLEDGE_CHECKS_VERSION || !Array.isArray(parsed.records) || parsed.records.length > MAX_HISTORY_ITEMS) {
@@ -634,13 +599,17 @@ function notify(records: KnowledgeCheckRecord[]): void {
   }
 }
 
-async function readDocument(): Promise<KnowledgeChecksDocument> {
-  const result = await api.readAppData(KNOWLEDGE_CHECKS_FILE);
-  if (result.exists && (!result.content || result.content.trim() === "")) {
-    throw new KnowledgeCheckStorageError(`${KNOWLEDGE_CHECKS_FILE} 存在但内容为空；为避免覆盖已有历史，已停止写入。请恢复有效备份后重试。`);
-  }
-  return parseDocument(result.content);
-}
+// A conflicting write (the file changed after it was read) rejects the save
+// like any other write failure; the panel already keeps the result on screen
+// and offers a retry.
+const store = createJsonStore<KnowledgeChecksDocument>({
+  file: KNOWLEDGE_CHECKS_FILE,
+  createError,
+  empty: () => ({ version: KNOWLEDGE_CHECKS_VERSION, records: [] }),
+  parse: parseDocument,
+  emptyFileError: `${KNOWLEDGE_CHECKS_FILE} 存在但内容为空；为避免覆盖已有历史，已停止写入。请恢复有效备份后重试。`,
+  afterWrite: (document) => notify(document.records),
+});
 
 export function checkHistoryKey(task: CheckTask): string {
   return JSON.stringify({
@@ -675,28 +644,21 @@ export function makeKnowledgeCheckRecord(task: CheckTask, response: CheckRespons
   };
 }
 
-let writeQueue: Promise<void> = Promise.resolve();
-
-function enqueue<T>(operation: () => Promise<T>): Promise<T> {
-  const result = writeQueue.then(operation, operation);
-  writeQueue = result.then(() => undefined, () => undefined);
-  return result;
-}
-
 export function subscribeKnowledgeChecks(listener: KnowledgeCheckListener): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
 
 export async function readKnowledgeChecks(): Promise<KnowledgeCheckRecord[]> {
-  const document = await readDocument();
+  const document = await store.read();
   return document.records.map(cloneRecord);
 }
 
 export function saveKnowledgeCheck(record: KnowledgeCheckRecord): Promise<KnowledgeCheckRecord> {
-  return enqueue(async () => {
+  return store.queue(async () => {
     const normalized = makeKnowledgeCheckRecord(record.task, record.response, record.createdAt, record.originalUnderstanding);
-    const document = await readDocument();
+    const stored = await store.open();
+    const document = stored.document;
     const sameRequest = document.records.filter((item) => item.task.requestId === normalized.task.requestId);
     if (sameRequest.length > 0) {
       const same = sameRequest.find((item) => item.originalUnderstanding === normalized.originalUnderstanding && JSON.stringify(item.task) === JSON.stringify(normalized.task) && JSON.stringify(item.response) === JSON.stringify(normalized.response));
@@ -705,21 +667,19 @@ export function saveKnowledgeCheck(record: KnowledgeCheckRecord): Promise<Knowle
     }
     if (document.records.length >= MAX_HISTORY_ITEMS) throw new KnowledgeCheckStorageError(`理解检查历史已达到 ${MAX_HISTORY_ITEMS} 条上限，请在历史中删除一条不再需要的记录后重试`);
     const records = [...document.records, normalized].sort((left, right) => right.createdAt - left.createdAt);
-    await api.writeAppData(KNOWLEDGE_CHECKS_FILE, JSON.stringify({ version: KNOWLEDGE_CHECKS_VERSION, records }, null, 2));
-    notify(records);
+    await stored.write({ version: KNOWLEDGE_CHECKS_VERSION, records });
     return cloneRecord(normalized);
   });
 }
 
 /** Remove one local history snapshot so the bounded history has an explicit release path. */
 export function deleteKnowledgeCheck(recordId: string): Promise<boolean> {
-  return enqueue(async () => {
+  return store.queue(async () => {
     assertNonEmptyString(recordId, "recordId", 256);
-    const document = await readDocument();
-    const records = document.records.filter((item) => item.id !== recordId);
-    if (records.length === document.records.length) return false;
-    await api.writeAppData(KNOWLEDGE_CHECKS_FILE, JSON.stringify({ version: KNOWLEDGE_CHECKS_VERSION, records }, null, 2));
-    notify(records);
+    const stored = await store.open();
+    const records = stored.document.records.filter((item) => item.id !== recordId);
+    if (records.length === stored.document.records.length) return false;
+    await stored.write({ version: KNOWLEDGE_CHECKS_VERSION, records });
     return true;
   });
 }

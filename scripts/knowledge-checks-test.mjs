@@ -14,7 +14,12 @@ const fakeApi = {
   },
 };
 
-const checks = loadTs("src/lib/knowledgeChecks.ts", { "./api": { api: fakeApi } }, { compilerOptions: { isolatedModules: true } });
+const compile = (path, stubs) => loadTs(path, stubs, { compilerOptions: { isolatedModules: true } });
+const checks = compile("src/lib/knowledgeChecks.ts", {
+  "./api": { api: fakeApi },
+  "./jsonStore": compile("src/lib/jsonStore.ts", { "./api": { api: fakeApi } }),
+  "./storageValidators": compile("src/lib/storageValidators.ts", {}),
+});
 const {
   checkHistoryKey,
   makeKnowledgeCheckRecord,

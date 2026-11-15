@@ -1,4 +1,4 @@
-import { api } from "./api";
+import { createJsonStore } from "./jsonStore";
 import type {
   CheckResponse,
   CheckTask,
@@ -14,6 +14,7 @@ import type {
 import type { ReadingSource } from "./readingAiTypes";
 import type { PdfAnchor, PdfRect } from "./pdfTypes";
 import { parseKnowledgeCheckTask, parseKnowledgeRetrievalPacket, validateKnowledgeCheck, KnowledgeCheckStorageError } from "./knowledgeChecks";
+import { createValidators, isFiniteNumber, type StorageValidators } from "./storageValidators";
 
 export const KNOWLEDGE_DEEP_JOBS_FILE = "knowledge-deep-jobs.json";
 export const KNOWLEDGE_DEEP_JOBS_VERSION = 1 as const;
@@ -26,21 +27,15 @@ export interface DeepJobDocument {
   jobs: DeepJob[];
 }
 
-const emptyDocument: DeepJobDocument = { version: KNOWLEDGE_DEEP_JOBS_VERSION, jobs: [] };
+const createError = (message: string): KnowledgeCheckStorageError => new KnowledgeCheckStorageError(message);
+const validators = createValidators(createError);
+const { assertKeys } = validators;
+const assertRecord: StorageValidators["assertRecord"] = validators.assertRecord;
+const assertNonNegativeInteger: StorageValidators["assertNonNegativeInteger"] = validators.assertNonNegativeInteger;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function assertRecord(value: unknown, label: string): asserts value is Record<string, unknown> {
-  if (!isRecord(value)) throw new KnowledgeCheckStorageError(`${label} 必须是对象`);
-}
-
-function assertKeys(value: Record<string, unknown>, keys: readonly string[], label: string): void {
-  const allowed = new Set(keys);
-  Object.keys(value).forEach((key) => { if (!allowed.has(key)) throw new KnowledgeCheckStorageError(`${label} 包含未知字段：${key}`); });
-}
-
+// The string checks and the PDF/source parsers below keep this file's own
+// wording and limits (UTF-16 length, one message for every string fault), so
+// they stay local.
 function assertString(value: unknown, label: string, max = 12_000): asserts value is string {
   if (typeof value !== "string" || value.length > max || value.includes("\0")) throw new KnowledgeCheckStorageError(`${label} 字符串无效`);
 }
@@ -50,17 +45,9 @@ function assertNonEmptyString(value: unknown, label: string, max = 12_000): asse
   if (value.trim().length === 0) throw new KnowledgeCheckStorageError(`${label} 不能为空`);
 }
 
-function assertNonNegativeInteger(value: unknown, label: string): asserts value is number {
-  if (typeof value !== "number" || !Number.isFinite(value) || !Number.isInteger(value) || value < 0) throw new KnowledgeCheckStorageError(`${label} 必须是非负整数`);
-}
-
 function assertPositiveInteger(value: unknown, label: string): asserts value is number {
   assertNonNegativeInteger(value, label);
   if (value <= 0) throw new KnowledgeCheckStorageError(`${label} 必须是正整数`);
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
 }
 
 function parsePdfRect(value: unknown, label: string): PdfRect {
@@ -272,10 +259,7 @@ function parseJob(value: unknown, index: number): DeepJob {
   return { ...provisional, batches };
 }
 
-function parseDocument(content: string | null | undefined): DeepJobDocument {
-  if (content === null || content === undefined || content.trim() === "") return { ...emptyDocument, jobs: [] };
-  let parsed: unknown;
-  try { parsed = JSON.parse(content); } catch { throw new KnowledgeCheckStorageError(`${KNOWLEDGE_DEEP_JOBS_FILE} 不是有效 JSON`); }
+function parseDocument(parsed: unknown): DeepJobDocument {
   assertRecord(parsed, KNOWLEDGE_DEEP_JOBS_FILE);
   assertKeys(parsed, ["version", "jobs"], KNOWLEDGE_DEEP_JOBS_FILE);
   if (parsed.version !== KNOWLEDGE_DEEP_JOBS_VERSION || !Array.isArray(parsed.jobs) || parsed.jobs.length > MAX_JOBS) throw new KnowledgeCheckStorageError(`${KNOWLEDGE_DEEP_JOBS_FILE} 格式版本或任务数量不受支持`);
@@ -289,10 +273,15 @@ function cloneJob(job: DeepJob): DeepJob {
   return parseJob(parsed, 0);
 }
 
-async function readDocument(): Promise<DeepJobDocument> {
-  const result = await api.readAppData(KNOWLEDGE_DEEP_JOBS_FILE);
-  return parseDocument(result.content);
-}
+// A blank file reads as "no jobs" (no emptyFileError), as it always has. A
+// conflicting write rejects the save like any other write failure; the panel
+// already handles that where it saves a job.
+const store = createJsonStore<DeepJobDocument>({
+  file: KNOWLEDGE_DEEP_JOBS_FILE,
+  createError,
+  empty: () => ({ version: KNOWLEDGE_DEEP_JOBS_VERSION, jobs: [] }),
+  parse: parseDocument,
+});
 
 function recoverInterruptedJob(job: DeepJob): DeepJob {
   const interrupted = job.batches.some((batch) => batch.status.kind === "running");
@@ -301,13 +290,6 @@ function recoverInterruptedJob(job: DeepJob): DeepJob {
     ? { ...batch, attempts: batch.attempts.map((attempt, index) => index === batch.attempts.length - 1 ? { ...attempt, status: "failed" as const, actualCalls: null, finishedAt: Date.now() } : attempt), status: { kind: "failed" as const, finishedAt: Date.now(), error: "上次应用退出时未确认本章结果", retryable: true } }
     : batch);
   return { ...job, batches, status: { kind: "paused", pausedAt: Date.now(), reason: "user" } };
-}
-
-let writeQueue: Promise<void> = Promise.resolve();
-function enqueue<T>(operation: () => Promise<T>): Promise<T> {
-  const result = writeQueue.then(operation, operation);
-  writeQueue = result.then(() => undefined, () => undefined);
-  return result;
 }
 
 /** 🔴 只有已结束的任务可以被淘汰，进行中的任务不能因为新任务而被丢掉。 */
@@ -330,25 +312,22 @@ function releaseFinishedJobs(jobs: DeepJob[], limit: number): DeepJob[] {
 }
 
 export async function readDeepJobs(): Promise<DeepJob[]> {
-  const document = await readDocument();
+  const document = await store.read();
   return document.jobs.map((job) => cloneJob(recoverInterruptedJob(job)));
 }
 
-async function persistDeepJobs(jobs: DeepJob[]): Promise<void> {
-  await api.writeAppData(KNOWLEDGE_DEEP_JOBS_FILE, JSON.stringify({ version: KNOWLEDGE_DEEP_JOBS_VERSION, jobs }, null, 2));
-}
-
 export function saveDeepJob(job: DeepJob): Promise<DeepJob> {
-  return enqueue(async () => {
+  return store.queue(async () => {
     const normalized = cloneJob(job);
-    const document = await readDocument();
+    const stored = await store.open();
+    const document = stored.document;
     if (document.jobs.some((item) => item.id === normalized.id)) {
-      await persistDeepJobs(document.jobs.map((item) => item.id === normalized.id ? normalized : item));
+      await stored.write({ version: KNOWLEDGE_DEEP_JOBS_VERSION, jobs: document.jobs.map((item) => item.id === normalized.id ? normalized : item) });
       return cloneJob(normalized);
     }
     const released = releaseFinishedJobs(document.jobs, MAX_JOBS);
     if (released.length >= MAX_JOBS) throw new KnowledgeCheckStorageError(`按章任务已达到 ${MAX_JOBS} 个上限，请先让一个进行中的任务结束，或删除不需要的旧任务`);
-    await persistDeepJobs([...released, normalized]);
+    await stored.write({ version: KNOWLEDGE_DEEP_JOBS_VERSION, jobs: [...released, normalized] });
     return cloneJob(normalized);
   });
 }

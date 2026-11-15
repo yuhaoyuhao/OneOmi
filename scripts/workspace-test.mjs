@@ -273,7 +273,7 @@ const probeFor = (path) => ({
 });
 
 function installApiStubs() {
-  store.readSidebar = async () => clone(persistedSidebar);
+  store.readSidebarSnapshot = async () => ({ value: clone(persistedSidebar), fingerprint: "test" });
   store.writeSidebar = async (next) => {
     persistedSidebar = clone(next);
     sidebarWrites.push(clone(next));

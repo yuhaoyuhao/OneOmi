@@ -317,9 +317,26 @@ async function run() {
 
 // ── 6b. 标注空文件与知识库暂停意图 ──
 {
-  const annotations = stripComments(src("src/lib/annotations.ts"));
   const knowledge = stripComments(src("src/lib/knowledgeService.ts"));
-  ok("存在但为空的 annotations.json 拒绝写入", /result\.exists/.test(annotations) && /内容为空/.test(annotations));
+  // 读写通道已移到 jsonStore，源码里不再有 result.exists；这里直接验证行为：
+  // 文件存在但为空时，创建标注必须报错，且不能写出任何内容。
+  const blankWrites = [];
+  const blankApi = {
+    readAppData: async (name) => ({ name, content: "", exists: true, fingerprint: "blank" }),
+    writeAppData: async (name, content) => { blankWrites.push({ name, content }); return { name, bytes: content.length, fingerprint: "next", snapshot: null }; },
+  };
+  const blankAnnotations = loadTs("src/lib/annotations.ts", {
+    "./jsonStore": loadTs("src/lib/jsonStore.ts", { "./api": { api: blankApi } }),
+    "./storageValidators": loadTs("src/lib/storageValidators.ts"),
+  });
+  let blankRejected = null;
+  try {
+    await blankAnnotations.createAnnotation({ path: "/a.md", quote: "引", start: 0, end: 1 });
+  } catch (error) {
+    blankRejected = error;
+  }
+  ok("存在但为空的 annotations.json 拒绝写入", blankRejected?.code === "invalid-annotations" && /内容为空/.test(blankRejected.message) && blankWrites.length === 0,
+    `error=${blankRejected?.message} writes=${blankWrites.length}`);
   ok("重复 start 保留手动暂停", /if \(!wasStarted\)/.test(knowledge) && /if \(!this\.pauseRequested\) void this\.drain\(\)/.test(knowledge));
   ok("只有 resume 清除暂停", /resume\(\): void \{[\s\S]*?this\.pauseRequested = false/.test(knowledge));
 }

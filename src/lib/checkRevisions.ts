@@ -1,5 +1,6 @@
-import { api } from "./api";
+import { createJsonStore, createSerialQueue, writeWithRollback } from "./jsonStore";
 import type { ReadingSource } from "./readingAiTypes";
+import { createValidators, type StorageValidators } from "./storageValidators";
 
 export const CHECK_REVISIONS_FILE = "knowledge-check-revisions.json";
 export const CHECK_REVISIONS_TRASH_FILE = "knowledge-check-revisions-trash.json";
@@ -61,37 +62,13 @@ export class CheckRevisionStorageError extends Error {
 
 const listeners = new Set<CheckRevisionsListener>();
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function assertRecord(value: unknown, label: string): asserts value is Record<string, unknown> {
-  if (!isRecord(value)) throw new CheckRevisionStorageError(`${label} 必须是对象`);
-}
-
-function assertKeys(value: Record<string, unknown>, keys: readonly string[], label: string): void {
-  const allowed = new Set(keys);
-  for (const key of Object.keys(value)) {
-    if (!allowed.has(key)) throw new CheckRevisionStorageError(`${label} 包含未知字段：${key}`);
-  }
-}
-
-function assertString(value: unknown, label: string, max = MAX_TEXT_CHARS): asserts value is string {
-  if (typeof value !== "string") throw new CheckRevisionStorageError(`${label} 必须是字符串`);
-  if (Array.from(value).length > max) throw new CheckRevisionStorageError(`${label} 超过长度上限`);
-  if (value.includes("\0")) throw new CheckRevisionStorageError(`${label} 不能包含 NUL 字符`);
-}
-
-function assertNonEmptyString(value: unknown, label: string, max = MAX_TEXT_CHARS): asserts value is string {
-  assertString(value, label, max);
-  if (value.trim().length === 0) throw new CheckRevisionStorageError(`${label} 不能为空`);
-}
-
-function assertNonNegativeInteger(value: unknown, label: string): asserts value is number {
-  if (typeof value !== "number" || !Number.isFinite(value) || !Number.isInteger(value) || value < 0) {
-    throw new CheckRevisionStorageError(`${label} 必须是非负整数`);
-  }
-}
+const createError = (message: string): CheckRevisionStorageError => new CheckRevisionStorageError(message);
+const validators = createValidators(createError, MAX_TEXT_CHARS);
+const { assertKeys } = validators;
+const assertRecord: StorageValidators["assertRecord"] = validators.assertRecord;
+const assertString: StorageValidators["assertString"] = validators.assertString;
+const assertNonEmptyString: StorageValidators["assertNonEmptyString"] = validators.assertNonEmptyString;
+const assertNonNegativeInteger: StorageValidators["assertNonNegativeInteger"] = validators.assertNonNegativeInteger;
 
 function parseSource(value: unknown, label: string): ReadingSource {
   assertRecord(value, label);
@@ -164,16 +141,7 @@ function parseRevision(value: unknown, index: number): KnowledgeCheckRevision {
   };
 }
 
-function parseDocument(content: string | null | undefined): CheckRevisionsDocument {
-  if (content === null || content === undefined || content.trim() === "") {
-    return { version: CHECK_REVISIONS_VERSION, revisions: [] };
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(content);
-  } catch {
-    throw new CheckRevisionStorageError(`${CHECK_REVISIONS_FILE} 不是有效 JSON`);
-  }
+function parseDocument(parsed: unknown): CheckRevisionsDocument {
   assertRecord(parsed, CHECK_REVISIONS_FILE);
   assertKeys(parsed, ["version", "revisions"], CHECK_REVISIONS_FILE);
   if (parsed.version !== CHECK_REVISIONS_VERSION || !Array.isArray(parsed.revisions) || parsed.revisions.length > MAX_REVISIONS) {
@@ -189,16 +157,7 @@ function parseDocument(content: string | null | undefined): CheckRevisionsDocume
   return { version: CHECK_REVISIONS_VERSION, revisions };
 }
 
-function parseTrashDocument(content: string | null | undefined): CheckRevisionTrashDocument {
-  if (content === null || content === undefined || content.trim() === "") {
-    return { version: CHECK_REVISIONS_TRASH_VERSION, entries: [] };
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(content);
-  } catch {
-    throw new CheckRevisionStorageError(`${CHECK_REVISIONS_TRASH_FILE} 不是有效 JSON`);
-  }
+function parseTrashDocument(parsed: unknown): CheckRevisionTrashDocument {
   assertRecord(parsed, CHECK_REVISIONS_TRASH_FILE);
   assertKeys(parsed, ["version", "entries"], CHECK_REVISIONS_TRASH_FILE);
   if (parsed.version !== CHECK_REVISIONS_TRASH_VERSION || !Array.isArray(parsed.entries)) {
@@ -231,40 +190,6 @@ function sameRevision(left: KnowledgeCheckRevision, right: KnowledgeCheckRevisio
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
-interface StoredCheckRevisionsDocument {
-  document: CheckRevisionsDocument;
-  fingerprint: string;
-}
-
-async function readDocument(): Promise<StoredCheckRevisionsDocument> {
-  const result = await api.readAppData(CHECK_REVISIONS_FILE);
-  if (result.exists && (!result.content || result.content.trim() === "")) {
-    throw new CheckRevisionStorageError(`${CHECK_REVISIONS_FILE} 存在但内容为空；为避免覆盖已有修订，已停止写入。请恢复有效备份后重试。`);
-  }
-  return { document: parseDocument(result.content), fingerprint: result.fingerprint ?? "" };
-}
-
-interface StoredCheckRevisionTrashDocument {
-  document: CheckRevisionTrashDocument;
-  fingerprint: string;
-}
-
-async function readTrashDocument(): Promise<StoredCheckRevisionTrashDocument> {
-  const result = await api.readAppData(CHECK_REVISIONS_TRASH_FILE);
-  if (result.exists && (!result.content || result.content.trim() === "")) {
-    throw new CheckRevisionStorageError(`${CHECK_REVISIONS_TRASH_FILE} 存在但内容为空；为避免丢失可恢复修订，已停止写入。`);
-  }
-  return { document: parseTrashDocument(result.content), fingerprint: result.fingerprint ?? "" };
-}
-
-let writeQueue: Promise<void> = Promise.resolve();
-
-function enqueue<T>(operation: () => Promise<T>): Promise<T> {
-  const result = writeQueue.then(operation, operation);
-  writeQueue = result.then(() => undefined, () => undefined);
-  return result;
-}
-
 function notify(revisions: KnowledgeCheckRevision[]): void {
   for (const listener of listeners) {
     try {
@@ -275,17 +200,27 @@ function notify(revisions: KnowledgeCheckRevision[]): void {
   }
 }
 
-async function writeDocument(revisions: KnowledgeCheckRevision[], expectedFingerprint: string): Promise<string> {
-  const document: CheckRevisionsDocument = { version: CHECK_REVISIONS_VERSION, revisions };
-  const result = await api.writeAppData(CHECK_REVISIONS_FILE, JSON.stringify(document, null, 2), expectedFingerprint);
-  notify(revisions);
-  return result.fingerprint;
-}
+// Both files share one queue: delete and restore change both.
+const queue = createSerialQueue();
 
-async function writeTrashDocument(document: CheckRevisionTrashDocument, expectedFingerprint: string): Promise<string> {
-  const result = await api.writeAppData(CHECK_REVISIONS_TRASH_FILE, JSON.stringify(document, null, 2), expectedFingerprint);
-  return result.fingerprint;
-}
+const revisionStore = createJsonStore<CheckRevisionsDocument>({
+  file: CHECK_REVISIONS_FILE,
+  queue,
+  createError,
+  empty: () => ({ version: CHECK_REVISIONS_VERSION, revisions: [] }),
+  parse: parseDocument,
+  emptyFileError: `${CHECK_REVISIONS_FILE} 存在但内容为空；为避免覆盖已有修订，已停止写入。请恢复有效备份后重试。`,
+  afterWrite: (document) => notify(document.revisions),
+});
+
+const trashStore = createJsonStore<CheckRevisionTrashDocument>({
+  file: CHECK_REVISIONS_TRASH_FILE,
+  queue,
+  createError,
+  empty: () => ({ version: CHECK_REVISIONS_TRASH_VERSION, entries: [] }),
+  parse: parseTrashDocument,
+  emptyFileError: `${CHECK_REVISIONS_TRASH_FILE} 存在但内容为空；为避免丢失可恢复修订，已停止写入。`,
+});
 
 export function subscribeCheckRevisions(listener: CheckRevisionsListener): () => void {
   listeners.add(listener);
@@ -295,13 +230,13 @@ export function subscribeCheckRevisions(listener: CheckRevisionsListener): () =>
 }
 
 export async function readCheckRevisions(): Promise<KnowledgeCheckRevision[]> {
-  const document = (await readDocument()).document;
+  const document = await revisionStore.read();
   return document.revisions.map(cloneRevision);
 }
 
 /** Return deleted user revisions for the in-app recycle bin. */
 export async function readCheckRevisionTrash(): Promise<CheckRevisionTrashEntry[]> {
-  const document = (await readTrashDocument()).document;
+  const document = await trashStore.read();
   return document.entries.map((entry) => ({ deletedAt: entry.deletedAt, revision: cloneRevision(entry.revision) }));
 }
 
@@ -311,7 +246,7 @@ export function readCheckRevisionsForCheck(checkId: string): Promise<KnowledgeCh
 }
 
 export function saveCheckRevision(input: NewKnowledgeCheckRevision): Promise<KnowledgeCheckRevision> {
-  return enqueue(async () => {
+  return queue(async () => {
     assertNonEmptyString(input.id, "revision.id", MAX_ID_CHARS);
     assertNonEmptyString(input.checkId, "revision.checkId", MAX_ID_CHARS);
     assertNonEmptyString(input.text, "revision.text", MAX_TEXT_CHARS);
@@ -331,7 +266,7 @@ export function saveCheckRevision(input: NewKnowledgeCheckRevision): Promise<Kno
       source,
       sourceDocumentHash,
     };
-    const stored = await readDocument();
+    const stored = await revisionStore.open();
     const document = stored.document;
     const existing = document.revisions.find((revision) => revision.id === normalized.id);
     if (existing) {
@@ -342,16 +277,16 @@ export function saveCheckRevision(input: NewKnowledgeCheckRevision): Promise<Kno
       throw new CheckRevisionStorageError(`理解修订已达到 ${MAX_REVISIONS} 条上限，请先删除不再需要的修订`);
     }
     const revisions = [...document.revisions, normalized].sort((left, right) => right.createdAt - left.createdAt);
-    await writeDocument(revisions, stored.fingerprint);
+    await stored.write({ version: CHECK_REVISIONS_VERSION, revisions });
     return cloneRevision(normalized);
   });
 }
 
 export function setCheckRevisionCard(id: string, isCard: boolean): Promise<KnowledgeCheckRevision | null> {
-  return enqueue(async () => {
+  return queue(async () => {
     assertNonEmptyString(id, "revisionId", MAX_ID_CHARS);
     if (typeof isCard !== "boolean") throw new CheckRevisionStorageError("isCard 必须是布尔值");
-    const stored = await readDocument();
+    const stored = await revisionStore.open();
     const document = stored.document;
     const index = document.revisions.findIndex((revision) => revision.id === id);
     if (index < 0) return null;
@@ -360,22 +295,21 @@ export function setCheckRevisionCard(id: string, isCard: boolean): Promise<Knowl
     const next = { ...existing, isCard };
     const revisions = document.revisions.slice();
     revisions[index] = next;
-    await writeDocument(revisions, stored.fingerprint);
+    await stored.write({ version: CHECK_REVISIONS_VERSION, revisions });
     return cloneRevision(next);
   });
 }
 
 export function deleteCheckRevision(id: string): Promise<boolean> {
-  return enqueue(async () => {
+  return queue(async () => {
     assertNonEmptyString(id, "revisionId", MAX_ID_CHARS);
-    const stored = await readDocument();
+    const stored = await revisionStore.open();
     const document = stored.document;
     const deleted = document.revisions.find((revision) => revision.id === id);
     const revisions = document.revisions.filter((revision) => revision.id !== id);
     if (revisions.length === document.revisions.length) return false;
-    const storedTrash = await readTrashDocument();
+    const storedTrash = await trashStore.open();
     const trash = storedTrash.document;
-    const oldTrash = { version: CHECK_REVISIONS_TRASH_VERSION, entries: trash.entries.map((entry) => ({ deletedAt: entry.deletedAt, revision: cloneRevision(entry.revision) })) };
     const nextTrashEntries = trash.entries.filter((entry) => entry.revision.id !== id);
     if (nextTrashEntries.length >= MAX_TRASH_REVISIONS) {
       throw new CheckRevisionStorageError(`理解修订回收站已达到 ${MAX_TRASH_REVISIONS} 条，请先恢复或导出后再删除`);
@@ -384,26 +318,21 @@ export function deleteCheckRevision(id: string): Promise<boolean> {
       { deletedAt: Date.now(), revision: cloneRevision(deleted!) },
       ...nextTrashEntries,
     ];
-    const nextTrashFingerprint = await writeTrashDocument({ version: CHECK_REVISIONS_TRASH_VERSION, entries }, storedTrash.fingerprint);
-    try {
-      await writeDocument(revisions, stored.fingerprint);
-    } catch (error) {
-      try {
-        await writeTrashDocument(oldTrash, nextTrashFingerprint);
-      } catch (rollbackError) {
-        throw new CheckRevisionStorageError(`删除失败，且回收站回滚失败：${String(rollbackError)}；原错误：${String(error)}`);
-      }
-      throw error;
-    }
+    await writeWithRollback(
+      storedTrash,
+      { version: CHECK_REVISIONS_TRASH_VERSION, entries },
+      () => stored.write({ version: CHECK_REVISIONS_VERSION, revisions }),
+      (rollbackError, error) => new CheckRevisionStorageError(`删除失败，且回收站回滚失败：${String(rollbackError)}；原错误：${String(error)}`),
+    );
     return true;
   });
 }
 
 /** Restore a deleted revision without overwriting a newer record with the same id. */
 export function restoreCheckRevisionFromTrash(id: string): Promise<KnowledgeCheckRevision | null> {
-  return enqueue(async () => {
+  return queue(async () => {
     assertNonEmptyString(id, "revisionId", MAX_ID_CHARS);
-    const [stored, storedTrash] = await Promise.all([readDocument(), readTrashDocument()]);
+    const [stored, storedTrash] = await Promise.all([revisionStore.open(), trashStore.open()]);
     const document = stored.document;
     const trash = storedTrash.document;
     const entry = trash.entries.find((item) => item.revision.id === id);
@@ -416,8 +345,8 @@ export function restoreCheckRevisionFromTrash(id: string): Promise<KnowledgeChec
       ? document.revisions.slice()
       : [...document.revisions, cloneRevision(entry.revision)].sort((left, right) => right.createdAt - left.createdAt);
     const entries = trash.entries.filter((item) => item.revision.id !== id);
-    await writeDocument(revisions, stored.fingerprint);
-    await writeTrashDocument({ version: CHECK_REVISIONS_TRASH_VERSION, entries }, storedTrash.fingerprint);
+    await stored.write({ version: CHECK_REVISIONS_VERSION, revisions });
+    await storedTrash.write({ version: CHECK_REVISIONS_TRASH_VERSION, entries });
     return cloneRevision(entry.revision);
   });
 }

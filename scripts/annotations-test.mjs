@@ -29,7 +29,10 @@ const fakeApi = {
   },
 };
 
-const annotationModule = loadTs("src/lib/annotations.ts", { "./api": { api: fakeApi } });
+const annotationModule = loadTs("src/lib/annotations.ts", {
+  "./jsonStore": loadTs("src/lib/jsonStore.ts", { "./api": { api: fakeApi } }),
+  "./storageValidators": loadTs("src/lib/storageValidators.ts"),
+});
 const {
   AnnotationStorageError,
   createAnnotation,

@@ -56,7 +56,8 @@ const fakeAnnotations = {
 };
 
 const readingModule = loadTs("src/lib/readingAi.ts", {
-  "./api": { api: fakeApi },
+  "./jsonStore": loadTs("src/lib/jsonStore.ts", { "./api": { api: fakeApi } }, { compilerOptions: { isolatedModules: true } }),
+  "./storageValidators": loadTs("src/lib/storageValidators.ts", {}, { compilerOptions: { isolatedModules: true } }),
   "./annotations": fakeAnnotations,
 }, { compilerOptions: { isolatedModules: true } });
 const {

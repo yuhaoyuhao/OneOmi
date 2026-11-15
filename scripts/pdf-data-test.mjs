@@ -24,7 +24,11 @@ const annotationApi = {
     return { name, bytes: content.length, fingerprint: "test", snapshot: null };
   },
 };
-const annotations = compileModule("src/lib/annotations.ts",{ "./api": { api: annotationApi } });
+const storageModules = (api) => ({
+  "./jsonStore": compileModule("src/lib/jsonStore.ts", { "./api": { api } }),
+  "./storageValidators": compileModule("src/lib/storageValidators.ts", {}),
+});
+const annotations = compileModule("src/lib/annotations.ts", storageModules(annotationApi));
 
 console.log("\nAnnotation PDF metadata\n");
 const legacy = {
@@ -116,7 +120,7 @@ const fakeAnnotations = {
   },
 };
 const reading = compileModule("src/lib/readingAi.ts",{
-  "./api": { api: readingApi },
+  ...storageModules(readingApi),
   "./annotations": fakeAnnotations,
 });
 

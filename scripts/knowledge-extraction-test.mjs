@@ -1097,13 +1097,13 @@ ok("续跑不会把 ready 页算成问题", wiringIssues.every((issue) => issue.
 
 // KL-07：按章任务达到上限后仍要有释放路径，不能永远卡在「请先归档」。
 const deepAppData = new Map();
+const deepApi = {
+  async readAppData(name) { return { name, content: deepAppData.get(name) ?? null, exists: deepAppData.has(name) }; },
+  async writeAppData(name, content) { deepAppData.set(name, content); return { name, bytes: content.length, fingerprint: "test", snapshot: null }; },
+};
 const deepJobs = compileModule(join(ROOT, "src/lib/knowledgeDeepJobs.ts"), {
-  "./api": {
-    api: {
-      async readAppData(name) { return { name, content: deepAppData.get(name) ?? null, exists: deepAppData.has(name) }; },
-      async writeAppData(name, content) { deepAppData.set(name, content); },
-    },
-  },
+  "./jsonStore": compileModule(join(ROOT, "src/lib/jsonStore.ts"), { "./api": { api: deepApi } }),
+  "./storageValidators": compileModule(join(ROOT, "src/lib/storageValidators.ts"), {}),
   "./knowledgeChecks": {
     parseKnowledgeCheckTask: (value) => value,
     parseKnowledgeRetrievalPacket: (value) => value,

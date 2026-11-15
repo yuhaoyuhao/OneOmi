@@ -246,13 +246,16 @@ const mutateTags = (mutate: TagsMutation): Promise<TagsState> => {
   return work;
 };
 
+let sidebarMutationQueue: Promise<void> = Promise.resolve();
+
 /** 侧边栏与标签的读写走 app_data（后端已做路径闸门）。 */
 export const store = {
   // 🔴 「文件不存在」可以回退成空索引，「文件存在但读不出 / 不是合法 JSON」
   //    不能：两者都回退默认值的话，下一次 writeSidebar 会把用户的真实索引
   //    覆盖成空表，而且现场没有任何提示。解析失败必须显式抛出去。
-  readSidebar: async (): Promise<SidebarState> => {
-    const value = await readIndex<SidebarState>("sidebar.json", { folders: [], recent: [], pinned: [], sorts: {} });
+  readSidebarSnapshot: async (): Promise<{ value: SidebarState; fingerprint: string }> => {
+    const snapshot = await readIndexSnapshot<SidebarState>("sidebar.json", { folders: [], recent: [], pinned: [], sorts: {} });
+    const value = snapshot.value;
     // 合法 JSON 不等于合法结构：{"folders":"x"} 会让侧栏在渲染时
     // 调 .find/.filter 直接崩掉整个工作台。入口处明确报错，别让它进 UI。
     if (!Array.isArray(value.folders) || !Array.isArray(value.recent)
@@ -260,9 +263,37 @@ export const store = {
       || Array.isArray(value.sorts)) {
       throw new Error("sidebar.json 结构不合法（folders/recent/pinned 必须是数组，sorts 必须是对象）；为避免覆盖，已停止写入。");
     }
-    return value;
+    // 空指纹表示「文件必须不存在」，CLI 在读写之间新建了文件也能被发现。
+    return { value, fingerprint: snapshot.fingerprint ?? "" };
   },
-  writeSidebar: (s: SidebarState) => api.writeAppData("sidebar.json", JSON.stringify(s, null, 2)),
+  readSidebar: async (): Promise<SidebarState> => (await store.readSidebarSnapshot()).value,
+  writeSidebar: (s: SidebarState, expectedFingerprint?: string | null) =>
+    api.writeAppData("sidebar.json", JSON.stringify(s, null, 2), expectedFingerprint),
+  /**
+   * 侧栏的唯一写入口：排队、每次重读、带指纹写入。
+   *
+   * `oneomi folder` / `oneomi pin` 在另一个进程里改同一个文件。读和写之间它改过
+   * 文件时，后端会拒绝这次写入；这里重读后把同一个 `mutate` 再应用一遍，而不是
+   * 用旧快照盖掉 CLI 的修改。`mutate` 因此必须只依赖传入的最新状态。
+   */
+  mutateSidebar: (mutate: (latest: SidebarState) => SidebarState | Promise<SidebarState>): Promise<SidebarState> => {
+    const work = sidebarMutationQueue.then(async () => {
+      for (let attempt = 0; ; attempt += 1) {
+        const snapshot = await store.readSidebarSnapshot();
+        const next = await mutate(snapshot.value);
+        try {
+          await store.writeSidebar(next, snapshot.fingerprint);
+          return next;
+        } catch (error) {
+          // 是不是冲突不看错误文案：重读一次，文件确实变了才重试。
+          const current = await store.readSidebarSnapshot().catch(() => null);
+          if (attempt >= 2 || !current || current.fingerprint === snapshot.fingerprint) throw error;
+        }
+      }
+    });
+    sidebarMutationQueue = work.then(() => undefined, () => undefined);
+    return work;
+  },
 
   readTags,
   writeTags,

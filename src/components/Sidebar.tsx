@@ -179,7 +179,6 @@ export function Sidebar({
   const [selectMode, setSelectMode] = useState(false);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
   const searchRef = useRef<HTMLInputElement>(null);
-  const sidebarQueue = useRef<Promise<void>>(Promise.resolve());
 
   /**
    * 所有侧栏写入串行化，并在写入前重新读取后端状态。
@@ -193,16 +192,12 @@ export function Sidebar({
   const mutateSidebar = (update: SidebarMutation) => {
     setError(null);
     if (commitSidebar) { commitSidebar(update); return; }
-    const work = sidebarQueue.current.then(async () => {
-      // A failed read must abort this mutation. Falling back to the possibly
-      // stale prop snapshot could overwrite newer pins/recent entries on disk.
-      const latest = safeSidebar(await store.readSidebar());
-      await store.writeSidebar(safeSidebar(update(latest)));
-      onChanged();
-    });
-    sidebarQueue.current = work.catch((reason: unknown) => {
-      setError(`侧栏操作失败：${errorMessage(reason)}`);
-    });
+    // A failed read must abort this mutation. Falling back to the possibly
+    // stale prop snapshot could overwrite newer pins/recent entries on disk.
+    store.mutateSidebar((latest) => safeSidebar(update(safeSidebar(latest)))).then(
+      () => onChanged(),
+      (reason: unknown) => setError(`侧栏操作失败：${errorMessage(reason)}`),
+    );
   };
 
   /** 标签写入走 App/API 的全局队列，和打开文件、标签弹窗共用同一条读改写链。 */

@@ -1,4 +1,3 @@
-import { api } from "./api";
 import {
   createAnnotation,
   readAnnotations,
@@ -13,7 +12,9 @@ import type {
   ReadingSource,
   UnderstandingCheck,
 } from "./readingAiTypes";
-import type { PdfAnchor, PdfRect } from "./pdfTypes";
+import { createJsonStore } from "./jsonStore";
+import type { PdfAnchor } from "./pdfTypes";
+import { clonePdfAnchor, createValidators, isFiniteInteger, isRecord, type StorageValidators } from "./storageValidators";
 
 export const READING_AI_FILE = "reading-ai.json";
 const FORMAT_VERSION = 1 as const;
@@ -40,61 +41,10 @@ export class ReadingAiStorageError extends Error {
   }
 }
 
-const EMPTY_DOCUMENT: ReadingAnalysisDocument = { version: FORMAT_VERSION, analyses: [] };
 const analysisListeners = new Set<ReadingAiAnalysisListener>();
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isFiniteInteger(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value);
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
-function clonePdfAnchor(pdf: PdfAnchor | undefined): PdfAnchor | undefined {
-  if (!pdf) return undefined;
-  return {
-    page: pdf.page,
-    documentHash: pdf.documentHash,
-    textSource: pdf.textSource,
-    rects: pdf.rects.map((rect) => ({ ...rect })),
-  };
-}
-
-function assertPdfRect(value: unknown, label: string): asserts value is PdfRect {
-  if (!isRecord(value)) throw new ReadingAiStorageError(`${label} 必须是对象`);
-  if (!["x", "y", "width", "height"].every((field) => isFiniteNumber(value[field]))) {
-    throw new ReadingAiStorageError(`${label} 坐标必须是有限数字`);
-  }
-  const x = value.x as number;
-  const y = value.y as number;
-  const width = value.width as number;
-  const height = value.height as number;
-  if (x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > 1.001 || y + height > 1.001) {
-    throw new ReadingAiStorageError(`${label} 坐标范围无效`);
-  }
-}
-
-function assertPdfAnchor(value: unknown, label: string): asserts value is PdfAnchor {
-  if (!isRecord(value)) throw new ReadingAiStorageError(`${label} 必须是对象`);
-  if (!isFiniteInteger(value.page) || value.page <= 0) {
-    throw new ReadingAiStorageError(`${label}.page 必须是正整数`);
-  }
-  if (typeof value.documentHash !== "string" || !/^[0-9a-fA-F]{64}$/.test(value.documentHash)) {
-    throw new ReadingAiStorageError(`${label}.documentHash 必须是 64 位十六进制 SHA-256`);
-  }
-  if (value.textSource !== "text" && value.textSource !== "ocr") {
-    throw new ReadingAiStorageError(`${label}.textSource 只能是 text 或 ocr`);
-  }
-  if (!Array.isArray(value.rects) || value.rects.length < 1 || value.rects.length > 500) {
-    throw new ReadingAiStorageError(`${label}.rects 数量必须在 1..500 之间`);
-  }
-  value.rects.forEach((rect, index) => assertPdfRect(rect, `${label}.rects[${index}]`));
-}
+const createError = (message: string): ReadingAiStorageError => new ReadingAiStorageError(message);
+const assertPdfAnchor: StorageValidators["assertPdfAnchor"] = createValidators(createError).assertPdfAnchor;
 
 /** String.length counts UTF-16 code units; the backend counts Unicode chars. */
 function unicodeLength(value: string): number {
@@ -312,16 +262,7 @@ function parseAnalysis(value: unknown, index: number): ReadingAnalysis {
   };
 }
 
-function parseDocument(content: string | null | undefined): ReadingAnalysisDocument {
-  if (content === null || content === undefined || content.trim() === "") {
-    return { version: EMPTY_DOCUMENT.version, analyses: [] };
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(content) as unknown;
-  } catch {
-    throw new ReadingAiStorageError("reading-ai.json 不是有效 JSON");
-  }
+function parseDocument(parsed: unknown): ReadingAnalysisDocument {
   if (!isRecord(parsed) || parsed.version !== FORMAT_VERSION || !Array.isArray(parsed.analyses)) {
     throw new ReadingAiStorageError("reading-ai.json 格式版本不受支持");
   }
@@ -347,11 +288,6 @@ function cloneReadingSource(source: ReadingSource): ReadingSource {
     ...(source.annotationId === undefined ? {} : { annotationId: source.annotationId }),
     ...(source.pdf === undefined ? {} : { pdf: clonePdfAnchor(source.pdf) }),
   };
-}
-
-async function readDocument(): Promise<ReadingAnalysisDocument> {
-  const result = await api.readAppData(READING_AI_FILE);
-  return parseDocument(result.content);
 }
 
 function cloneAnalysis(analysis: ReadingAnalysis): ReadingAnalysis {
@@ -387,10 +323,16 @@ function notifyAnalyses(document: ReadingAnalysisDocument): void {
   }
 }
 
-async function writeDocument(document: ReadingAnalysisDocument): Promise<void> {
-  await api.writeAppData(READING_AI_FILE, JSON.stringify(document, null, 2));
-  notifyAnalyses(document);
-}
+// A blank file reads as "no analyses" (no emptyFileError), as it always has. A
+// conflicting write rejects the save like any other write failure; the assistant
+// already keeps the result on screen and offers a retry.
+const store = createJsonStore<ReadingAnalysisDocument>({
+  file: READING_AI_FILE,
+  createError,
+  empty: () => ({ version: FORMAT_VERSION, analyses: [] }),
+  parse: parseDocument,
+  afterWrite: notifyAnalyses,
+});
 
 export function subscribeReadingAnalyses(listener: ReadingAiAnalysisListener): () => void {
   analysisListeners.add(listener);
@@ -399,7 +341,7 @@ export function subscribeReadingAnalyses(listener: ReadingAiAnalysisListener): (
 
 /** Read all analyses, optionally linked to an annotation/card id. */
 export async function readReadingAnalyses(annotationId?: string): Promise<ReadingAnalysis[]> {
-  const document = await readDocument();
+  const document = await store.read();
   const analyses = annotationId === undefined
     ? document.analyses
     : document.analyses.filter((analysis) =>
@@ -421,22 +363,13 @@ function uniqueAnalysisId(document: ReadingAnalysisDocument): string {
   return id;
 }
 
-// Keep reading-AI mutations alive after rejection so a failed write cannot
-// permanently block a later retry.
-let writeQueue: Promise<void> = Promise.resolve();
-
-function enqueue<T>(operation: () => Promise<T>): Promise<T> {
-  const result = writeQueue.then(operation, operation);
-  writeQueue = result.then(() => undefined, () => undefined);
-  return result;
-}
-
 /** Persist a validated model response without touching the user's annotation note. */
 export function saveReadingAnalysis(task: ReadingAiTask, response: ReadingAiResponse): Promise<ReadingAnalysis> {
-  return enqueue(async () => {
+  return store.queue(async () => {
     const normalizedTask = normalizeTask(task);
     const validatedResponse = validateResponse(normalizedTask, response);
-    const document = await readDocument();
+    const stored = await store.open();
+    const document = stored.document;
     const sameRequest = document.analyses.filter((analysis) => analysis.task.requestId === normalizedTask.requestId);
     if (sameRequest.length > 0) {
       const first = sameRequest[0];
@@ -455,7 +388,7 @@ export function saveReadingAnalysis(task: ReadingAiTask, response: ReadingAiResp
       createdAt: Date.now(),
     };
     const analyses = [...document.analyses, analysis];
-    await writeDocument({ version: FORMAT_VERSION, analyses });
+    await stored.write({ version: FORMAT_VERSION, analyses });
     return cloneAnalysis(analysis);
   });
 }
@@ -503,9 +436,10 @@ function cardNote(task: ReadingAiTask): string {
  * instead of creating a second one. Existing notes are never overwritten.
  */
 export function saveAnalysisToCard(analysisId: string): Promise<Annotation> {
-  return enqueue(async () => {
+  return store.queue(async () => {
     assertNonEmptyString(analysisId, "analysisId");
-    const document = await readDocument();
+    const stored = await store.open();
+    const document = stored.document;
     const index = document.analyses.findIndex((analysis) => analysis.id === analysisId);
     if (index < 0) throw new ReadingAiStorageError("找不到要保存的阅读分析");
     const analysis = document.analyses[index];
@@ -564,7 +498,7 @@ export function saveAnalysisToCard(analysisId: string): Promise<Annotation> {
       const nextAnalyses = document.analyses.map((item, itemIndex) =>
         itemIndex === index ? { ...item, cardId: card.id } : item,
       );
-      await writeDocument({ version: FORMAT_VERSION, analyses: nextAnalyses });
+      await stored.write({ version: FORMAT_VERSION, analyses: nextAnalyses });
     }
     return card;
   });

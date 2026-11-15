@@ -67,7 +67,8 @@ const makeResponse = (task) => ({
 });
 
 const realReadingAi = loadTs("src/lib/readingAi.ts", {
-  "./api": { api: {} },
+  "./jsonStore": loadTs("src/lib/jsonStore.ts", { "./api": { api: {} } }),
+  "./storageValidators": loadTs("src/lib/storageValidators.ts"),
   "./annotations": {},
 });
 
