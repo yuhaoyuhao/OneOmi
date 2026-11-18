@@ -43,15 +43,37 @@ export interface ReadingAiResult {
   limitations: string[];
 }
 
+export type ReadingAiProviderKind = "codex" | "openaiCompatible" | "anthropic";
+
+/** Who answered: the model access layer (`model.rs`) fills this in. */
+export interface ReadingAiProviderInfo {
+  kind: ReadingAiProviderKind;
+  label: string;
+  model: string | null;
+}
+
+/** Token counts as reported by the provider; absent means "unknown", not zero. */
+export interface ReadingAiUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens: number;
+  cacheWriteInputTokens: number | null;
+  reasoningOutputTokens: number | null;
+  totalTokens: number;
+}
+
 export interface ReadingAiResponse {
   requestId: string;
-  provider: "codex";
+  provider: ReadingAiProviderKind;
+  /** Missing on records saved before 2.0. */
+  providerInfo?: ReadingAiProviderInfo;
+  usage?: ReadingAiUsage;
   result: ReadingAiResult;
 }
 
 export interface ReadingAiStatus {
   available: boolean;
-  provider: "codex";
+  provider: ReadingAiProviderInfo;
   version: string | null;
   detail: string;
 }

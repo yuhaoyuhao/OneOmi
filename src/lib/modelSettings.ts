@@ -1,0 +1,157 @@
+// 模型接入设置：与 src-tauri/src/model.rs 的序列化形状一一对应。
+//
+// 🔴 API key 只经 `modelKeySet` 写入系统钥匙串，从不出现在这里的任何类型里，
+//    也不写进 model-settings.json。前端只知道「某个配置有没有 key」。
+
+import type { ReadingAiUsage } from "./readingAiTypes";
+
+export const CODEX_PROFILE_ID = "codex";
+
+export type ModelProfileKind = "openaiCompatible" | "anthropic";
+
+export interface ModelProfile {
+  id: string;
+  label: string;
+  kind: ModelProfileKind;
+  baseUrl: string;
+  model: string;
+  proxy: string | null;
+  requiresKey: boolean;
+}
+
+export interface ModelAssignments {
+  reading: string;
+  knowledgeCheck: string;
+}
+
+export interface ModelSettings {
+  version: 1;
+  profiles: ModelProfile[];
+  assignments: ModelAssignments;
+}
+
+export interface ModelSettingsView {
+  settings: ModelSettings;
+  /** profile id → 钥匙串里是否已有 key。 */
+  keys: Record<string, boolean>;
+}
+
+export interface ModelTestResult {
+  ok: boolean;
+  detail: string;
+  latencyMs: number;
+  usage: ReadingAiUsage | null;
+}
+
+export interface DataMigrationStatus {
+  version: number;
+  appVersion: number;
+  applied: string[];
+  backup: string | null;
+  error: string | null;
+  newerThanApp: boolean;
+}
+
+/** 预设只填表单，不会自动保存；用户确认后才写入。 */
+export interface ModelPreset {
+  key: string;
+  title: string;
+  hint: string;
+  profile: Omit<ModelProfile, "id">;
+}
+
+export const MODEL_PRESETS: readonly ModelPreset[] = [
+  {
+    key: "anthropic",
+    title: "Anthropic API",
+    hint: "使用你自己的 Anthropic API key。",
+    profile: { label: "Claude", kind: "anthropic", baseUrl: "https://api.anthropic.com", model: "claude-opus-5-5", proxy: null, requiresKey: true },
+  },
+  {
+    key: "openai",
+    title: "OpenAI 兼容接口",
+    hint: "OpenAI 或任何兼容 /chat/completions 的服务。",
+    profile: { label: "OpenAI 兼容", kind: "openaiCompatible", baseUrl: "https://api.openai.com/v1", model: "", proxy: null, requiresKey: true },
+  },
+  {
+    key: "ollama",
+    title: "Ollama（本机）",
+    hint: "本机运行，不需要 key，数据不离开这台电脑。",
+    profile: { label: "Ollama", kind: "openaiCompatible", baseUrl: "http://127.0.0.1:11434/v1", model: "", proxy: null, requiresKey: false },
+  },
+  {
+    key: "lmstudio",
+    title: "LM Studio（本机）",
+    hint: "本机运行，不需要 key，数据不离开这台电脑。",
+    profile: { label: "LM Studio", kind: "openaiCompatible", baseUrl: "http://127.0.0.1:1234/v1", model: "", proxy: null, requiresKey: false },
+  },
+];
+
+export function kindLabel(kind: ModelProfileKind | "codex"): string {
+  if (kind === "codex") return "Codex CLI";
+  return kind === "anthropic" ? "Anthropic" : "OpenAI 兼容";
+}
+
+/** 与 Rust 侧 `validate_profile_id` 同一规则。 */
+export function isValidProfileId(id: string): boolean {
+  return /^[a-z0-9-]{1,40}$/.test(id) && id !== CODEX_PROFILE_ID;
+}
+
+/** 由名称生成一个不重复的 id；名称全是中文时退回 `model-N`。 */
+export function uniqueProfileId(label: string, existing: readonly string[]): string {
+  const base = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "model";
+  const taken = new Set([...existing, CODEX_PROFILE_ID]);
+  if (!taken.has(base)) return base;
+  for (let index = 2; ; index += 1) {
+    const candidate = `${base}-${index}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
+/** 用量为空时显示「用量未知」；不把缺失当成零。 */
+export function formatUsage(usage: ReadingAiUsage | null | undefined): string {
+  if (!usage) return "用量未知";
+  const parts = [`输入 ${usage.inputTokens}`, `输出 ${usage.outputTokens}`];
+  if (usage.cachedInputTokens > 0) parts.push(`缓存命中 ${usage.cachedInputTokens}`);
+  return `${parts.join(" · ")} tokens`;
+}
+
+function hostOf(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).host;
+  } catch {
+    return baseUrl;
+  }
+}
+
+/**
+ * 发送说明里的「交给谁」：写明服务地址，用户能看清数据去向。
+ * 读不到设置时按 Codex 说明，因为那是默认分配。
+ */
+export function describeDestination(view: ModelSettingsView | null, task: keyof ModelAssignments): string {
+  const id = view?.settings.assignments[task] ?? CODEX_PROFILE_ID;
+  const profile = view?.settings.profiles.find((item) => item.id === id);
+  if (!profile) return "你已登录的 Codex（OpenAI）";
+  const host = hostOf(profile.baseUrl);
+  const local = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host);
+  return local ? `本机模型「${profile.label}」（${host}，不离开这台电脑）` : `「${profile.label}」（${host}）`;
+}
+
+/** 回答来源一行：旧记录没有 providerInfo，按 Codex 显示。 */
+export function describeAnswerSource(info: { label: string; model: string | null } | undefined, usage: ReadingAiUsage | null | undefined): string {
+  const who = info ? `${info.label}${info.model ? ` · ${info.model}` : ""}` : "Codex";
+  return `由 ${who} 回答 · ${formatUsage(usage)}`;
+}
+
+/** 删除配置时，指向它的任务退回 Codex。 */
+export function withoutProfile(settings: ModelSettings, id: string): ModelSettings {
+  const fallback = (value: string) => (value === id ? CODEX_PROFILE_ID : value);
+  return {
+    ...settings,
+    profiles: settings.profiles.filter((profile) => profile.id !== id),
+    assignments: {
+      reading: fallback(settings.assignments.reading),
+      knowledgeCheck: fallback(settings.assignments.knowledgeCheck),
+    },
+  };
+}

@@ -141,6 +141,25 @@ let oversized = null;
 try { validateResponse({ ...askTask, question: "😀".repeat(6001) }, responseFor(askTask.requestId)); } catch (error) { oversized = error; }
 ok("按 Unicode 字符限制问题长度", oversized instanceof ReadingAiStorageError && String(oversized).includes("6000"));
 
+console.log("\nReading AI provider fields\n");
+const usage = { inputTokens: 120, outputTokens: 30, cachedInputTokens: 0, cacheWriteInputTokens: null, reasoningOutputTokens: null, totalTokens: 150 };
+const anthropicResponse = {
+  ...responseFor(askTask.requestId),
+  provider: "anthropic",
+  providerInfo: { kind: "anthropic", label: "我的 Claude", model: "claude-opus-5-5" },
+  usage,
+};
+const checkedAnthropic = validateResponse(askTask, anthropicResponse);
+ok("API key 来源的回答保留 provider、providerInfo 与用量", checkedAnthropic.provider === "anthropic" && checkedAnthropic.providerInfo?.label === "我的 Claude" && checkedAnthropic.usage?.totalTokens === 150);
+ok("用量为 null 时不补零", validateResponse(askTask, { ...anthropicResponse, usage: null }).usage === undefined);
+const rejects = (response, needle) => {
+  try { validateResponse(askTask, response); } catch (error) { return error instanceof ReadingAiStorageError && String(error).includes(needle); }
+  return false;
+};
+ok("未知 provider 被拒绝", rejects({ ...responseFor(askTask.requestId), provider: "gemini" }, "provider 无效"));
+ok("providerInfo.kind 与 provider 不一致被拒绝", rejects({ ...anthropicResponse, providerInfo: { ...anthropicResponse.providerInfo, kind: "codex" } }, "不一致"));
+ok("负数用量被拒绝", rejects({ ...anthropicResponse, usage: { ...usage, inputTokens: -1 } }, "非负整数"));
+
 console.log("\nReading AI history\n");
 state.content = null;
 state.writes.length = 0;

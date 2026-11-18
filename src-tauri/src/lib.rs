@@ -21,6 +21,8 @@ mod proc;
 pub mod store;
 pub mod session_trash;
 pub mod codex_runner;
+pub mod model;
+pub mod migrate;
 pub mod reading_ai;
 pub mod knowledge_ai;
 pub mod pdf_ocr;

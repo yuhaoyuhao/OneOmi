@@ -1,0 +1,126 @@
+/* 模型设置面板：只用 styles.css 里的设计 token，不写裸色值。 */
+
+.model-settings-mask {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-dialog);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-24);
+  background: var(--scrim-agent);
+  backdrop-filter: blur(7px);
+}
+
+.model-settings {
+  width: min(880px, 100%);
+  max-height: min(88vh, 820px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-16);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-dialog);
+  outline: none;
+}
+
+.model-settings-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-24);
+  padding: var(--space-24) var(--space-26) var(--space-18);
+  border-bottom: 1px solid var(--border);
+}
+.model-settings-head p { margin: 0 0 var(--space-7); color: var(--accent); font-family: var(--mono); font-size: var(--fs-10); letter-spacing: .12em; }
+.model-settings-head h1 { margin: 0 0 var(--space-6); font-size: var(--fs-22); font-weight: 500; letter-spacing: -.02em; }
+.model-settings-head span { color: var(--text-dim); font-size: var(--fs-12); line-height: 1.65; }
+.model-settings-close { width: 30px; height: 30px; border: 0; border-radius: var(--radius-8); background: transparent; color: var(--text-faint); font-size: var(--fs-20); cursor: pointer; }
+.model-settings-close:hover { background: var(--bg-hover); color: var(--text); }
+
+.model-settings-loading { padding: var(--space-24) var(--space-26); color: var(--text-faint); font-size: var(--fs-12); }
+
+.model-settings-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr);
+}
+
+.model-settings-list { display: flex; flex-direction: column; gap: var(--space-6); padding: var(--space-18) var(--space-18); border-right: 1px solid var(--border); background: var(--bg-sunken); }
+.model-settings-list h2 { margin: var(--space-8) 0 var(--space-2); color: var(--text-faint); font-size: var(--fs-10); font-weight: 600; letter-spacing: .08em; }
+.model-settings-list h2:first-child { margin-top: 0; }
+.model-settings-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-9) var(--space-11);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-10);
+  background: var(--bg);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.model-settings-item:hover { border-color: var(--border-strong); }
+.model-settings-item.is-active { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--accent-soft); }
+.model-settings-item.is-preset { border-style: dashed; background: transparent; }
+.model-settings-item strong { font-size: var(--fs-12); font-weight: 600; }
+.model-settings-item small { color: var(--text-faint); font-size: var(--fs-10-5); line-height: 1.5; overflow-wrap: anywhere; }
+
+.model-settings-detail { display: flex; flex-direction: column; min-width: 0; }
+.model-settings-assign,
+.model-settings-form { display: flex; flex-direction: column; gap: var(--space-10); padding: var(--space-18) var(--space-26); }
+.model-settings-assign { border-bottom: 1px solid var(--border); }
+.model-settings-detail h2 { margin: 0; font-size: var(--fs-14); }
+
+.model-settings-detail label { display: flex; flex-direction: column; gap: var(--space-4); }
+.model-settings-detail label > span { color: var(--text-dim); font-size: var(--fs-11); }
+.model-settings-detail input:not([type="checkbox"]),
+.model-settings-detail select {
+  height: 30px;
+  padding: 0 var(--space-9);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--fs-12);
+}
+.model-settings-detail input:focus-visible,
+.model-settings-detail select:focus-visible { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+.model-settings-detail label.model-settings-check { flex-direction: row; align-items: center; gap: var(--space-7); }
+
+.model-settings-note { margin: 0; color: var(--text-faint); font-size: var(--fs-10-5); line-height: 1.55; }
+
+.model-settings-actions { display: flex; flex-wrap: wrap; gap: var(--space-8); }
+.model-settings-primary,
+.model-settings-secondary,
+.model-settings-danger { height: 30px; padding: 0 var(--space-11); border-radius: var(--radius); font-size: var(--fs-11); cursor: pointer; }
+.model-settings-primary { border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); }
+.model-settings-secondary { border: 1px solid var(--border); background: var(--bg); color: var(--text-dim); }
+.model-settings-danger { border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--border)); background: var(--bg); color: var(--danger); }
+.model-settings-primary:hover:not(:disabled) { filter: brightness(1.07); }
+.model-settings-secondary:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text); }
+.model-settings-primary:disabled,
+.model-settings-secondary:disabled,
+.model-settings-danger:disabled { opacity: .5; cursor: default; }
+
+.model-settings-test { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-10) var(--space-11); border: 1px solid var(--border); border-radius: var(--radius-9); background: var(--bg); }
+.model-settings-test.is-ok { border-color: color-mix(in srgb, var(--accent) 30%, var(--border)); background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg)); }
+.model-settings-test.is-failed { border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }
+.model-settings-test strong { font-size: var(--fs-12); }
+.model-settings-test.is-failed strong { color: var(--danger); }
+.model-settings-test span { font-size: var(--fs-11); line-height: 1.5; overflow-wrap: anywhere; }
+.model-settings-test small { color: var(--text-faint); font-size: var(--fs-10-5); }
+
+.model-settings-foot { padding: var(--space-11) var(--space-26); border-top: 1px solid var(--border); background: var(--bg-sunken); color: var(--text-dim); font-size: var(--fs-11); }
+.model-settings-error { color: var(--danger); }
+
+@media (max-width: 760px) {
+  .model-settings-mask { padding: var(--space-10); }
+  .model-settings-body { grid-template-columns: minmax(0, 1fr); }
+  .model-settings-list { border-right: 0; border-bottom: 1px solid var(--border); }
+  .model-settings-head, .model-settings-assign, .model-settings-form, .model-settings-foot { padding-left: var(--space-18); padding-right: var(--space-18); }
+}

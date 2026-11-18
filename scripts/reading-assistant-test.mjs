@@ -96,7 +96,10 @@ const fakeReadingAi = {
 };
 
 const fakeTransport = {
-  readingAiStatus: async () => ({ available: true, provider: "codex", version: "test", detail: "已连接" }),
+  readingAiStatus: async () => (state.unavailable
+    ? { available: false, provider: { kind: "anthropic", label: "我的 Claude", model: "claude-opus-5-5" }, version: null, detail: "钥匙串里没有这个配置的 API key" }
+    : { available: true, provider: { kind: "codex", label: "Codex CLI", model: null }, version: "test", detail: "已连接" }),
+  modelSettingsGet: async () => state.modelView,
   runReadingAi: async (task) => {
     state.runCalls += 1;
     if (state.deferredRun) return state.deferredRun.promise;
@@ -120,6 +123,7 @@ const componentModule = loadTs("src/components/ReadingAssistant.tsx", {
   "../lib/readingAi": fakeReadingAi,
   "../lib/api": { api: fakeTransport },
   "../lib/readingAiTypes": {},
+  "../lib/modelSettings": loadTs("src/lib/modelSettings.ts"),
   "@tauri-apps/plugin-dialog": dialog,
 });
 const ReadingAssistant = componentModule.ReadingAssistant ?? componentModule.default;
@@ -136,6 +140,7 @@ const render = async (launch = { source, mode: "ask" }) => {
       onOpenSource: async (nextSource) => { state.openedSources.push(nextSource); return true; },
       onDraftChange: (dirty) => state.draftEvents.push(dirty),
       onBusyChange: (busy) => state.busyEvents.push(busy),
+      onOpenModelSettings: () => { state.modelSettingsOpened = (state.modelSettingsOpened ?? 0) + 1; },
     }));
     await tick();
   });
@@ -172,6 +177,36 @@ ok("成功后保存分析", state.saveCalls === 1 && state.analyses.length === 1
 await act(async () => { button("出处：一个系统要先把问题定义清楚")?.click(); await tick(); });
 ok("唯一出处计算精确子锚点", state.openedSources.at(-1)?.quote === "一个系统要先把问题定义清楚" && state.openedSources.at(-1)?.end - state.openedSources.at(-1)?.start === "一个系统要先把问题定义清楚".length);
 ok("成功提交后保留原问题但不再标记为未提交", host.querySelector("textarea[aria-label='我的问题']")?.value === "为什么要先定义问题？" && state.draftEvents.at(-1) === false);
+ok("没有 providerInfo 的回答按 Codex 显示，用量写未知", text().includes("由 Codex 回答 · 用量未知"));
+ok("没有模型设置时，发送说明指向 Codex", text().includes("提交给你已登录的 Codex（OpenAI）"));
+
+console.log("\nReading AI model access\n");
+state.modelView = {
+  settings: {
+    version: 1,
+    profiles: [{ id: "ollama", label: "Ollama", kind: "openaiCompatible", baseUrl: "http://127.0.0.1:11434/v1", model: "qwen3", proxy: null, requiresKey: false }],
+    assignments: { reading: "ollama", knowledgeCheck: "codex" },
+  },
+  keys: {},
+};
+// 宿主用 key 换新面板；这里同样卸载重建，让面板重新读取设置。
+await act(async () => { root.unmount(); await tick(); });
+root = createRoot(host);
+await render({ source: { ...source, annotationId: "annotation-reading-local" }, mode: "ask" });
+await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); await tick(); });
+ok("本机模型的发送说明写明不离开这台电脑", text().includes("本机模型「Ollama」（127.0.0.1:11434，不离开这台电脑）"));
+state.modelView = undefined;
+
+state.unavailable = true;
+const runsBeforeUnavailable = state.runCalls;
+await render({ source: { ...source, annotationId: "annotation-reading-unavailable" }, mode: "ask" });
+await fill(host.querySelector("textarea[aria-label='我的问题']"), "没有 key 时会怎样？");
+await act(async () => { button("发送问答")?.click(); await tick(); });
+await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); await tick(); });
+ok("模型不可用时写明是哪个配置，并且不发请求", text().includes("阅读 AI 当前不可用（我的 Claude）") && state.runCalls === runsBeforeUnavailable);
+await act(async () => { button("打开模型设置")?.click(); await tick(); });
+ok("不可用提示可以打开模型设置", state.modelSettingsOpened === 1);
+state.unavailable = false;
 
 await render({ source: { ...source, annotationId: "annotation-reading-check" }, mode: "check", understanding: "我理解为先有方案，再想问题。" });
 await act(async () => { button("检查我的理解")?.click(); await tick(); });

@@ -191,7 +191,7 @@ export function Onboarding({ onOpenSample, onOpenAgentSetup, practice = false }:
         {status && !status.codexCliAvailable && (
           <section className="onboarding-reading-ai-status" aria-label="阅读 AI 连接说明">
             <strong>阅读 AI 尚未就绪</strong>
-            <span>没有找到本机 Codex CLI。安装并登录后，仍需由你主动发起一次检查；此处不会后台调用模型。</span>
+            <span>没有找到本机 Codex CLI。可以安装并登录 Codex，也可以在「设置 → 模型设置」里改用自己的 API key 或本机模型（Ollama、LM Studio）。此处不会后台调用模型。</span>
           </section>
         )}
         {status?.codexCliAvailable && (

@@ -67,6 +67,26 @@ OneOmi 是一个 macOS 应用，用来打开本地文件。它的特别之处在
 
 点击发送选区问答时，旧的「问这段」仍只提交界面展示的摘录和短上下文。点击「检查我的理解」或「整篇理解检查」后，应用才会从当前文章全文及你选中的知识库中检索必要证据，再提交本次检查所需的证据；不会在后台批量上传目录内容。用量缺失时显示未知，不按零计算。隐私和边界见 [1.4 使用说明](docs/knowledge-usage.md)。
 
+### 模型接入（2.0 开发中）
+
+阅读 AI 与知识库检查可以分别指定模型，入口在「设置 → 模型设置」或命令面板里的「模型设置」：
+
+- **Codex CLI**：默认值，使用本机已登录的 Codex，行为与 1.x 相同。
+- **自己的 API key**：Anthropic（`/v1/messages`）或任何 OpenAI 兼容服务（`/chat/completions`）。
+- **本机模型**：Ollama、LM Studio 等本机 OpenAI 兼容服务，不需要 key，数据不离开这台电脑。
+
+边界：
+
+- API key 只保存在系统钥匙串（macOS 钥匙串 / Windows 凭据管理器），不写进 `~/.oneomi/model-settings.json`，界面上也不再显示。
+- AI 请求只发往你在模型设置里填写的服务地址；面板的发送说明会写出这个地址。远程地址必须是 https，http 只允许本机地址。
+- 「测试连接」只在你点击时发出一次很短的固定请求，不包含文档内容；应用不会在后台调用模型。
+- 不同服务返回的结果走同一套出处校验：引用必须是原文摘录的精确子串，否则整条结果被拒绝。
+- 服务端没有报告用量时显示「用量未知」，不按零计算。
+
+### 数据版本与备份
+
+`~/.oneomi/data-version.json` 记录数据格式版本。新版本第一次启动时，如果需要迁移，会先把数据目录顶层的 json/jsonl 文件复制到 `~/.oneomi/backups/pre-v<新>-from-v<旧>-<时间>/`，再执行迁移。数据由更新版本的应用写过时，旧版本不会降级改写。
+
 ## 怎么用
 
 ### 作为文件阅读器
@@ -277,6 +297,15 @@ Windows 版的范围：
 
 Office 阅读需要 LibreOffice。开发时会查找 `ONEOMI_OFFICE_BIN`、系统安装和本机运行时；打包前 `scripts/prepare-office-runtime.mjs` 将本机 LibreOffice.app 复制到应用资源中，保留原许可证，不联网下载安装。暂存缓存以整棵 `.app` 的内容摘要为键，复制后重新摘要校验；可用 `ONEOMI_OFFICE_RUNTIME=/绝对路径/LibreOffice.app` 指定来源。当前 arm64 验收运行时约 414MB；缺少引擎时明确说明并提供重试和外部打开。
 
+### CI
+
+`.github/workflows/ci.yml` 在 push 到 main 和每个 PR 时运行两个 job：
+
+- `test-macos`（macos-15）：`npm test`、`npm run build`、`cargo test --lib`。CI 没有 OCCT 与 embedding 资源，用 `ONEOMI_NO_OCCT=1` 和占位文件跳过相关链接。
+- `test-windows`（windows-latest，MSVC）：同样的前端与 Rust 测试。
+
+手动触发（workflow_dispatch）时可以运行 `package-windows`，产出 NSIS 安装包作为 artifact。macOS dmg 仍在本机用 `npm run tauri:build` 打包。私有仓库的 macOS runner 按 10 倍分钟计费，同一分支的新提交会取消旧的运行。
+
 ### 目录
 
 ```
@@ -305,6 +334,8 @@ src-tauri/src/          Rust 后端
   media.rs              MIME 判定、HEIC 转码
   agent.rs              agent 通道
   codex_runner.rs       本机 Codex CLI 的执行器：请求租约、取消、超时、CodexSession（阅读 AI 与全文检查共用）
+  model.rs              模型接入层：Codex / OpenAI 兼容 / Anthropic，配置文件与钥匙串里的 key
+  migrate.rs            数据版本与启动迁移（迁移前备份，不降级）
   commands.rs           Tauri 命令层
 native/
   cad_bridge.cpp        OpenCASCADE 桥接（C++，边界收在 3 个纯 C 函数）

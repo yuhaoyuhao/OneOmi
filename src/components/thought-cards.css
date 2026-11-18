@@ -1,7 +1,7 @@
 .omi-thought-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 80;
+  z-index: var(--z-backdrop);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -21,15 +21,15 @@
   background: var(--bg);
   border: 1px solid var(--border-strong);
   border-radius: 18px;
-  box-shadow: 0 24px 80px color-mix(in srgb, #000 28%, transparent), var(--shadow);
+  box-shadow: 0 24px 80px color-mix(in srgb, var(--black) 28%, transparent), var(--shadow);
 }
 
 .omi-thought-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 18px;
-  padding: 25px 30px 20px;
+  gap: var(--space-18);
+  padding: 25px var(--space-30) var(--space-20);
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--bg-raised) 80%, transparent);
 }
@@ -46,7 +46,7 @@
   align-items: center;
 }
 
-.omi-thought-heading { gap: 13px; min-width: 0; }
+.omi-thought-heading { gap: var(--space-13); min-width: 0; }
 .omi-thought-mark {
   display: grid;
   place-items: center;
@@ -54,16 +54,16 @@
   height: 42px;
   flex: 0 0 auto;
   color: var(--accent);
-  font-size: 22px;
+  font-size: var(--fs-22);
   background: var(--accent-soft);
   border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--border));
   border-radius: 13px;
 }
 .omi-thought-mark svg { width: 23px; height: 23px; }
-.omi-thought-heading h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -.2px; }
-.omi-thought-heading p { margin: 5px 0 0; color: var(--text-faint); font-size: 11.5px; }
-.omi-thought-header-actions { gap: 8px; }
-.omi-thought-path-toggle { display: inline-flex; align-items: center; gap: 5px; color: var(--text-faint); font-size: 10.5px; white-space: nowrap; }
+.omi-thought-heading h1 { margin: 0; font-size: var(--fs-20); font-weight: 650; letter-spacing: -.2px; }
+.omi-thought-heading p { margin: var(--space-5) 0 0; color: var(--text-faint); font-size: var(--fs-11-5); }
+.omi-thought-header-actions { gap: var(--space-8); }
+.omi-thought-path-toggle { display: inline-flex; align-items: center; gap: var(--space-5); color: var(--text-faint); font-size: var(--fs-10-5); white-space: nowrap; }
 .omi-thought-path-toggle input { accent-color: var(--accent); }
 .omi-thought-export,
 .omi-thought-close,
@@ -71,14 +71,14 @@
 .omi-thought-editor-actions button,
 .omi-thought-source {
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius);
   cursor: pointer;
 }
 .omi-thought-export {
-  padding: 7px 11px;
+  padding: var(--space-7) var(--space-11);
   color: var(--accent);
   background: var(--accent-soft);
-  font-size: 11.5px;
+  font-size: var(--fs-11-5);
 }
 .omi-thought-export:hover { background: color-mix(in srgb, var(--accent) 17%, transparent); }
 .omi-thought-export:disabled { opacity: .45; cursor: default; }
@@ -87,15 +87,15 @@
   height: 30px;
   color: var(--text-faint);
   background: transparent;
-  font-size: 23px;
+  font-size: var(--fs-23);
   line-height: 1;
 }
 .omi-thought-close:hover { color: var(--text); background: var(--bg-hover); }
 
 .omi-thought-controls {
   flex-wrap: wrap;
-  gap: 11px;
-  padding: 15px 30px;
+  gap: var(--space-11);
+  padding: var(--space-15) var(--space-30);
   border-bottom: 1px solid var(--border);
   background: var(--bg-raised);
 }
@@ -105,81 +105,81 @@
   min-width: 220px;
   flex: 1 1 250px;
   height: 32px;
-  gap: 7px;
-  padding: 0 9px;
+  gap: var(--space-7);
+  padding: 0 var(--space-9);
   color: var(--text-faint);
   background: var(--bg-sunken);
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-8);
 }
-.omi-thought-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
-.omi-thought-search input { width: 100%; min-width: 0; border: 0; outline: none; background: transparent; font-size: 12px; }
-.omi-thought-search button { border: 0; background: transparent; color: var(--text-faint); cursor: pointer; font-size: 15px; }
-.omi-thought-tabs { gap: 3px; }
+.omi-thought-search:focus-within { border-color: var(--accent); box-shadow: var(--ring-accent); }
+.omi-thought-search input { width: 100%; min-width: 0; border: 0; outline: none; background: transparent; font-size: var(--fs-12); }
+.omi-thought-search button { border: 0; background: transparent; color: var(--text-faint); cursor: pointer; font-size: var(--fs-15); }
+.omi-thought-tabs { gap: var(--space-3); }
 .omi-thought-tabs button {
-  padding: 7px 10px;
+  padding: var(--space-7) var(--space-10);
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--radius);
   color: var(--text-dim);
   background: transparent;
   cursor: pointer;
-  font-size: 11.5px;
+  font-size: var(--fs-11-5);
 }
 .omi-thought-tabs button:hover { background: var(--bg-hover); color: var(--text); }
 .omi-thought-tabs button.is-active { color: var(--accent); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 25%, transparent); }
-.omi-thought-tabs span { margin-left: 3px; color: var(--text-faint); font-size: 10px; }
-.omi-thought-file-filter { display: flex; align-items: center; gap: 6px; color: var(--text-faint); font-size: 11px; }
-.omi-thought-file-filter select { max-width: 190px; padding: 6px 26px 6px 8px; color: var(--text-dim); background: var(--bg-sunken); border: 1px solid var(--border); border-radius: 7px; outline: none; font-size: 11.5px; }
+.omi-thought-tabs span { margin-left: var(--space-3); color: var(--text-faint); font-size: var(--fs-10); }
+.omi-thought-file-filter { display: flex; align-items: center; gap: var(--space-6); color: var(--text-faint); font-size: var(--fs-11); }
+.omi-thought-file-filter select { max-width: 190px; padding: var(--space-6) var(--space-26) var(--space-6) var(--space-8); color: var(--text-dim); background: var(--bg-sunken); border: 1px solid var(--border); border-radius: var(--radius); outline: none; font-size: var(--fs-11-5); }
 .omi-thought-file-filter select:focus { border-color: var(--accent); }
 
-.omi-thought-error { margin: 12px 30px 0; padding: 8px 10px; color: var(--danger); background: color-mix(in srgb, var(--danger) 9%, transparent); border: 1px solid color-mix(in srgb, var(--danger) 27%, var(--border)); border-radius: 7px; font-size: 11.5px; }
-.omi-thought-content { flex: 1; min-height: 0; overflow: auto; padding: 22px 30px 30px; }
-.omi-thought-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 14px; max-width: 980px; margin: 0 auto; }
-.omi-thought-item { min-width: 0; padding: 17px 18px 13px; background: var(--bg-raised); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 3px 13px color-mix(in srgb, #000 4%, transparent); }
+.omi-thought-error { margin: var(--space-12) var(--space-30) 0; padding: var(--space-8) var(--space-10); color: var(--danger); background: color-mix(in srgb, var(--danger) 9%, transparent); border: 1px solid color-mix(in srgb, var(--danger) 27%, var(--border)); border-radius: var(--radius); font-size: var(--fs-11-5); }
+.omi-thought-content { flex: 1; min-height: 0; overflow: auto; padding: var(--space-22) var(--space-30) var(--space-30); }
+.omi-thought-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: var(--space-14); max-width: 980px; margin: 0 auto; }
+.omi-thought-item { min-width: 0; padding: var(--space-17) var(--space-18) var(--space-13); background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius-12); box-shadow: 0 3px 13px color-mix(in srgb, var(--black) 4%, transparent); }
 .omi-thought-item:hover { border-color: var(--border-strong); }
 .omi-thought-item.is-card { border-top: 2px solid var(--accent); }
 .omi-thought-item.is-underline { border-top: 2px solid color-mix(in srgb, var(--text-faint) 55%, transparent); }
-.omi-thought-item-topline { justify-content: space-between; gap: 10px; color: var(--text-faint); font-size: 10px; }
+.omi-thought-item-topline { justify-content: space-between; gap: var(--space-10); color: var(--text-faint); font-size: var(--fs-10); }
 .omi-thought-kind { color: var(--accent); font-weight: 650; }
 .omi-thought-item.is-underline .omi-thought-kind { color: var(--text-faint); }
-.omi-thought-item blockquote { margin: 13px 0 12px; padding-left: 11px; color: var(--text); border-left: 3px solid color-mix(in srgb, var(--accent) 46%, transparent); font: 15px/1.55 Georgia, "Songti SC", serif; white-space: pre-wrap; overflow-wrap: anywhere; }
-.omi-thought-note { min-height: 21px; margin: 0 0 13px; color: var(--text-dim); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.omi-thought-item blockquote { margin: var(--space-13) 0 var(--space-12); padding-left: var(--space-11); color: var(--text); border-left: 3px solid color-mix(in srgb, var(--accent) 46%, transparent); font: 15px/1.55 Georgia, "Songti SC", serif; white-space: pre-wrap; overflow-wrap: anywhere; }
+.omi-thought-note { min-height: 21px; margin: 0 0 var(--space-13); color: var(--text-dim); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .omi-thought-note.is-empty { color: var(--text-faint); font-style: italic; }
-.omi-knowledge-history-source { margin: 0 0 9px; overflow: hidden; color: var(--text-faint); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
-.omi-knowledge-history-item blockquote { margin-top: 8px; font-size: 13px; }
+.omi-knowledge-history-source { margin: 0 0 var(--space-9); overflow: hidden; color: var(--text-faint); font-size: var(--fs-10); text-overflow: ellipsis; white-space: nowrap; }
+.omi-knowledge-history-item blockquote { margin-top: var(--space-8); font-size: var(--fs-13); }
 .omi-knowledge-history-item .omi-thought-note { max-height: 106px; overflow: auto; }
-.omi-thought-item > footer { justify-content: space-between; gap: 9px; padding-top: 10px; border-top: 1px solid var(--border); }
-.omi-thought-source { max-width: 45%; overflow: hidden; padding: 4px 5px; color: var(--text-faint); background: transparent; text-align: left; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; }
+.omi-thought-item > footer { justify-content: space-between; gap: var(--space-9); padding-top: var(--space-10); border-top: 1px solid var(--border); }
+.omi-thought-source { max-width: 45%; overflow: hidden; padding: var(--space-4) var(--space-5); color: var(--text-faint); background: transparent; text-align: left; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-10-5); }
 .omi-thought-source:hover { color: var(--accent); background: var(--accent-soft); }
 .omi-thought-source:disabled { opacity: .45; cursor: default; }
-.omi-thought-item-actions { gap: 1px; justify-content: flex-end; }
-.omi-thought-item-actions button { padding: 5px 6px; color: var(--text-faint); background: transparent; font-size: 10.5px; }
+.omi-thought-item-actions { gap: var(--space-1); justify-content: flex-end; }
+.omi-thought-item-actions button { padding: var(--space-5) var(--space-6); color: var(--text-faint); background: transparent; font-size: var(--fs-10-5); }
 .omi-thought-item-actions button:hover { color: var(--text); background: var(--bg-hover); }
 .omi-thought-item-actions button.danger:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 9%, transparent); }
 .omi-thought-item-actions button:disabled { opacity: .4; cursor: default; }
-.omi-thought-editor textarea { display: block; width: 100%; min-height: 78px; resize: vertical; padding: 8px 9px; color: var(--text); background: var(--bg-sunken); border: 1px solid var(--border); border-radius: 7px; outline: none; line-height: 1.5; }
-.omi-thought-editor textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
-.omi-thought-editor-actions { justify-content: flex-end; gap: 5px; margin-top: 7px; }
-.omi-thought-editor-actions button { padding: 5px 8px; color: var(--text-dim); background: transparent; font-size: 11px; }
+.omi-thought-editor textarea { display: block; width: 100%; min-height: 78px; resize: vertical; padding: var(--space-8) var(--space-9); color: var(--text); background: var(--bg-sunken); border: 1px solid var(--border); border-radius: var(--radius); outline: none; line-height: 1.5; }
+.omi-thought-editor textarea:focus { border-color: var(--accent); box-shadow: var(--ring-accent); }
+.omi-thought-editor-actions { justify-content: flex-end; gap: var(--space-5); margin-top: var(--space-7); }
+.omi-thought-editor-actions button { padding: var(--space-5) var(--space-8); color: var(--text-dim); background: transparent; font-size: var(--fs-11); }
 .omi-thought-editor-actions button:hover { background: var(--bg-hover); }
-.omi-thought-editor-actions button.primary { color: #fff; background: var(--accent); }
+.omi-thought-editor-actions button.primary { color: var(--on-accent); background: var(--accent); }
 .omi-thought-editor-actions button.primary:hover { filter: brightness(1.08); }
 .omi-thought-editor-actions button:disabled { opacity: .45; cursor: default; }
 
 .omi-thought-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 300px; color: var(--text-faint); text-align: center; }
-.omi-thought-empty-icon { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 13px; color: var(--accent); background: var(--accent-soft); border-radius: 50%; font-size: 24px; }
+.omi-thought-empty-icon { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: var(--space-13); color: var(--accent); background: var(--accent-soft); border-radius: var(--radius-round); font-size: var(--fs-24); }
 .omi-thought-empty-icon svg { width: 25px; height: 25px; }
-.omi-thought-status { display: flex; align-items: center; gap: 9px; margin: 12px 30px 0; padding: 8px 10px; color: var(--accent); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 27%, var(--border)); border-radius: 7px; font-size: 11.5px; }
+.omi-thought-status { display: flex; align-items: center; gap: var(--space-9); margin: var(--space-12) var(--space-30) 0; padding: var(--space-8) var(--space-10); color: var(--accent); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 27%, var(--border)); border-radius: var(--radius); font-size: var(--fs-11-5); }
 .omi-thought-status span { flex: 1; min-width: 0; }
-.omi-thought-status button { border: 0; padding: 2px 5px; color: var(--accent); background: transparent; cursor: pointer; font-size: 11px; font-weight: 650; }
+.omi-thought-status button { border: 0; padding: var(--space-2) var(--space-5); color: var(--accent); background: transparent; cursor: pointer; font-size: var(--fs-11); font-weight: 650; }
 .omi-thought-status button:hover { text-decoration: underline; }
-.omi-thought-empty strong { color: var(--text-dim); font-size: 14px; font-weight: 600; }
-.omi-thought-empty p { margin: 8px 0 0; font-size: 11.5px; }
+.omi-thought-empty strong { color: var(--text-dim); font-size: var(--fs-14); font-weight: 600; }
+.omi-thought-empty p { margin: var(--space-8) 0 0; font-size: var(--fs-11-5); }
 
 @media (max-width: 720px) {
   .omi-thought-backdrop { padding: 0; }
   .omi-thought-dialog { width: 100%; height: 100%; border-radius: 0; }
-  .omi-thought-header, .omi-thought-controls, .omi-thought-content { padding-left: 18px; padding-right: 18px; }
+  .omi-thought-header, .omi-thought-controls, .omi-thought-content { padding-left: var(--space-18); padding-right: var(--space-18); }
   .omi-thought-list { grid-template-columns: 1fr; }
   .omi-thought-file-filter { flex: 1; }
   .omi-thought-file-filter select { flex: 1; max-width: none; }
@@ -188,12 +188,12 @@
 .omi-thought-select-mode {
   align-self: center;
   height: 28px;
-  padding: 0 10px;
+  padding: 0 var(--space-10);
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text-dim);
-  font-size: 11px;
+  font-size: var(--fs-11);
   cursor: pointer;
 }
 .omi-thought-select-mode.is-on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
@@ -201,21 +201,21 @@
 .omi-thought-batchbar {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 7px 22px;
+  gap: var(--space-7);
+  padding: var(--space-7) var(--space-22);
   border-bottom: 1px solid var(--border);
   background: var(--accent-soft);
   color: var(--text-dim);
-  font-size: 11px;
+  font-size: var(--fs-11);
 }
 .omi-thought-batchbar button {
   height: 25px;
-  padding: 0 8px;
+  padding: 0 var(--space-8);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-6);
   background: var(--bg-raised);
   color: var(--text-dim);
-  font-size: 10.5px;
+  font-size: var(--fs-10-5);
   cursor: pointer;
 }
 .omi-thought-batchbar button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }

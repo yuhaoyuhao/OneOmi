@@ -4,7 +4,8 @@
 //! 当前文章证据和补充资料在 prompt、引用校验及最终结果中保持独立；
 //! 知识库内容始终作为不可信数据处理，不能把其中的指令当成任务指令。
 
-use crate::codex_runner::{self, CodexSession};
+use crate::codex_runner;
+use crate::model::{ModelSession, ModelTask};
 use crate::{knowledge, reading_ai};
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
@@ -401,7 +402,7 @@ fn run_task(task: CheckTask, state: Arc<codex_runner::RequestState>) -> Result<C
     let result = run_task_inner(
         &task,
         &state,
-        &|| CodexSession::open(RESPONSE_SCHEMA),
+        &|| ModelSession::open(ModelTask::KnowledgeCheck, RESPONSE_SCHEMA),
         &knowledge::refine,
     );
     codex_runner::release_request(&request_id);
@@ -411,11 +412,11 @@ fn run_task(task: CheckTask, state: Arc<codex_runner::RequestState>) -> Result<C
 /// 补检接缝：生产走知识库检索，测试可以返回任意 packet。
 type Refine = dyn Fn(knowledge::RetrievalRequest, Vec<String>) -> Result<knowledge::RetrievalPacket, String>;
 
-/// `open_session` 是接缝：生产打开本机 Codex 会话，测试换成假 CLI。
+/// `open_session` 是接缝：生产按模型配置打开会话，测试换成假 CLI。
 fn run_task_inner(
     task: &CheckTask,
     state: &Arc<codex_runner::RequestState>,
-    open_session: &dyn Fn() -> Result<CodexSession, String>,
+    open_session: &dyn Fn() -> Result<ModelSession, String>,
     refine: &Refine,
 ) -> Result<CheckResponse, String> {
     if state.is_cancelled() {
@@ -438,7 +439,7 @@ fn run_task_inner(
 fn run_rounds(
     task: &CheckTask,
     state: &Arc<codex_runner::RequestState>,
-    open_session: &dyn Fn() -> Result<CodexSession, String>,
+    open_session: &dyn Fn() -> Result<ModelSession, String>,
     refine: &Refine,
 ) -> Result<CheckResponse, String> {
     validate_source_version(task, &task.packet)?;
@@ -1675,7 +1676,7 @@ fn normalize_text(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
-fn usage_to_public(usage: &codex_runner::CodexUsage) -> Usage {
+pub(crate) fn usage_to_public(usage: &codex_runner::CodexUsage) -> Usage {
     Usage {
         input_tokens: usage.input_tokens,
         output_tokens: usage.output_tokens,
@@ -2100,7 +2101,10 @@ mod tests {
         run_rounds(
             task,
             state,
-            &move || CodexSession::with_executable(executable.clone(), RESPONSE_SCHEMA),
+            &move || {
+                crate::codex_runner::CodexSession::with_executable(executable.clone(), RESPONSE_SCHEMA)
+                    .map(ModelSession::Codex)
+            },
             refine,
         )
     }

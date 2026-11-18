@@ -25,6 +25,7 @@ import { Onboarding } from "./components/Onboarding";
 import { PageNavigation } from "./components/PageNavigation";
 import { CommandPalette } from "./components/CommandPalette";
 import { AgentSetupWizard } from "./components/AgentSetupWizard";
+import { ModelSettingsPanel } from "./components/ModelSettingsPanel";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { AiActionsMenu } from "./components/AiActionsMenu";
 import { sourceFromAnnotation } from "./lib/readingAi";
@@ -125,6 +126,7 @@ export default function App() {
   const [showKnowledge, setShowKnowledge] = useState(false);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showAgentSetup, setShowAgentSetup] = useState(false);
+  const [showModelSettings, setShowModelSettings] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [aiMenuOpen, setAiMenuOpen] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
@@ -1236,6 +1238,7 @@ export default function App() {
           onClose={closeSettings}
           onVersions={() => { setVerFor("sidebar.json"); setShowSettings(false); }}
           onAgentSetup={() => { setShowSettings(false); setShowAgentSetup(true); }}
+          onModelSettings={() => { setShowSettings(false); setShowModelSettings(true); }}
           onShortcuts={() => { setShowSettings(false); setShowShortcuts(true); }}
           onKnowledge={() => { setShowSettings(false); openKnowledge(); }}
           onNotes={() => { setShowSettings(false); openCards(); }}
@@ -1414,7 +1417,7 @@ export default function App() {
           />
         {readingAi && (readingAi.launch.mode === "check"
           ? <KnowledgeCheckPanel key={readingAi.key} launch={readingAi.launch} onClose={() => setReadingAi(null)} onOpenSource={openReadingSource} onDraftChange={onReadingDraftChange} onBusyChange={onReadingBusyChange} />
-          : <ReadingAssistant key={readingAi.key} launch={readingAi.launch} onClose={() => setReadingAi(null)} onOpenSource={openReadingSource} onDraftChange={onReadingDraftChange} onBusyChange={onReadingBusyChange} onCheckRequested={launchReadingAi} />)}
+          : <ReadingAssistant key={readingAi.key} launch={readingAi.launch} onClose={() => setReadingAi(null)} onOpenSource={openReadingSource} onDraftChange={onReadingDraftChange} onBusyChange={onReadingBusyChange} onCheckRequested={launchReadingAi} onOpenModelSettings={() => setShowModelSettings(true)} />)}
         <AiActionsMenu
           open={aiMenuOpen && !readingAi}
           agentOnline={agentOnline}
@@ -1464,12 +1467,14 @@ export default function App() {
         onOpenFolder={() => void openFolder()}
         onOpenSettings={() => setShowSettings(true)}
         onOpenAgentSetup={() => setShowAgentSetup(true)}
+        onOpenModelSettings={() => setShowModelSettings(true)}
         onShowShortcuts={() => setShowShortcuts(true)}
         onToggleSidebar={() => setShowSidebar(value => !value)}
         onToggleFocus={toggleFocusMode}
       />
 
       {showAgentSetup && <AgentSetupWizard onClose={() => setShowAgentSetup(false)} onConnected={() => setAgentOnline(true)} />}
+      {showModelSettings && <ModelSettingsPanel onClose={() => setShowModelSettings(false)} />}
       {showShortcuts && <ShortcutsDialog onClose={() => setShowShortcuts(false)} />}
 
       {verFor && (

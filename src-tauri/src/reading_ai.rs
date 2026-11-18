@@ -11,9 +11,9 @@
 //! 的请求，前端通过 Tauri command 直接调用，结果不会写入用户文件。
 
 use crate::codex_runner::{
-    self, probe_codex, release_request, reserve_request, validate_request_id, CodexSession,
-    RequestState,
+    self, release_request, reserve_request, validate_request_id, RequestState,
 };
+use crate::model::{ModelSession, ModelStatus, ModelTask, ProviderInfo};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
@@ -155,17 +155,12 @@ pub struct ReadingAiResult {
 #[serde(rename_all = "camelCase")]
 pub struct ReadingAiResponse {
     pub request_id: String,
+    /// 与 1.x 兼容的来源名：`codex`、`openaiCompatible` 或 `anthropic`。
     pub provider: String,
+    pub provider_info: ProviderInfo,
+    /// 服务端报告的用量；没有报告时为 null，前端显示「未知」，不按零计算。
+    pub usage: Option<crate::knowledge_ai::Usage>,
     pub result: ReadingAiResult,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ReadingAiStatus {
-    pub available: bool,
-    pub provider: String,
-    pub version: Option<String>,
-    pub detail: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -173,39 +168,26 @@ pub struct ReadingAiCancellation {
     pub cancelled: bool,
 }
 
-
-fn reading_ai_status_inner() -> ReadingAiStatus {
-    match probe_codex() {
-        Some(probe) => ReadingAiStatus {
-            available: true,
-            provider: "codex".into(),
-            version: Some(probe.version),
-            detail: "已找到本机 Codex CLI；此检查只验证版本可执行，不验证登录状态。".into(),
-        },
-        None => ReadingAiStatus {
-            available: false,
-            provider: "codex".into(),
-            version: None,
-            detail: "未找到可执行的本机 Codex CLI。".into(),
-        },
-    }
-}
-
-/// 前端状态栏使用：可用只代表版本命令成功，不能借此声称已登录。
-/// 版本探测在 blocking pool 中执行，避免 PATH 中多个候选各等待 5 秒时卡 UI。
+/// 前端状态栏使用：Codex「可用」只代表版本命令成功，不代表已登录；
+/// API 与本地模型「可用」只代表配置完整，不代表连接可用。
+/// 探测在 blocking pool 中执行，避免 PATH 中多个候选各等待 5 秒时卡 UI。
 #[tauri::command]
-pub async fn reading_ai_status() -> ReadingAiStatus {
-    tauri::async_runtime::spawn_blocking(reading_ai_status_inner)
+pub async fn reading_ai_status() -> ModelStatus {
+    tauri::async_runtime::spawn_blocking(|| crate::model::task_status(ModelTask::Reading))
         .await
-        .unwrap_or_else(|_| ReadingAiStatus {
+        .unwrap_or_else(|_| ModelStatus {
             available: false,
-            provider: "codex".into(),
+            provider: ProviderInfo {
+                kind: "codex".into(),
+                label: "Codex CLI".into(),
+                model: None,
+            },
             version: None,
-            detail: "Codex CLI 状态探测线程异常。".into(),
+            detail: "模型状态探测线程异常。".into(),
         })
 }
 
-/// 后台运行 Codex，避免阻塞 Tauri UI 线程。
+/// 后台运行模型请求，避免阻塞 Tauri UI 线程。
 #[tauri::command]
 pub async fn run_reading_ai(task: ReadingAiTask) -> Result<ReadingAiResponse, String> {
     validate_task(&task)?;
@@ -304,25 +286,36 @@ fn validate_limit(label: &str, value: &str, max_chars: usize) -> Result<(), Stri
 
 fn run_task(task: ReadingAiTask, state: Arc<RequestState>) -> Result<ReadingAiResponse, String> {
     let request_id = task.request_id().to_owned();
-    let result = run_task_inner(&task, &state);
+    let result = run_task_inner(&task, &state, &|| ModelSession::open(ModelTask::Reading, RESPONSE_SCHEMA));
     release_request(&request_id);
-    result.map(|result| ReadingAiResponse {
+    result.map(|(result, provider_info, usage)| ReadingAiResponse {
         request_id,
-        provider: "codex".into(),
+        provider: provider_info.kind.clone(),
+        provider_info,
+        usage,
         result,
     })
 }
 
-fn run_task_inner(task: &ReadingAiTask, state: &Arc<RequestState>) -> Result<ReadingAiResult, String> {
+type ReadingOutcome = (ReadingAiResult, ProviderInfo, Option<crate::knowledge_ai::Usage>);
+
+/// `open_session` 是接缝：生产按模型配置打开会话，测试换成假 CLI 或本地假服务。
+fn run_task_inner(
+    task: &ReadingAiTask,
+    state: &Arc<RequestState>,
+    open_session: &dyn Fn() -> Result<ModelSession, String>,
+) -> Result<ReadingOutcome, String> {
     if state.is_cancelled() {
         return Err("阅读分析已取消".into());
     }
-    let session = CodexSession::open(RESPONSE_SCHEMA)?;
-    let raw = session.run(&build_prompt(task), state)?.answer;
-    let result: ReadingAiResult = serde_json::from_str(&raw)
-        .map_err(|_| "Codex 返回的阅读分析格式无效".to_string())?;
+    let session = open_session()?;
+    let provider = session.provider();
+    let execution = session.run(&build_prompt(task), state)?;
+    let result: ReadingAiResult = serde_json::from_str(&execution.answer)
+        .map_err(|_| format!("{} 返回的阅读分析格式无效", provider.label))?;
     validate_result(&result, task.source(), matches!(task, ReadingAiTask::Ask { .. }))?;
-    Ok(result)
+    let usage = execution.usage.as_ref().map(crate::knowledge_ai::usage_to_public);
+    Ok((result, provider, usage))
 }
 
 fn build_prompt(task: &ReadingAiTask) -> String {
@@ -378,7 +371,7 @@ fn validate_result(
     is_ask: bool,
 ) -> Result<(), String> {
     if result.answer.trim().is_empty() {
-        return Err("Codex 返回了空的阅读分析".into());
+        return Err("模型返回了空的阅读分析".into());
     }
     validate_result_text("回答", &result.answer)?;
     if result.claims.len() > MAX_RESULT_ITEMS
@@ -463,7 +456,103 @@ mod tests {
     use super::*;
     use crate::codex_runner::test_support::fake_state;
     #[cfg(unix)]
-    use crate::codex_runner::test_support::fake_cli_answering;
+    use crate::codex_runner::{test_support::fake_cli_answering, CodexSession};
+    use crate::model::{test_support::serve_once, HttpSession, ModelProfile, ProfileKind};
+
+    /// 换成 OpenAI 兼容的本地假服务后，阅读问答走同一套出处校验。
+    #[test]
+    fn http_model_answer_passes_the_same_evidence_validation() {
+        let (base, server) = serve_once(
+            200,
+            r##"{"choices":[{"message":{"content":"{\"answer\":\"理解完成\",\"claims\":[{\"kind\":\"source\",\"text\":\"结论\",\"evidence\":[\"选中内容\"]}],\"checks\":[],\"questions\":[],\"limitations\":[]}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":8}}"##,
+        );
+        let profile = ModelProfile {
+            id: "local".into(),
+            label: "本机模型".into(),
+            kind: ProfileKind::OpenaiCompatible,
+            base_url: format!("{base}/v1"),
+            model: "qwen".into(),
+            proxy: None,
+            requires_key: false,
+        };
+        let task = ask("http-reading", "选中内容");
+        let (result, provider, usage) = run_task_inner(&task, &fake_state(), &|| {
+            HttpSession::new(profile.clone(), None, RESPONSE_SCHEMA).map(ModelSession::Http)
+        })
+        .unwrap();
+        assert_eq!(result.answer, "理解完成");
+        assert_eq!(provider.kind, "openaiCompatible");
+        assert_eq!(usage.unwrap().total_tokens, 28);
+        let (_, body) = server.join().unwrap();
+        // 请求里只有文件名，没有完整路径。
+        assert!(body.contains("read.md"));
+        assert!(!body.contains("/private/user/notes"));
+    }
+
+    /// 真实服务实测，默认不运行。key 只从环境变量读，不进代码与日志：
+    /// `ONEOMI_LIVE_KEY=… ONEOMI_LIVE_BASE=https://…/v1 ONEOMI_LIVE_MODEL=… \
+    ///  [ONEOMI_LIVE_KIND=anthropic] cargo test --lib live_ -- --ignored --nocapture`
+    #[test]
+    #[ignore = "会调用真实模型服务并计费"]
+    fn live_reading_question_against_real_provider() {
+        let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("缺少环境变量 {name}"));
+        let profile = ModelProfile {
+            id: "live".into(),
+            label: "实测".into(),
+            kind: match std::env::var("ONEOMI_LIVE_KIND").as_deref() {
+                Ok("anthropic") => ProfileKind::Anthropic,
+                _ => ProfileKind::OpenaiCompatible,
+            },
+            base_url: var("ONEOMI_LIVE_BASE"),
+            model: var("ONEOMI_LIVE_MODEL"),
+            proxy: std::env::var("ONEOMI_LIVE_PROXY").ok(),
+            requires_key: true,
+        };
+        let key = Some(var("ONEOMI_LIVE_KEY"));
+        let quote = "一个系统要先把问题定义清楚，再选择解决方案。";
+        let task = ReadingAiTask::Ask {
+            request_id: "live-reading".into(),
+            source: source(quote),
+            question: "这句话的关键意思是什么？".into(),
+        };
+        let started = std::time::Instant::now();
+        let outcome = run_task_inner(&task, &fake_state(), &|| {
+            HttpSession::new(profile.clone(), key.clone(), RESPONSE_SCHEMA).map(ModelSession::Http)
+        });
+        println!("耗时 {} ms", started.elapsed().as_millis());
+        let (result, provider, usage) = outcome.unwrap_or_else(|error| panic!("实测失败：{error}"));
+        println!("provider = {} / {:?}", provider.kind, provider.model);
+        println!("usage = {usage:?}");
+        println!("answer = {}", result.answer);
+        for claim in &result.claims {
+            println!("claim[{:?}] {} ← {:?}", claim.kind, claim.text, claim.evidence);
+        }
+        assert!(!result.answer.trim().is_empty());
+    }
+
+    #[test]
+    fn http_model_bad_citation_is_rejected() {
+        let (base, server) = serve_once(
+            200,
+            r##"{"choices":[{"message":{"content":"{\"answer\":\"回答\",\"claims\":[{\"kind\":\"source\",\"text\":\"结论\",\"evidence\":[\"没有提交\"]}],\"checks\":[],\"questions\":[],\"limitations\":[]}"}}]}"##,
+        );
+        let profile = ModelProfile {
+            id: "local".into(),
+            label: "本机模型".into(),
+            kind: ProfileKind::OpenaiCompatible,
+            base_url: base,
+            model: "qwen".into(),
+            proxy: None,
+            requires_key: false,
+        };
+        let task = ask("http-bad-citation", "选中内容");
+        let error = run_task_inner(&task, &fake_state(), &|| {
+            HttpSession::new(profile.clone(), None, RESPONSE_SCHEMA).map(ModelSession::Http)
+        })
+        .unwrap_err();
+        assert!(error.contains("evidence"), "{error}");
+        server.join().unwrap();
+    }
 
     fn source(quote: &str) -> ReadingSource {
         ReadingSource {

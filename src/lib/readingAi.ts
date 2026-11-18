@@ -5,8 +5,11 @@ import {
   type Annotation,
 } from "./annotations";
 import type {
+  ReadingAiProviderInfo,
+  ReadingAiProviderKind,
   ReadingAiResponse,
   ReadingAiTask,
+  ReadingAiUsage,
   ReadingAnalysis,
   ReadingClaim,
   ReadingSource,
@@ -167,6 +170,45 @@ function assertEvidenceReferences(source: ReadingSource, evidence: string[], lab
   });
 }
 
+const PROVIDER_KINDS: readonly ReadingAiProviderKind[] = ["codex", "openaiCompatible", "anthropic"];
+
+function isProviderKind(value: unknown): value is ReadingAiProviderKind {
+  return typeof value === "string" && (PROVIDER_KINDS as readonly string[]).includes(value);
+}
+
+function parseProviderInfo(value: unknown, kind: ReadingAiProviderKind): ReadingAiProviderInfo | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw new ReadingAiStorageError("response.providerInfo 必须是对象");
+  if (value.kind !== kind) throw new ReadingAiStorageError("response.providerInfo.kind 与 provider 不一致");
+  assertNonEmptyString(value.label, "response.providerInfo.label");
+  if (value.model !== null && typeof value.model !== "string") {
+    throw new ReadingAiStorageError("response.providerInfo.model 必须是字符串或 null");
+  }
+  return { kind, label: value.label, model: value.model };
+}
+
+function usageCount(value: unknown, label: string): number {
+  if (!isFiniteInteger(value) || value < 0) throw new ReadingAiStorageError(`${label} 必须是非负整数`);
+  return value;
+}
+
+function optionalUsageCount(value: unknown, label: string): number | null {
+  return value === null || value === undefined ? null : usageCount(value, label);
+}
+
+function parseUsage(value: unknown): ReadingAiUsage | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!isRecord(value)) throw new ReadingAiStorageError("response.usage 必须是对象");
+  return {
+    inputTokens: usageCount(value.inputTokens, "response.usage.inputTokens"),
+    outputTokens: usageCount(value.outputTokens, "response.usage.outputTokens"),
+    cachedInputTokens: usageCount(value.cachedInputTokens, "response.usage.cachedInputTokens"),
+    cacheWriteInputTokens: optionalUsageCount(value.cacheWriteInputTokens, "response.usage.cacheWriteInputTokens"),
+    reasoningOutputTokens: optionalUsageCount(value.reasoningOutputTokens, "response.usage.reasoningOutputTokens"),
+    totalTokens: usageCount(value.totalTokens, "response.usage.totalTokens"),
+  };
+}
+
 /**
  * Validate a model response before it enters local history.
  *
@@ -180,7 +222,10 @@ export function validateResponse(task: ReadingAiTask, response: unknown): Readin
   if (response.requestId !== task.requestId) {
     throw new ReadingAiStorageError("阅读 AI 响应 requestId 与任务不一致");
   }
-  if (response.provider !== "codex") throw new ReadingAiStorageError("阅读 AI 响应 provider 无效");
+  if (!isProviderKind(response.provider)) throw new ReadingAiStorageError("阅读 AI 响应 provider 无效");
+  const provider = response.provider;
+  const providerInfo = parseProviderInfo(response.providerInfo, provider);
+  const usage = parseUsage(response.usage);
   if (!isRecord(response.result)) throw new ReadingAiStorageError("阅读 AI 响应 result 必须是对象");
   const result = response.result;
   assertString(result.answer, "response.result.answer");
@@ -208,7 +253,9 @@ export function validateResponse(task: ReadingAiTask, response: unknown): Readin
   });
   return {
     requestId: response.requestId,
-    provider: "codex",
+    provider,
+    ...(providerInfo === undefined ? {} : { providerInfo }),
+    ...(usage === undefined ? {} : { usage }),
     result: {
       answer: result.answer,
       claims: result.claims.map((claim) => ({
@@ -298,7 +345,9 @@ function cloneAnalysis(analysis: ReadingAnalysis): ReadingAnalysis {
       : { ...analysis.task, source: cloneReadingSource(analysis.task.source) },
     response: {
       requestId: analysis.response.requestId,
-      provider: "codex",
+      provider: analysis.response.provider,
+      ...(analysis.response.providerInfo === undefined ? {} : { providerInfo: { ...analysis.response.providerInfo } }),
+      ...(analysis.response.usage === undefined ? {} : { usage: { ...analysis.response.usage } }),
       result: {
         answer: analysis.response.result.answer,
         claims: analysis.response.result.claims.map((claim) => ({ ...claim, evidence: [...claim.evidence] })),

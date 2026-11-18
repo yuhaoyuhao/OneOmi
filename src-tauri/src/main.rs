@@ -22,7 +22,11 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            // 数据目录：建出来，并清掉陈旧的控制锁
+            // 数据目录：先按版本迁移（迁移前自动备份），再清掉陈旧的控制锁
+            let migration = oneomi_lib::migrate::run_startup();
+            if let Some(error) = &migration.error {
+                eprintln!("OneOmi 数据迁移未完成：{error}");
+            }
             let _ = oneomi_lib::cleanup_stale_locks();
             let _ = oneomi_lib::menu::build_menu(app.handle(), false);
             let _ = app;
@@ -100,6 +104,11 @@ fn main() {
             oneomi_lib::reading_ai::reading_ai_status,
             oneomi_lib::reading_ai::run_reading_ai,
             oneomi_lib::reading_ai::cancel_reading_ai,
+            oneomi_lib::model::model_settings_get,
+            oneomi_lib::model::model_settings_save,
+            oneomi_lib::model::model_key_set,
+            oneomi_lib::model::model_test,
+            oneomi_lib::migrate::data_migration_status,
             oneomi_lib::pdf_ocr::recognize_pdf_page,
             oneomi_lib::knowledge::knowledge_preview_library,
             oneomi_lib::knowledge::knowledge_add_library,

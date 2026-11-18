@@ -1,0 +1,183 @@
+name: CI
+
+# push 到 main、PR 自动跑测试；"打包" job 只在手动触发时运行。
+#
+# 计费提醒（私有仓库）：macOS runner 按 10 倍分钟数计入免费额度，
+# Windows 按 2 倍，Linux 按 1 倍。mac 测试 job 是这个工作流里最贵的一项，
+# 所以同一个分支上的新提交会取消旧的运行（见 concurrency）。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      package_windows:
+        description: "打包 Windows NSIS 安装包（MSVC，原生构建）"
+        type: boolean
+        default: true
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  # ───────────────────────── macOS（arm64）：前端测试 + Rust 测试 ─────────────────────────
+  test-macos:
+    if: github.event_name != 'workflow_dispatch'
+    name: 测试 · macOS arm64
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      # vendor/occt 没有入库，OCCT 走 no_occt 降级桩（src-tauri/build.rs 支持）。
+      ONEOMI_NO_OCCT: "1"
+      # 缺 poppler 时 PDF 夹具用例默认只 SKIP；CI 里缺失就是失败。
+      ONEOMI_REQUIRE_POPPLER: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # package.json engines 要求 >=22.22.2；本机开发用的是 24.x。
+          node-version: "24"
+          cache: npm
+
+      - name: 安装系统依赖（poppler）
+        run: brew install poppler
+
+      - run: npm ci
+
+      - name: 前端类型检查与构建
+        run: npm run build
+
+      - name: 前端与 CLI 测试
+        run: npm test
+
+      - name: 安装 Rust 工具链
+        run: rustup toolchain install stable --profile minimal --no-self-update
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # vendor/ 与 src-tauri/resources/office/ 因体积没有入库，但
+      # build.rs（embedding 清单检查，缺文件会 panic）与 tauri-build
+      # （bundle.resources 存在性检查）在 cargo test 时就会要求它们存在。
+      # 这里只建空占位让构建通过，不改任何应用配置。
+      # 注意：占位文件是空的，依赖真实 embedding / Office 运行时的测试
+      # 在 CI 里测不到，这是已知缺口。
+      - name: 为 cargo test 建立资源占位
+        run: |
+          set -euo pipefail
+          mkdir -p vendor/embedding/Frameworks src-tauri/resources/office
+          for f in oneomi-embedding embedding-model.onnx embedding-tokenizer.json \
+                   embedding-manifest.json Frameworks/libonnxruntime.1.20.1.dylib \
+                   LICENSE-MODEL.txt MODEL-PROVENANCE.txt LICENSE-ONNXRUNTIME.txt \
+                   ThirdPartyNotices-ONNXRUNTIME.txt; do
+            : > "vendor/embedding/$f"
+          done
+
+      # tauri-build 在 macOS 上还会逐个检查 bundle.macOS.frameworks 里的
+      # vendor/occt/*.dylib 是否存在。TAURI_CONFIG 是 Tauri 官方的构建期
+      # JSON 合并补丁（RFC 7396），只在这一步生效，不改 tauri.conf.json；
+      # 测试不打包，所以去掉 frameworks 不影响被测代码。
+      # 依赖 npm run build 先产出 dist/（tauri 的 frontendDist 在编译期要求存在）。
+      - name: Rust 测试（lib）
+        working-directory: src-tauri
+        env:
+          TAURI_CONFIG: '{"bundle":{"macOS":{"frameworks":null}}}'
+        run: cargo test --lib
+
+  # ───────────────────────── Windows（MSVC）：前端测试 + Rust 测试 ─────────────────────────
+  test-windows:
+    if: github.event_name != 'workflow_dispatch'
+    name: 测试 · Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - run: npm ci
+
+      # 同时为 cargo test 产出 dist/（tauri 的 frontendDist 在编译期要求存在）。
+      - name: 前端类型检查与构建
+        run: npm run build
+
+      # 两组测试各自报告结果：前一组失败不应该遮住后一组。
+      - name: 前端与 CLI 测试
+        if: ${{ !cancelled() }}
+        run: npm test
+
+      - name: 安装 Rust 工具链（MSVC）
+        if: ${{ !cancelled() }}
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustc -vV
+
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ !cancelled() }}
+        with:
+          workspaces: src-tauri
+
+      - name: Rust 测试（lib）
+        if: ${{ !cancelled() }}
+        working-directory: src-tauri
+        run: cargo test --lib
+
+  # ───────────────────────── 手动触发：打包 ─────────────────────────
+  # mac 的 .dmg 在这里做不了：正式包需要 vendor/occt（OCCT dylib）、
+  # vendor/embedding（模型与 ONNX Runtime）、src-tauri/resources/office
+  # （约 414MB 的 LibreOffice.app），三者都没有入库，runner 上没有来源，
+  # 并且 release 签名/公证需要开发者证书。mac 包继续在本机用
+  # `npm run tauri:build` / `npm run release:macos` 打。
+  # 若以后要在 CI 里打 mac 包，需要先提供：一个私有、可下载的资源包
+  # （上面三项）、对应的下载凭据 secret，以及 Developer ID 证书与公证 secrets；
+  # 到那时再新增 job，而不是现在放一个跑不通的。
+  package-windows:
+    if: github.event_name == 'workflow_dispatch' && inputs.package_windows
+    name: 打包 · Windows NSIS
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - run: npm ci
+
+      - name: 安装 Rust 工具链（x86_64-pc-windows-msvc）
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update --target x86_64-pc-windows-msvc
+          rustc -vV
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # src-tauri/tauri.windows.conf.json 会在 Windows 上自动合并：
+      # 去掉 externalBin 与 macOS 专属资源，目标只留 nsis。
+      # NSIS 本体由 Tauri 在首次打包时自行下载。
+      - name: tauri build（NSIS）
+        run: npx tauri build --bundles nsis
+
+      - name: 上传安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: OneOmi-windows-x64-nsis
+          path: src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 14

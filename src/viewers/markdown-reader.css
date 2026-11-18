@@ -2,12 +2,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-6);
 }
 
 .markdown-reader .doc-body {
   font-family: var(--reader-font-family, var(--sans));
-  font-size: var(--reader-font-size, 16px);
+  font-size: var(--reader-font-size, var(--fs-16));
   line-height: var(--reader-line-height, 1.75);
 }
 
@@ -22,56 +22,56 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 12px;
-  padding: 6px 14px;
+  gap: var(--space-12);
+  padding: var(--space-6) var(--space-14);
   /* 进度是正文旁边的辅助信息，不是装饰。--text-faint 在浅色底上只有
      约 3:1，长时间阅读时很难看清；--text-dim 达到普通文字对比度。 */
   color: var(--text-dim);
-  font-size: 11.5px;
+  font-size: var(--fs-11-5);
 }
 
 .markdown-findbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding: 7px 14px;
+  gap: var(--space-6);
+  padding: var(--space-7) var(--space-14);
   border-bottom: 1px solid var(--border);
   background: var(--bg-sunken);
 }
 .markdown-findbar input {
   flex: 1 1 180px;
   min-width: 120px;
-  padding: 5px 8px;
+  padding: var(--space-5) var(--space-8);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-raised);
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .markdown-findbar input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .markdown-findbar-count {
   min-width: 72px;
   color: var(--text-dim);
-  font-size: 11.5px;
+  font-size: var(--fs-11-5);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
 .markdown-findbar-count.is-empty { color: var(--danger); }
 
 .markdown-reader ::highlight(oneomi-md-find) {
-  background: color-mix(in srgb, #f4c84a 46%, transparent);
+  background: color-mix(in srgb, var(--highlight) 46%, transparent);
   color: inherit;
 }
 .markdown-reader ::highlight(oneomi-md-find-active) {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 .markdown-reading-status > span { flex: none; }
 .markdown-reading-track {
   flex: 1;
   height: 4px;
-  border-radius: 2px;
+  border-radius: var(--radius-2);
   overflow: hidden;
   background: var(--border);
 }
@@ -111,29 +111,29 @@
   flex: none;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 8px 6px 8px 12px;
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-6) var(--space-8) var(--space-12);
   border-bottom: 1px solid var(--border);
   color: var(--text-faint);
-  font-size: 11px;
+  font-size: var(--fs-11);
 }
 
 .markdown-outline-list {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 6px 4px 24px;
+  padding: var(--space-6) var(--space-4) var(--space-24);
 }
 
 .markdown-outline-item {
   display: block;
   width: 100%;
-  padding: 4px 8px;
+  padding: var(--space-4) var(--space-8);
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-dim);
-  font-size: 12px;
+  font-size: var(--fs-12);
   text-align: left;
   overflow-wrap: anywhere;
   cursor: default;
@@ -147,8 +147,8 @@
 
 /* 层级缩进：用 data-level 而不是嵌套 ul，目录树扁平但缩进仍然读得出深浅 */
 .markdown-outline-item[data-level="1"] { font-weight: 600; color: var(--text); }
-.markdown-outline-item[data-level="2"] { padding-left: 18px; }
-.markdown-outline-item[data-level="3"] { padding-left: 28px; }
+.markdown-outline-item[data-level="2"] { padding-left: var(--space-18); }
+.markdown-outline-item[data-level="3"] { padding-left: var(--space-28); }
 .markdown-outline-item[data-level="4"] { padding-left: 38px; }
 .markdown-outline-item[data-level="5"] { padding-left: 48px; }
 .markdown-outline-item[data-level="6"] { padding-left: 58px; }

@@ -27,6 +27,7 @@ export interface CommandPaletteProps {
   onOpenFolder: () => void;
   onOpenSettings: () => void;
   onOpenAgentSetup: () => void;
+  onOpenModelSettings?: () => void;
   onShowShortcuts: () => void;
   onToggleSidebar: () => void;
   onToggleFocus: () => void;
@@ -86,6 +87,7 @@ export function CommandPalette({
   onOpenFolder,
   onOpenSettings,
   onOpenAgentSetup,
+  onOpenModelSettings,
   onShowShortcuts,
   onToggleSidebar,
   onToggleFocus,
@@ -179,11 +181,12 @@ export function CommandPalette({
     { id: "cmd-knowledge", kind: "command", title: "打开本地知识库", keywords: "knowledge 知识库 索引", action: () => { onClose(); onOpenKnowledge(); } },
     { id: "cmd-agent", kind: "command", title: "与 Agent 对话", detail: "带着当前文件上下文提问", keywords: "agent ai chat 对话 ai", action: () => { onClose(); onOpenChat(); } },
     { id: "cmd-agent-setup", kind: "command", title: "设置 Agent 接入", detail: "检测并连接本机 Agent", keywords: "agent setup connect 接入 安装", action: () => { onClose(); onOpenAgentSetup(); } },
+    ...(onOpenModelSettings ? [{ id: "cmd-model-settings", kind: "command" as const, title: "模型设置", detail: "Codex、API key 或本机模型", keywords: "model api key ollama lm studio claude openai 模型 密钥", action: () => { onClose(); onOpenModelSettings(); } }] : []),
     { id: "cmd-sidebar", kind: "command", title: "显示或隐藏侧栏", keywords: "sidebar layout 侧栏", action: () => { onClose(); onToggleSidebar(); } },
     { id: "cmd-focus", kind: "command", title: "切换专注阅读", detail: "收起侧栏、面板与浮动控件", keywords: "focus zen 专注", action: () => { onClose(); onToggleFocus(); } },
     { id: "cmd-settings", kind: "command", title: "外观与设置", keywords: "settings theme 设置 主题", action: () => { onClose(); onOpenSettings(); } },
     { id: "cmd-shortcuts", kind: "command", title: "查看全部快捷键", keywords: "shortcut keyboard 快捷键", action: () => { onClose(); onShowShortcuts(); } },
-  ], [onClose, onNew, onOpenAgentSetup, onOpenChat, onOpenFolder, onOpenKnowledge, onOpenNotes, onOpenSettings, onPickFile, onShowShortcuts, onToggleFocus, onToggleSidebar]);
+  ], [onClose, onNew, onOpenAgentSetup, onOpenChat, onOpenFolder, onOpenKnowledge, onOpenModelSettings, onOpenNotes, onOpenSettings, onPickFile, onShowShortcuts, onToggleFocus, onToggleSidebar]);
 
   const items = useMemo<ResultItem[]>(() => {
     const needle = normalize(query);

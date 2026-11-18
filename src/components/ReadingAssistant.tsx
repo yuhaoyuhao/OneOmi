@@ -17,6 +17,7 @@ import type {
   ReadingSource,
   UnderstandingCheck,
 } from "../lib/readingAiTypes";
+import { describeAnswerSource, describeDestination, type ModelSettingsView } from "../lib/modelSettings";
 import "./reading-assistant.css";
 
 export interface ReadingAssistantProps {
@@ -29,6 +30,8 @@ export interface ReadingAssistantProps {
   onDraftChange?: (dirty: boolean) => void;
   /** Let the host protect native close/navigation while an AI request runs. */
   onBusyChange?: (busy: boolean) => void;
+  /** Open the model settings when no model is ready. */
+  onOpenModelSettings?: () => void;
 }
 
 type AssistantMode = "ask" | "check";
@@ -171,6 +174,7 @@ export function ReadingAssistant({
   onCheckRequested,
   onDraftChange,
   onBusyChange,
+  onOpenModelSettings,
 }: ReadingAssistantProps) {
   const panelRef = useRef<HTMLElement>(null);
   const launchKeyRef = useRef(sourceKey(launch.source));
@@ -199,6 +203,18 @@ export function ReadingAssistant({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [draftEpoch, setDraftEpoch] = useState(0);
+  const [modelView, setModelView] = useState<ModelSettingsView | null>(null);
+  const [needsModelSetup, setNeedsModelSetup] = useState(false);
+
+  // 只读本地设置文件，用来写清「发给谁」；不会调用模型。
+  useEffect(() => {
+    let alive = true;
+    Promise.resolve()
+      .then(() => api.modelSettingsGet())
+      .then((view) => { if (alive) setModelView(view); })
+      .catch(() => { /* 读不到时按默认 Codex 说明 */ });
+    return () => { alive = false; };
+  }, []);
 
   const source = launch.source;
   const sourceId = sourceKey(source);
@@ -448,6 +464,7 @@ export function ReadingAssistant({
   const submit = useCallback(async () => {
     if (busy) return;
     setError(null);
+    setNeedsModelSetup(false);
     setSaveError(null);
     setStatusMessage(null);
     const requestId = makeRequestId();
@@ -468,14 +485,15 @@ export function ReadingAssistant({
     timeoutRef.current = window.setTimeout(() => {
       if (requestGenerationRef.current !== generation) return;
       setTimedOut(true);
-      setStatusMessage("请求时间较长，仍在等待 Codex；你可以取消并稍后重试。 ");
+      setStatusMessage("请求时间较长，仍在等待模型；你可以取消并稍后重试。 ");
     }, REQUEST_TIMEOUT_MS);
 
     try {
       const status = await api.readingAiStatus();
       if (requestGenerationRef.current !== generation) return;
       if (!status.available) {
-        setError(`阅读 AI 当前不可用：${status.detail || "请先启动并登录 Codex CLI。"}`);
+        setError(`阅读 AI 当前不可用（${status.provider.label}）：${status.detail || "请在模型设置里检查接入方式。"}`);
+        setNeedsModelSetup(true);
         return;
       }
 
@@ -579,7 +597,7 @@ export function ReadingAssistant({
             <button type="button" className="omi-reading-source-link" onClick={() => void navigateSource(source)} disabled={hostBusy}>回到原文</button>
           </div>
           <blockquote>{source.quote}</blockquote>
-          <p className="omi-reading-disclaimer">点击发送后，会把这里展示的文件名、标题、摘录与输入提交给你已登录的 Codex（OpenAI）；不会修改原文。</p>
+          <p className="omi-reading-disclaimer">点击发送后，会把这里展示的文件名、标题、摘录与输入提交给{describeDestination(modelView, "reading")}；不会修改原文。</p>
           {source.pdf?.textSource === "ocr" && <p className="omi-reading-disclaimer">这段文字由本机 OCR 识别，可能有错字或阅读顺序偏差，请先对照扫描页核对。</p>}
           <button type="button" className="omi-reading-context-toggle" onClick={() => setShowContext((value) => !value)} aria-expanded={showContext}>
             {showContext ? "收起发送范围" : "查看完整发送范围"}<span aria-hidden="true">{showContext ? "⌃" : "⌄"}</span>
@@ -609,7 +627,7 @@ export function ReadingAssistant({
           {busy && <button type="button" className="omi-reading-cancel" onClick={() => void cancel()}>取消请求</button>}
         </div>
 
-        {error && <div className="omi-reading-error" role="alert">{error}</div>}
+        {error && <div className="omi-reading-error" role="alert">{error}{needsModelSetup && onOpenModelSettings && <button type="button" className="omi-reading-error-action" onClick={onOpenModelSettings}>打开模型设置</button>}</div>}
         {statusMessage && !error && <div className="omi-reading-status">{statusMessage}</div>}
 
         {mode === "check" && understanding.trim() && !analysis && <section className="omi-reading-my-understanding">
@@ -631,6 +649,7 @@ export function ReadingAssistant({
           {response.result.questions?.length > 0 && <div className="omi-reading-extra"><h3>还可以追问</h3><ul>{response.result.questions.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ul></div>}
           {response.result.limitations?.length > 0 && <div className="omi-reading-extra"><h3>材料边界</h3><ul>{response.result.limitations.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ul></div>}
           <p className="omi-reading-verification-note">出处可定位，不代表观点已被外部核验。</p>
+          <p className="omi-reading-provider-note">{describeAnswerSource(response.providerInfo, response.usage)}</p>
           <div className="omi-reading-result-actions">
             <button type="button" onClick={() => void saveCard()} disabled={savingCard || Boolean(analysis.cardId) || pendingSave !== null}>{analysis.cardId ? "已保存为思考卡片" : pendingSave ? "先保存分析" : savingCard ? "正在保存…" : "保存到思考卡片"}</button>
             {pendingSave && <button type="button" onClick={() => void retrySave()} disabled={busy}>重试保存分析</button>}

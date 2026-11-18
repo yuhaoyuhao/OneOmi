@@ -36,6 +36,7 @@ import { createDeepJob, readDeepJobs, saveDeepJob } from "../lib/knowledgeDeepJo
 import { readCheckRevisionsForCheck, saveCheckRevision, setCheckRevisionCard, type KnowledgeCheckRevision } from "../lib/checkRevisions";
 import { exportKnowledgeChecksMarkdown } from "../lib/checkExport";
 import type { ReadingAiLaunch, ReadingSource, ReadingSourceOpenOptions } from "../lib/readingAiTypes";
+import { describeDestination, type ModelSettingsView } from "../lib/modelSettings";
 import "./knowledge.css";
 
 export interface KnowledgeCheckPanelProps {
@@ -288,6 +289,17 @@ export function KnowledgeCheckPanel({ launch, onClose, onOpenSource, onDraftChan
   const [record, setRecord] = useState<KnowledgeCheckRecord | null>(null);
   const [pendingSave, setPendingSave] = useState<KnowledgeCheckRecord | null>(null);
   const [savedUnderstanding, setSavedUnderstanding] = useState<string | null>(null);
+  const [modelView, setModelView] = useState<ModelSettingsView | null>(null);
+
+  // 只读本地设置文件，用来写清证据「发给谁」；不会调用模型。
+  useEffect(() => {
+    let alive = true;
+    Promise.resolve()
+      .then(() => api.modelSettingsGet())
+      .then((view) => { if (alive) setModelView(view); })
+      .catch(() => { /* 读不到时按默认 Codex 说明 */ });
+    return () => { alive = false; };
+  }, []);
   const [allowPartial, setAllowPartial] = useState(false);
   const [partialDocument, setPartialDocument] = useState<Document | null>(null);
   const [showEvidence, setShowEvidence] = useState(false);
@@ -1071,7 +1083,7 @@ export function KnowledgeCheckPanel({ launch, onClose, onOpenSource, onDraftChan
           <p>{mode === "selection" ? "当前有选区：可以问这段，也可以检查自己的理解。" : "当前是整篇检查：先准备证据，再决定是否发送。"}</p>
           <div>
             <span>{mode === "selection" ? "选区理解检查" : "整篇理解检查"}</span>
-            <small>提取、OCR、检索在本机；点击开始检查后，必要证据提交给已登录的 Codex。</small>
+            <small>提取、OCR、检索在本机；点击开始检查后，必要证据提交给{describeDestination(modelView, "knowledgeCheck")}。</small>
           </div>
         </section>
         <section className="omi-reading-source" aria-label="本次检查来源"><div className="omi-reading-source-head"><div><span className="omi-reading-source-file" title={launch.source.path}>{fileName(launch.source.path)}</span>{launch.source.heading && <span className="omi-reading-source-heading">{launch.source.heading}</span>}</div><button type="button" className="omi-reading-source-link" onClick={() => void onOpenSource(launch.source)} disabled={busy}>回到原文</button></div><blockquote>{mode === "document" ? "整篇文章：点击发送后会先确认完整提取，再在全文及所选知识库中找证据。" : launch.source.quote}</blockquote><p className="omi-reading-disclaimer">当前文章是主要依据；知识库资料会单独标为支持、补充或冲突。未检索到不代表不存在。</p></section>

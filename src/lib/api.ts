@@ -7,6 +7,7 @@ import type {
   ChatMessage, ControlRequest, ControlSnapshot, DirEntry, FileProbe, SidebarState, TagsState,
 } from "./types";
 import type { ReadingAiResponse, ReadingAiStatus, ReadingAiTask } from "./readingAiTypes";
+import type { DataMigrationStatus, ModelSettings, ModelSettingsView, ModelTestResult } from "./modelSettings";
 import type { PdfOcrResult } from "./pdfTypes";
 import type {
   Document,
@@ -180,6 +181,17 @@ export const api = {
     invoke<ReadingAiResponse>("run_reading_ai", { task }),
   cancelReadingAi: (requestId: string) =>
     invoke<void>("cancel_reading_ai", { requestId }),
+
+  // ── 模型接入：配置写本地文件，key 只进系统钥匙串 ──
+  modelSettingsGet: () => invoke<ModelSettingsView>("model_settings_get"),
+  modelSettingsSave: (settings: ModelSettings) =>
+    invoke<ModelSettingsView>("model_settings_save", { settings }),
+  /** 空字符串表示删除这个配置的 key。 */
+  modelKeySet: (profileId: string, key: string) =>
+    invoke<ModelSettingsView>("model_key_set", { profileId, key }),
+  /** 用户主动点击才会调用；会向该配置的服务端发一次最小请求。 */
+  modelTest: (profileId: string) => invoke<ModelTestResult>("model_test", { profileId }),
+  dataMigrationStatus: () => invoke<DataMigrationStatus>("data_migration_status"),
 
   // ── 扫描 PDF：本机 macOS Vision OCR（不上传页面） ──
   recognizePdfPage: (imageBase64: string) =>

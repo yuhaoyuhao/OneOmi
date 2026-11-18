@@ -61,12 +61,13 @@ export function PathBreadcrumb({ path, folder = false }: { path: string; folder?
   );
 }
 
-export function Settings({ theme, onTheme, onClose, onVersions, onAgentSetup, onShortcuts, onKnowledge, onNotes, onFocusMode, focusMode }: {
+export function Settings({ theme, onTheme, onClose, onVersions, onAgentSetup, onModelSettings, onShortcuts, onKnowledge, onNotes, onFocusMode, focusMode }: {
   theme: Theme;
   onTheme: (theme: Theme) => void;
   onClose: () => void;
   onVersions: () => void;
   onAgentSetup?: () => void;
+  onModelSettings?: () => void;
   onShortcuts?: () => void;
   onKnowledge?: () => void;
   onNotes?: () => void;
@@ -97,8 +98,9 @@ export function Settings({ theme, onTheme, onClose, onVersions, onAgentSetup, on
     </section>
     <section className="settings-section">
       <p>AI 与隐私</p>
+      {onModelSettings && <button className="settings-row" onClick={onModelSettings}>模型设置（Codex、API key、本机模型）<Icon name="arrow" size={13} /></button>}
       {onAgentSetup && <button className="settings-row" onClick={onAgentSetup}>Agent 接入与连接检查<Icon name="arrow" size={13} /></button>}
-      <div className="settings-privacy"><strong>资料留在本机</strong><span>文件、标注和知识库默认不离开设备；只有你主动发起检查时，才会发送当时展示的证据。</span></div>
+      <div className="settings-privacy"><strong>资料留在本机</strong><span>文件、标注和知识库默认不离开设备；只有你主动发起检查时，才会把当时展示的证据发送到你在模型设置里选的服务。</span></div>
     </section>
     <section className="settings-section">
       <p>快捷键</p>
