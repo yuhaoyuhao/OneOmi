@@ -65,6 +65,7 @@ pub fn cancel_all() {
 }
 
 /// `codex` 候选顺序固定：先走 PATH，再走常见的 macOS 用户安装位置。
+#[cfg(not(windows))]
 fn codex_candidates() -> Vec<PathBuf> {
     let mut out = vec![PathBuf::from("codex")];
     out.push(PathBuf::from("/usr/local/bin/codex"));
@@ -73,6 +74,31 @@ fn codex_candidates() -> Vec<PathBuf> {
         out.push(PathBuf::from(home).join(".local/bin/codex"));
     }
     out
+}
+
+/// Windows：`Command::new("codex")` 只会在 PATH 里找 `codex.exe`。
+/// `npm install -g` 装出来的是 `codex.cmd`，必须写出完整路径才能启动。
+#[cfg(windows)]
+fn codex_candidates() -> Vec<PathBuf> {
+    let mut out = vec![PathBuf::from("codex")];
+    let mut directories = Vec::new();
+    if let Some(path) = std::env::var_os("PATH") {
+        directories.extend(std::env::split_paths(&path));
+    }
+    directories.extend(windows_npm_dir());
+    for directory in directories {
+        let candidate = directory.join("codex.cmd");
+        if !out.contains(&candidate) {
+            out.push(candidate);
+        }
+    }
+    out
+}
+
+/// npm 全局安装目录：`%APPDATA%\npm`。
+#[cfg(windows)]
+fn windows_npm_dir() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|appdata| PathBuf::from(appdata).join("npm"))
 }
 
 /// GUI 启动时通常没有 shell 的完整 PATH。保留现有 PATH，并补上 codex
@@ -87,13 +113,20 @@ fn enhanced_path() -> Option<OsString> {
             paths.push(path);
         }
     };
-    append(PathBuf::from("/usr/local/bin"));
-    append(PathBuf::from("/opt/homebrew/bin"));
-    if let Some(home) = std::env::var_os("HOME") {
-        append(PathBuf::from(home).join(".local/bin"));
+    #[cfg(windows)]
+    if let Some(npm) = windows_npm_dir() {
+        append(npm);
     }
-    append(PathBuf::from("/usr/bin"));
-    append(PathBuf::from("/bin"));
+    #[cfg(not(windows))]
+    {
+        append(PathBuf::from("/usr/local/bin"));
+        append(PathBuf::from("/opt/homebrew/bin"));
+        if let Some(home) = std::env::var_os("HOME") {
+            append(PathBuf::from(home).join(".local/bin"));
+        }
+        append(PathBuf::from("/usr/bin"));
+        append(PathBuf::from("/bin"));
+    }
     std::env::join_paths(paths).ok()
 }
 
@@ -528,12 +561,14 @@ impl Drop for OwnedTempDir {
 }
 
 /// 供 `reading_ai` / `knowledge_ai` 的测试接入假 CLI。
+/// 假 CLI 是 `#!/bin/sh` 脚本，只在 Unix 上提供。
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
+    #[cfg(unix)]
     pub(crate) fn fake_cli(script: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
         let path = std::env::temp_dir().join(format!(
             "oneomi-fake-codex-{}-{}",
             std::process::id(),
@@ -551,6 +586,7 @@ pub(crate) mod test_support {
     }
 
     /// 写出固定 answer 的假 CLI。`answer` 必须是不含单引号的 JSON 文本。
+    #[cfg(unix)]
     pub(crate) fn fake_cli_answering(answer: &str) -> PathBuf {
         fake_cli(&format!(
             "#!/bin/sh\ncat >/dev/null\nprintf '%s' '{answer}' > answer.json\n"
@@ -560,17 +596,23 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use super::test_support::{fake_cli, fake_state};
     use super::*;
     use std::fs::OpenOptions;
+    #[cfg(unix)]
     use std::time::Instant;
 
+    #[cfg(unix)]
     const SCHEMA: &str = "{}";
 
+    #[cfg(unix)]
     fn session(executable: &Path) -> CodexSession {
         CodexSession::with_executable(executable.to_path_buf(), SCHEMA).unwrap()
     }
 
+    // 假 CLI 是 /bin/sh 脚本。
+    #[cfg(unix)]
     #[test]
     fn jsonl_usage_after_large_stdout_is_retained_without_double_counting() {
         let executable = fake_cli(
@@ -592,6 +634,8 @@ printf '%s' '{}' > answer.json
         let _ = fs::remove_file(executable);
     }
 
+    // 假 CLI 是 /bin/sh 脚本。
+    #[cfg(unix)]
     #[test]
     fn jsonl_missing_usage_remains_unknown() {
         let executable = fake_cli(
@@ -605,6 +649,8 @@ printf '%s' '{}' > answer.json
         let _ = fs::remove_file(executable);
     }
 
+    // 假 CLI 是 /bin/sh 脚本。
+    #[cfg(unix)]
     #[test]
     fn metered_round_cannot_reuse_stale_answer_file() {
         let executable = fake_cli(
@@ -624,6 +670,8 @@ fi
         let _ = fs::remove_file(executable);
     }
 
+    // 假 CLI 是 /bin/sh 脚本。
+    #[cfg(unix)]
     #[test]
     fn fake_cli_timeout_can_be_cancelled_and_waited() {
         let executable = fake_cli(
@@ -651,6 +699,7 @@ wait
         let _ = fs::remove_file(executable);
     }
 
+    #[cfg(unix)]
     #[test]
     fn fake_cli_short_timeout_kills_and_waits() {
         let executable = fake_cli(
@@ -705,19 +754,14 @@ wait
         let _ = fs::remove_file(executable);
     }
 
+    #[cfg(unix)]
     fn process_alive(pid: libc::pid_t) -> bool {
-        #[cfg(unix)]
-        {
-            // SAFETY: kill(pid, 0) only probes liveness and sends no signal.
-            unsafe { libc::kill(pid, 0) == 0 }
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = pid;
-            false
-        }
+        // SAFETY: kill(pid, 0) only probes liveness and sends no signal.
+        unsafe { libc::kill(pid, 0) == 0 }
     }
 
+    // 假 CLI 是 /bin/sh 脚本。
+    #[cfg(unix)]
     #[test]
     fn cancel_request_terminates_the_registered_child() {
         let executable = fake_cli(
@@ -746,10 +790,13 @@ sleep 300
     }
 
     /// 比 pipe 缓冲区大得多的 prompt：CLI 不读 stdin 时 write_all 必然阻塞。
+    #[cfg(unix)]
     fn oversized_prompt() -> String {
         "x".repeat(4 * 1024 * 1024)
     }
 
+    // 假 CLI 是 /bin/sh 脚本。
+    #[cfg(unix)]
     #[test]
     fn stdin_write_is_bounded_by_the_timeout_when_cli_never_reads() {
         let executable = fake_cli("#!/bin/sh\nsleep 300\n");
@@ -770,6 +817,8 @@ sleep 300
         let _ = fs::remove_file(executable);
     }
 
+    // 假 CLI 是 /bin/sh 脚本。
+    #[cfg(unix)]
     #[test]
     fn stdin_write_failure_after_cli_exit_reports_the_cli_failure_not_cancellation() {
         let executable = fake_cli("#!/bin/sh\necho 'error: unauthorized' >&2\nexit 1\n");
@@ -782,6 +831,7 @@ sleep 300
         let _ = fs::remove_file(executable);
     }
 
+    #[cfg(unix)]
     #[test]
     fn lingering_grandchild_holding_pipes_does_not_block_a_finished_round() {
         let executable = fake_cli(
@@ -861,8 +911,15 @@ printf '%s' '{"answer":"理解完成"}' > answer.json
         for entry in current {
             assert!(entries.contains(&entry));
         }
-        assert!(entries.contains(&PathBuf::from("/usr/local/bin")));
-        assert!(entries.contains(&PathBuf::from("/opt/homebrew/bin")));
+        #[cfg(not(windows))]
+        {
+            assert!(entries.contains(&PathBuf::from("/usr/local/bin")));
+            assert!(entries.contains(&PathBuf::from("/opt/homebrew/bin")));
+        }
+        #[cfg(windows)]
+        if let Some(npm) = windows_npm_dir() {
+            assert!(entries.contains(&npm));
+        }
     }
 
     #[test]

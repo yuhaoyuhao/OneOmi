@@ -9,7 +9,7 @@
 // 🔴 只处理还没打标签的条目 —— 用户手打的最准，不覆盖。
 
 import { readFileSync, writeFileSync, renameSync, statSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { homedir } from "node:os";
 import { acquireDataFileLock, fieldArray, readDataJson, snapshotFile } from "./common.mjs";
 
@@ -92,7 +92,7 @@ function main() {
       tagged: tagged.length,
       files: shown.map(([p, e]) => ({
         path: p,
-        name: e.name ?? p.split("/").pop(),
+        name: e.name ?? basename(p),
         exists: !!statOf(p),
         tags: e.tags ?? [],
       })),
@@ -129,7 +129,7 @@ function main() {
       if (!st) { skipped.push({ path, why: "文件不存在或不是普通文件" }); continue; }
 
       const cur = next.files[path] ?? {
-        name: path.split("/").pop() ?? path, ...st, tags: [],
+        name: basename(path) ?? path, ...st, tags: [],
       };
 
       // 🔴 只补标签，不覆盖用户手打的

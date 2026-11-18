@@ -7,7 +7,9 @@ rust-version = "1.90"
 
 [lib]
 name = "oneomi_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# 只有 src/main.rs 链接这个库。cdylib 在 windows-gnu 上会因导出符号
+# 超过 65535 个而链接失败（export ordinal too large）。
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -31,6 +33,10 @@ sha2 = "0.10"
 tokenizers = { version = "=0.21.4", default-features = false, features = ["fancy-regex"] }
 quick-xml = "0.42"
 sha1 = "0.10.6"
+
+# Windows 上用 Job Object 终止整棵子进程树，并查询进程是否存活。
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [profile.release]
 panic = "abort"

@@ -46,6 +46,7 @@ const { ChatPanel } = loadTs("src/components/ChatPanel.tsx", {
   resolve: (specifier) => {
     if (specifier === "../lib/agentNames") return loadAgentNames();
     if (specifier === "../lib/chatSessions") return loadChatSessions();
+    if (specifier === "../lib/platform") return loadPure("src/lib/platform.ts");
   },
 });
 assert.equal(typeof ChatPanel, "function", "组件应可由 TSX transpile 后挂载");

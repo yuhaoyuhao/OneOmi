@@ -32,9 +32,11 @@ pub fn check_data_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 与 CLI 的 Node `os.homedir()` 取同一个目录：Unix 读 `HOME`，
+/// Windows 读 `USERPROFILE`。只读 `HOME` 时 Windows 默认没有它，App 无法启动。
 #[cfg(not(test))]
 fn default_data_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(DATA_DIR))
+    std::env::home_dir().map(|h| h.join(DATA_DIR))
 }
 
 /// 单元测试没有设置 `ONEOMI_HOME` 时落到每个进程独立的临时目录，

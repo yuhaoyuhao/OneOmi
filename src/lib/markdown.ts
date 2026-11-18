@@ -13,6 +13,7 @@
 
 import { sanitizeMarkdownHtml } from "./markdownSanitize";
 import { marked } from "marked";
+import { dirname, resolve } from "./paths";
 import { api } from "../lib/api";
 
 const MAX_IMG = 24 * 1024 * 1024;
@@ -59,17 +60,7 @@ function isExternal(url: string): boolean {
  *    这里在字符串层面就把它压平，行为可预期。
  */
 function resolveAgainst(mdPath: string, src: string): string {
-  const slash = mdPath.lastIndexOf("/");
-  const base = slash >= 0 ? mdPath.slice(0, slash) : ".";
-  const joined = src.startsWith("/") ? src : `${base}/${src}`;
-  const isAbs = joined.startsWith("/");
-  const out: string[] = [];
-  for (const seg of joined.split("/")) {
-    if (seg === "." || seg === "") continue;
-    if (seg === "..") { out.pop(); continue; }
-    out.push(seg);
-  }
-  return (isAbs ? "/" : "") + out.join("/");
+  return resolve(dirname(mdPath), src);
 }
 
 /** 取 URL 里 ?query 与 #anchor 之前的部分。 */

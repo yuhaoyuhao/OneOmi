@@ -38,37 +38,22 @@ pub use agent::{
 };
 
 /// 进程级单实例锁。返回的文件句柄必须活到 `main` 结束。
-#[cfg(unix)]
-pub fn acquire_instance_lock() -> std::io::Result<Option<std::fs::File>> {
-    use std::os::unix::io::AsRawFd;
-    let dir = data_dir().map_err(std::io::Error::other)?;
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .open(dir.join("oneomi-instance.lock"))?;
-    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-    if rc == 0 {
-        return Ok(Some(file));
-    }
-    let error = std::io::Error::last_os_error();
-    match error.raw_os_error() {
-        // EWOULDBLOCK 与 EAGAIN 在支持的平台上同值；用 guard 避免
-        // 匹配模式被判成不可达。
-        Some(code) if code == libc::EWOULDBLOCK || code == libc::EAGAIN => Ok(None),
-        _ => Err(error),
-    }
-}
-
-#[cfg(not(unix))]
+///
+/// `File::try_lock` 在 Unix 上是 `flock(LOCK_EX | LOCK_NB)`，在 Windows 上是
+/// `LockFileEx`。另一个实例持有锁时返回 `Ok(None)`。
 pub fn acquire_instance_lock() -> std::io::Result<Option<std::fs::File>> {
     let dir = data_dir().map_err(std::io::Error::other)?;
     let file = std::fs::OpenOptions::new()
         .create(true)
+        .truncate(false)
         .read(true)
         .write(true)
         .open(dir.join("oneomi-instance.lock"))?;
-    Ok(Some(file))
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
+    }
 }
 
 fn control_lock_owner_alive(lock_dir: &std::path::Path) -> bool {
@@ -85,18 +70,7 @@ fn control_lock_owner_alive(lock_dir: &std::path::Path) -> bool {
     if pid <= 0 || pid > i32::MAX as i64 {
         return false;
     }
-    #[cfg(unix)]
-    {
-        let rc = unsafe { libc::kill(pid as i32, 0) };
-        if rc == 0 {
-            return true;
-        }
-        return std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
-    }
-    #[cfg(not(unix))]
-    {
-        false
-    }
+    proc::pid_alive(pid as u32)
 }
 
 /// 对外暴露数据目录给 main.rs 清理陈旧锁用。

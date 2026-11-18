@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { shortcutLabel } from "../lib/platform";
 import { readAnnotations, type Annotation } from "../lib/annotations";
 import { mergeChatSessionMeta, readChatSessionMeta, type ChatSessionMeta } from "../lib/chatSessions";
 import { bodySearchDetail, searchBody, type BodySearchResult } from "../lib/bodySearch";
@@ -304,7 +305,7 @@ export function CommandPalette({
             aria-controls="command-results"
             aria-activedescendant={items[active] ? `command-result-${active}` : undefined}
           />
-          {query ? <button type="button" className="command-clear" onClick={() => setQuery("")} aria-label="清空搜索">×</button> : <kbd>⌘K</kbd>}
+          {query ? <button type="button" className="command-clear" onClick={() => setQuery("")} aria-label="清空搜索">×</button> : <kbd>{shortcutLabel("⌘K")}</kbd>}
         </div>
         <div className="command-scope-tabs" role="tablist" aria-label="搜索范围">
           {([['all', '全部'], ['body', '正文'], ['metadata', '文件与操作']] as const).map(([value, label]) => (

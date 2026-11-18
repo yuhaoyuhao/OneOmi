@@ -9,7 +9,7 @@
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, renameSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, dirname, resolve } from "node:path";
+import { basename, join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { acquireDataFileLock, checkDataName, checkVersionId, fnv1a as fp, snapshotDirOf, withinDir } from "./common.mjs";
 
@@ -68,7 +68,7 @@ function snapPathOf(name, id) {
   return p;
 }
 
-const selfName = (fileURLToPath(import.meta.url).split("/").pop() ?? "").replace(/\.mjs$/, "");
+const selfName = (basename(fileURLToPath(import.meta.url)) ?? "").replace(/\.mjs$/, "");
 if (selfName !== "versions") {
   await import("./see.mjs");
 } else {

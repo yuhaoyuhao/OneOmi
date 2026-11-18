@@ -11,6 +11,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { basename } from "./paths";
 
 export type ReadingKind = "markdown" | "pdf" | "text" | "document" | "other";
 
@@ -33,7 +34,7 @@ export function isPdfPath(path: string): boolean {
 
 /** 从路径取文件名，列表展示与进度记录共用。 */
 export function fileNameOf(path: string): string {
-  return path.split(/[\\/]/).pop() || path;
+  return basename(path) || path;
 }
 
 export interface ReadingRecord {
@@ -99,7 +100,7 @@ export function parseStore(content: string | null): Store {
     if (existing && existing.at >= item.at) continue;
     byPath.set(item.path, {
       path: item.path,
-      title: item.title || item.path.split("/").pop() || item.path,
+      title: item.title || fileNameOf(item.path),
       kind: (item.kind ?? "other") as ReadingKind,
       progress: Math.min(1, Math.max(0, item.progress)),
       ...(typeof item.page === "number" ? { page: item.page } : {}),

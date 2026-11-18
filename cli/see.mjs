@@ -6,7 +6,7 @@
 
 import { writeFileSync, mkdirSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, dirname, resolve } from "node:path";
+import { basename, join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { submitControlRequest, submitAppRequest } from "./channel.mjs";
 
@@ -62,7 +62,7 @@ async function main() {
   //    （snapshot、PageDown）也会占 argv[0] —— 两者无法靠"值是否已知"
   //    区分。所以转发方必须显式带上 `--as <子命令>`，这里优先认它。
   //    否则 `oneomi ui snapshot` 会把 "snapshot" 当成文件名去打开。
-  const selfName = (fileURLToPath(import.meta.url).split("/").pop() ?? "see").replace(/\.mjs$/, "");
+  const selfName = (basename(fileURLToPath(import.meta.url)) ?? "see").replace(/\.mjs$/, "");
   const KNOWN = ["see", "open", "goto", "ui"];
   const raw = process.argv.slice(2);
   const ai = raw.indexOf("--as");

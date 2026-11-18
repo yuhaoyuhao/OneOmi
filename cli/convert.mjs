@@ -9,7 +9,7 @@
 
 import { mkdirSync, existsSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, extname, dirname, isAbsolute, resolve } from "node:path";
+import { basename, join, extname, dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { submitAppRequest, submitControlRequest } from "./channel.mjs";
 import { csvRows, htmlToText, mdToHtml, writeOutFile } from "./common.mjs";
@@ -27,7 +27,7 @@ process.on("unhandledRejection", (e) => {
 });
 
 
-const selfName = (fileURLToPath(import.meta.url).split("/").pop() ?? "").replace(/\.mjs$/, "");
+const selfName = (basename(fileURLToPath(import.meta.url)) ?? "").replace(/\.mjs$/, "");
 if (selfName !== "convert") {
   // 被 see.mjs 复用时，转交给它
   await import("./see.mjs");
@@ -158,7 +158,7 @@ async function tryLocalConvert(src, srcExt, dst, target) {
 }
 
 function basenameNoExt(p) {
-  const n = p.split("/").pop() ?? p;
+  const n = basename(p) ?? p;
   const i = n.lastIndexOf(".");
   return i > 0 ? n.slice(0, i) : n;
 }

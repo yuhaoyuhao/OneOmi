@@ -6,6 +6,8 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "@tauri-apps/api/core";
 import { api, formatSize, store } from "./lib/api";
+import { basename, dirname, isAbsolute, stripVerbatimPrefix } from "./lib/paths";
+import { shortcutLabel } from "./lib/platform";
 import type { DirEntry, FileProbe, SidebarFolder, SidebarState, TagsState, ViewerKind } from "./lib/types";
 import { Sidebar, FolderGrid, attachFolder } from "./components/Sidebar";
 import { flushReadingProgress, isPdfPath, restoreWorkspaceReading, useReadingProgress } from "./lib/readingProgress";
@@ -1031,7 +1033,7 @@ export default function App() {
           const results = await Promise.allSettled((f.files ?? []).map(path => api.probeFile(path)));
           const entries = results.flatMap((result, i): DirEntry[] => result.status === "fulfilled"
             ? [{ ...result.value, isDir: result.value.kind === "folder" }]
-            : [{ path: f.files?.[i] ?? "", name: (f.files?.[i] ?? "").split("/").pop() ?? "", size: 0, mtime: 0 }]);
+            : [{ path: f.files?.[i] ?? "", name: basename(f.files?.[i] ?? ""), size: 0, mtime: 0 }]);
           if (revision === navigationRevision.current) setDir({ path: f.name, entries, folderId: f.id });
         }
       } catch (e) {
@@ -1048,7 +1050,7 @@ export default function App() {
   const applyTag = async (path: string, tag: string) => {
     try {
     const t = await store.mutateTags((latestTags) => {
-      const e = latestTags.files[path] ?? { name: path.split("/").pop() ?? "", size: 0, mtime: 0, tags: [] };
+      const e = latestTags.files[path] ?? { name: basename(path), size: 0, mtime: 0, tags: [] };
       return {
         ...latestTags,
         tags: latestTags.tags.includes(tag) ? latestTags.tags : [...latestTags.tags, tag],
@@ -1107,7 +1109,7 @@ export default function App() {
   const renderViewer = () => {
     if (editor) return <TextEditor key={editor.key} path={editor.path} resume={resumePath === editor.path} onSaved={path => { void handleSaved(path); }} onDirtyChange={onDirtyChange} onSavingChange={onSavingChange} onHandle={handle => { editorHandleRef.current = handle; }} />;
     if (viewerErr) {
-      const failedName = failedPath?.split("/").pop() ?? "这个文件";
+      const failedName = (failedPath ? basename(failedPath) : "") || "这个文件";
       return (
         <div className="center-msg task-error" role="alert">
           <Icon name="file" size={32} />
@@ -1212,17 +1214,17 @@ export default function App() {
     <div className={`app${fullscreen ? " is-fullscreen" : ""}${focusMode ? " is-focus-mode" : ""}`} style={workspaceStyle(sidebarWidth)}>
       <div className="titlebar" data-tauri-drag-region>
         <button className="brand-button" onClick={() => void goHome()} title="回到文件工作台"><img className="brand-icon" src="/oneomi-icon.png" alt="" />One<span>Omi</span></button>
-        <button className="icon-button" aria-label="新建文件" title="新建文件 (⌘N)" onClick={() => void newDocument()}><Icon name="plus" /></button>
-        <button className="icon-button" aria-label={showSidebar ? "收起侧栏" : "展开侧栏"} title="显示 / 隐藏侧栏 (⌘B)" aria-pressed={showSidebar} onClick={() => setShowSidebar(s => !s)}><Icon name="sidebar" /></button>
+        <button className="icon-button" aria-label="新建文件" title={`新建文件 (${shortcutLabel("⌘N")})`} onClick={() => void newDocument()}><Icon name="plus" /></button>
+        <button className="icon-button" aria-label={showSidebar ? "收起侧栏" : "展开侧栏"} title={`显示 / 隐藏侧栏 (${shortcutLabel("⌘B")})`} aria-pressed={showSidebar} onClick={() => setShowSidebar(s => !s)}><Icon name="sidebar" /></button>
         <nav className="app-nav" aria-label="工作台导航">
           <button type="button" className="app-nav-item" onClick={() => void goHome()} aria-current={!showCards && !showKnowledge ? "page" : undefined}>文件</button>
           <button type="button" className={`app-nav-item${showKnowledge ? " is-active" : ""}`} onClick={openKnowledge} aria-current={showKnowledge ? "page" : undefined}>知识库</button>
           <button type="button" className={`app-nav-item${showCards ? " is-active" : ""}`} onClick={() => openCards()} aria-current={showCards ? "page" : undefined}>我的笔记</button>
         </nav>
-        <span className="titlebar-file" title={editor?.path ?? probe?.path ?? dir?.path ?? ""}><Icon name={dir ? "folder" : "file"} size={15} />{probe ? probe.name : editor ? "未命名.md" : dir ? dir.path.split("/").pop() : "Open Anything"}</span>
+        <span className="titlebar-file" title={editor?.path ?? probe?.path ?? dir?.path ?? ""}><Icon name={dir ? "folder" : "file"} size={15} />{probe ? probe.name : editor ? "未命名.md" : dir ? basename(dir.path) || dir.path : "Open Anything"}</span>
         <span className="tb-spacer" data-tauri-drag-region />
         {editor && <span className="save-indicator"><span className={`dot${editorDirty ? " busy" : ""}`} />{editorDirty ? "未保存" : "无改动"}</span>}
-        <button type="button" className="titlebar-search" aria-label="全局搜索" title="全局搜索 (⌘K)" onClick={() => setShowCommandPalette(true)}><span aria-hidden="true">⌕</span><span>搜索</span><kbd>⌘K</kbd></button>
+        <button type="button" className="titlebar-search" aria-label="全局搜索" title={`全局搜索 (${shortcutLabel("⌘K")})`} onClick={() => setShowCommandPalette(true)}><span aria-hidden="true">⌕</span><span>搜索</span><kbd>{shortcutLabel("⌘K")}</kbd></button>
         <button className="tool-btn" onClick={() => void pickFile()}>打开</button>
         <button className="icon-button" aria-label="设置" aria-expanded={showSettings} onClick={() => setShowSettings(value => !value)}><Icon name="settings" size={17} /></button>
       </div>
@@ -1302,7 +1304,7 @@ export default function App() {
                 {/* PDF 与 EPUB 各自有常驻的查找/目录条；外层再放一份只会让同一次操作
                     出现两个入口。Office 分页预览仍由外层转发。 */}
                 {(["docx", "pptx", "xlsx"] as ViewerKind[]).includes(probe.kind) && (
-                  <button type="button" className="tool-btn" title="在当前文档中查找 (⌘F)" onClick={() => { window.dispatchEvent(new CustomEvent("oneomi:reader-command", { detail: "search" })); }}>查找</button>
+                  <button type="button" className="tool-btn" title={`在当前文档中查找 (${shortcutLabel("⌘F")})`} onClick={() => { window.dispatchEvent(new CustomEvent("oneomi:reader-command", { detail: "search" })); }}>查找</button>
                 )}
                 {(["docx", "pptx", "xlsx"] as ViewerKind[]).includes(probe.kind) && (
                   <button type="button" className="tool-btn" title="打开目录或大纲" onClick={() => { window.dispatchEvent(new CustomEvent("oneomi:reader-command", { detail: "outline" })); }}>目录</button>
@@ -1324,7 +1326,7 @@ export default function App() {
                 </details>
               </>
             )}
-            <button className={`tool-btn${focusMode ? " on" : ""}`} onClick={toggleFocusMode} title="专注阅读 (⌘⇧F)">{focusMode ? "退出专注" : "专注"}</button>
+            <button className={`tool-btn${focusMode ? " on" : ""}`} onClick={toggleFocusMode} title={`专注阅读 (${shortcutLabel("⌘⇧F")})`}>{focusMode ? "退出专注" : "专注"}</button>
             <button className={`tool-btn${fullscreen ? " on" : ""}`} aria-pressed={fullscreen}
               title={fullscreen ? "退出全屏（Esc）" : "全屏显示（Esc 退出）"}
               onClick={toggleFullscreen}>全屏</button>
@@ -1489,16 +1491,14 @@ export default function App() {
 
 function parentDirectory(path: string | null): string | null {
   if (!path) return null;
-  const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
-  const separator = normalized.lastIndexOf("/");
-  if (separator < 0) return null;
-  return separator === 0 ? "/" : normalized.slice(0, separator);
+  const parent = dirname(path);
+  return parent === "." || parent === path ? null : parent;
 }
 
 function normalizePathSegments(value: string): string[] | null {
-  const normalized = value.replace(/\\/g, "/");
-  const absolute = normalized.startsWith("/") || /^[A-Za-z]:\//.test(normalized);
-  if (!absolute) return null;
+  // \\?\C:\x 与 C:\x 是同一个位置，先去掉扩展前缀再比较。
+  const normalized = stripVerbatimPrefix(value).replace(/\\/g, "/");
+  if (!isAbsolute(normalized)) return null;
   const segments: string[] = [];
   for (const segment of normalized.split("/")) {
     if (!segment || segment === ".") continue;

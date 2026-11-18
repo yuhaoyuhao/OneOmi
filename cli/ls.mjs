@@ -9,7 +9,7 @@
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { homedir } from "node:os";
 
 // 🔴 stdout 只出 JSON —— 任何未捕获异常都往 stderr 走。
@@ -102,12 +102,12 @@ function main() {
   // 合并：recent + tags 里的文件
   const all = new Map();
   for (const p of recent) {
-    all.set(p, { path: p, name: p.split("/").pop() ?? p, ext: extOf(p), tags: [] });
+    all.set(p, { path: p, name: basename(p) ?? p, ext: extOf(p), tags: [] });
   }
   for (const [p, e] of Object.entries(tags.files ?? {})) {
     const cur = all.get(p);
     if (cur) cur.tags = e.tags ?? [];
-    else all.set(p, { path: p, name: e.name ?? p.split("/").pop() ?? p, ext: extOf(p), tags: e.tags ?? [] });
+    else all.set(p, { path: p, name: e.name ?? basename(p) ?? p, ext: extOf(p), tags: e.tags ?? [] });
   }
 
   let list = Array.from(all.values());
@@ -147,7 +147,7 @@ function main() {
 }
 
 function extOf(p) {
-  const n = p.split("/").pop() ?? p;
+  const n = basename(p) ?? p;
   const i = n.lastIndexOf(".");
   return i > 0 ? n.slice(i + 1).toLowerCase() : "";
 }

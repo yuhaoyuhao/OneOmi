@@ -57,7 +57,11 @@ const fakeApi = {
 function compileModule(sourcePath, requireMap) {
   return loadTs(sourcePath, requireMap, {
     compilerOptions: { isolatedModules: true },
-    resolve: (specifier) => (specifier === "./markdownSanitize" ? compileModule(join(ROOT, "src/lib/markdownSanitize.ts"), {}) : undefined),
+    resolve: (specifier) => {
+      if (specifier === "./markdownSanitize") return compileModule(join(ROOT, "src/lib/markdownSanitize.ts"), {});
+      if (specifier === "./paths") return compileModule(join(ROOT, "src/lib/paths.ts"), {});
+      return undefined;
+    },
   });
 }
 

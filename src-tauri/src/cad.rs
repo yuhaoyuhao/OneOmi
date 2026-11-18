@@ -4,8 +4,10 @@
 //    这样 Rust 不用碰 OCCT 的 handle / 异常 / 内存布局。
 
 use serde_json::{json, Value};
+#[cfg(not(no_occt))]
 use std::path::Path;
 
+#[cfg(not(no_occt))]
 #[repr(C)]
 struct OneOmiCadStats {
     faces: i32,
@@ -33,12 +35,18 @@ extern "C" {
     fn oneomi_cad_supported(in_path: *const std::os::raw::c_char) -> i32;
 }
 
+#[cfg(not(no_occt))]
 fn cstr(p: &str) -> Result<std::ffi::CString, String> {
     std::ffi::CString::new(p).map_err(|_| "路径含 NUL 字节".to_string())
 }
 
+#[cfg(no_occt)]
 fn unavailable_error() -> String {
-    "CAD 转换不可用：构建环境缺少 OCCT 头文件或 clang++".to_string()
+    if cfg!(target_os = "macos") {
+        "CAD 转换不可用：构建环境缺少 OCCT 头文件或 clang++".to_string()
+    } else {
+        "CAD 预览目前只支持 macOS".to_string()
+    }
 }
 
 /// 这个扩展名能不能走 OCCT 管线。
@@ -101,6 +109,7 @@ pub fn probe(_path: &str, _deflection: f64) -> Result<Value, String> {
 ///
 /// CAD 文件不带单位信息，但可以从体量反推 —— 用户看到"1.0 米"和
 /// "1000.0 米"对同一张图的直觉完全不同，影响缩放与打印判断。
+#[cfg(not(no_occt))]
 fn guess_unit(w: f64, h: f64, d: f64) -> &'static str {
     let max = w.max(h).max(d);
     if max <= 0.0 {
@@ -179,12 +188,13 @@ pub fn run_isolated(mode: &str, path: &str, quality: &str) -> Result<Value, Stri
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    crate::proc::own_process_group(&mut command);
-    let mut child = command
-        .spawn()
+    let mut child = crate::proc::spawn_in_group(&mut command)
         .map_err(|error| format!("启动 CAD 转换进程失败：{error}"))?;
     let status = match crate::proc::wait_or_kill(&mut child, CAD_WORKER_TIMEOUT, || false) {
-        Ok(status) => status,
+        Ok(status) => {
+            crate::proc::release_group(child.id());
+            status
+        }
         Err(failure) => {
             let _ = std::fs::remove_file(&result_path);
             return Err(match failure {
@@ -466,9 +476,7 @@ mod no_occt_tests {
     #[test]
     fn missing_occt_is_a_real_runtime_downgrade() {
         assert!(!is_supported("/tmp/example.step"));
-        assert!(probe("/tmp/example.step", 0.2).unwrap_err().contains("缺少 OCCT"));
-        assert!(to_gltf("/tmp/example.step", "/tmp/example.gltf", 0.2, 0.5)
-            .unwrap_err()
-            .contains("缺少 OCCT"));
+        assert_eq!(probe("/tmp/example.step", 0.2).unwrap_err(), unavailable_error());
+        assert_eq!(to_gltf("/tmp/example.step", "/tmp/example.gltf", 0.2, 0.5).unwrap_err(), unavailable_error());
     }
 }

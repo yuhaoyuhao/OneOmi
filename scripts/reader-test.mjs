@@ -17,7 +17,7 @@ function loadModule(relativePath, api, reactOverride = null) {
     useRef: (initial) => ({ current: initial }),
     useMemo: (fn) => fn(),
   };
-  return loadTs(relativePath, { react: fakeReact, "./api": { api } }, {
+  return loadTs(relativePath, { react: fakeReact, "./api": { api }, "./paths": loadTs("src/lib/paths.ts") }, {
     resolve: (specifier) => { throw new Error(`reader-test 不认识这个依赖：${specifier}`); },
   });
 }

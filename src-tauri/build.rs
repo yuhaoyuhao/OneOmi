@@ -73,6 +73,13 @@ fn main() {
         return;
     }
 
+    // vendor/occt 只有 macOS arm64 的 dylib，链接参数也是 Apple 专用。
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        println!("cargo:warning=OCCT 只随 macOS 构建，CAD 转换在此目标上不可用");
+        println!("cargo:rustc-cfg=no_occt");
+        return;
+    }
+
     let Some(inc) = occt_include_dir() else {
         println!("cargo:warning=OCCT 头文件缺失，CAD 转换能力将不可用");
         // 不写链接参数：Rust 侧由 cad.rs 的 no_occt 桩返回可读错误

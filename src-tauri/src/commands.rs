@@ -449,9 +449,13 @@ pub fn open_external(path: String) -> Result<(), String> {
     if !Path::new(&path).exists() {
         return Err(format!("文件不存在：{path}"));
     }
-    run_system_open(std::process::Command::new("open").arg(&path))
+    #[cfg(target_os = "macos")]
+    return run_system_open(std::process::Command::new("open").arg(&path));
+    #[cfg(not(target_os = "macos"))]
+    tauri_plugin_opener::open_path(&path, None::<&str>).map_err(|e| format!("系统未能打开文件：{e}"))
 }
 
+#[cfg(target_os = "macos")]
 fn run_system_open(command: &mut std::process::Command) -> Result<(), String> {
     let status = command.status().map_err(|e| format!("调用系统打开命令失败：{e}"))?;
     if status.success() { Ok(()) } else { Err(format!("系统未能打开文件（{status}）")) }
@@ -536,9 +540,10 @@ fn split_scheme(url: &str) -> Result<(&str, &str), String> {
 /// 在访达中显示。
 #[tauri::command(async)]
 pub fn reveal_in_finder(path: String) -> Result<(), String> {
-    run_system_open(std::process::Command::new("open")
-        .arg("-R")
-        .arg(&path))
+    #[cfg(target_os = "macos")]
+    return run_system_open(std::process::Command::new("open").arg("-R").arg(&path));
+    #[cfg(not(target_os = "macos"))]
+    tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|e| format!("系统未能显示文件：{e}"))
 }
 
 // ───────────────────────── Agent 通道 ─────────────────────────
@@ -944,7 +949,7 @@ pub fn copy_file(src: String, dst: String) -> Result<Value, String> {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
     #[test]
     fn failed_system_open_is_not_reported_as_success() {
         assert!(run_system_open(std::process::Command::new("/bin/sh").args(["-c", "exit 7"])).is_err());
@@ -977,6 +982,7 @@ mod tests {
     /// 🔴 这不是造出来的边界情况：Dropbox / OneDrive 的同步目录里
     ///    「最新」指向父目录是常态，iCloud 的「桌面」链接也是。
     ///    用户挂一个文件夹进来就可能带着环。
+    #[cfg(unix)]
     #[test]
     fn list_dir_deep_terminates_on_symlink_cycle() {
         let base = std::env::temp_dir().join(format!("oneomi-loop-{}", std::process::id()));
@@ -1270,6 +1276,7 @@ mod gate_tests {
     ///
     /// `DirEntry::file_type()` 不跟随符号链接，链接目录会被判成文件，
     /// 挂载 Dropbox/iCloud 目录时那些常用别名目录全都变成打不开的文件。
+    #[cfg(unix)]
     #[test]
     fn list_dir_deep_classifies_symlinked_dirs_as_dirs() {
         let base = scratch("linkdirs");

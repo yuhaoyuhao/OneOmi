@@ -2084,10 +2084,12 @@ mod tests {
         task
     }
 
+    #[cfg(unix)]
     fn run_with_fake_cli(task: &CheckTask, state: &Arc<codex_runner::RequestState>, executable: &Path) -> Result<CheckResponse, String> {
         run_with_fake_cli_and_refine(task, state, executable, &knowledge::refine)
     }
 
+    #[cfg(unix)]
     fn run_with_fake_cli_and_refine(
         task: &CheckTask,
         state: &Arc<codex_runner::RequestState>,
@@ -2103,10 +2105,14 @@ mod tests {
         )
     }
 
+    #[cfg(unix)]
     const VALID_ANSWER: &str = r##"{"answer":"检查完成","questions":[],"limitations":[],"sources":[{"evidenceId":"source_article","exactQuote":"原文"}],"checks":[{"kind":"correct","text":"理解忠实","sources":[{"evidenceId":"source_article","exactQuote":"原文结论"}],"suggestion":"继续保留条件"}],"supplements":[],"missingEvidence":{"queries":[]}}"##;
 
+    #[cfg(unix)]
     const ANSWER_WITH_GAP: &str = r##"{"answer":"检查完成","questions":[],"limitations":[],"sources":[],"checks":[{"kind":"correct","text":"理解忠实","sources":[{"evidenceId":"source_article","exactQuote":"原文结论"}],"suggestion":"继续保留条件"}],"supplements":[],"missingEvidence":{"queries":["反例"]}}"##;
 
+    // 假 CLI 是 /bin/sh 脚本。
+    #[cfg(unix)]
     #[test]
     fn mismatched_supplement_packet_keeps_first_round_result_as_partial() {
         let executable = codex_runner::test_support::fake_cli_answering(ANSWER_WITH_GAP);
@@ -2309,6 +2315,8 @@ mod tests {
         );
     }
 
+    // 假 CLI 是 /bin/sh 脚本。
+    #[cfg(unix)]
     #[test]
     fn single_round_through_fake_cli_completes_and_skips_supplement() {
         let executable = codex_runner::test_support::fake_cli_answering(VALID_ANSWER);
@@ -2325,6 +2333,8 @@ mod tests {
         let _ = std::fs::remove_file(executable);
     }
 
+    // 假 CLI 是 /bin/sh 脚本。
+    #[cfg(unix)]
     #[test]
     fn malformed_cli_answer_becomes_partial_with_failed_round() {
         let executable = codex_runner::test_support::fake_cli_answering("not json");
@@ -2354,6 +2364,8 @@ mod tests {
         }
     }
 
+    // 假 CLI 是 /bin/sh 脚本。
+    #[cfg(unix)]
     #[test]
     fn request_cancelled_through_the_lease_aborts_the_check() {
         let id = "knowledge-cancel-through-lease";

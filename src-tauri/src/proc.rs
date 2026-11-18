@@ -21,19 +21,146 @@ const WAIT_POLL: Duration = Duration::from_millis(20);
 ///
 /// 很多 CLI 会再 spawn 孙进程（Node launcher、解码器）。只杀 `Child` 会让
 /// 孙进程继续跑，还一直占着 stdout 管道；有了独立进程组才能整组终止。
+///
+/// Windows 没有进程组：这里只让子进程不弹控制台窗口，整组终止靠
+/// `spawn_in_group` 登记的 Job Object。
 pub(crate) fn own_process_group(command: &mut Command) {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW：GUI 应用启动 codex.cmd、soffice.com 这类控制台程序时不弹黑窗。
+        command.creation_flags(0x0800_0000);
+    }
+    #[cfg(not(any(unix, windows)))]
     let _ = command;
+}
+
+/// 启动子进程，使它连同以后派生的进程都能被 `kill_group` 整组终止。
+///
+/// 调用方等到子进程正常退出后，必须调用 `kill_group` 或 `release_group`，
+/// 否则 Windows 上登记的 Job 句柄不会释放。
+pub(crate) fn spawn_in_group(command: &mut Command) -> std::io::Result<Child> {
+    own_process_group(command);
+    let child = command.spawn()?;
+    #[cfg(windows)]
+    job::assign(&child);
+    Ok(child)
+}
+
+/// 子进程已正常退出、不需要再终止它的进程组时，释放登记的资源。
+/// 只有 Windows 有要释放的 Job 句柄。
+pub(crate) fn release_group(pid: u32) {
+    #[cfg(windows)]
+    job::release(pid);
+    #[cfg(not(windows))]
+    let _ = pid;
+}
+
+/// 进程是否仍在运行。没有权限查询的进程按存活处理。
+pub(crate) fn pid_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
+        if pid <= 0 {
+            return false;
+        }
+        // SAFETY: kill(pid, 0) 只探测进程是否存在，不发送信号。
+        if unsafe { libc::kill(pid, 0) } == 0 {
+            return true;
+        }
+        std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(windows)]
+    {
+        job::pid_alive(pid)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+/// Windows 上的进程树：每个 `spawn_in_group` 启动的子进程放进一个 Job，
+/// `kill_group` 终止整个 Job。
+///
+/// 子进程在 spawn 返回到 assign 之间派生的进程不在 Job 里。这段窗口只有
+/// 几条系统调用，codex/soffice 的启动器来不及在其中派生子进程。
+#[cfg(windows)]
+mod job {
+    use super::{Child, HashMap, Mutex};
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::OnceLock;
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    const STILL_ACTIVE: u32 = 259;
+
+    /// pid → Job 句柄。HANDLE 是裸指针，不是 Send，所以存成 usize。
+    fn jobs() -> &'static Mutex<HashMap<u32, usize>> {
+        static JOBS: OnceLock<Mutex<HashMap<u32, usize>>> = OnceLock::new();
+        JOBS.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    /// 建 Job 失败时不登记；`kill_process_group` 仍会用 `Child::kill` 终止根进程。
+    pub(super) fn assign(child: &Child) {
+        // SAFETY: 句柄由本函数创建；登记失败的分支立即关闭它。
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return;
+            }
+            if AssignProcessToJobObject(job, child.as_raw_handle() as HANDLE) == 0 {
+                CloseHandle(job);
+                return;
+            }
+            if let Some(stale) = jobs().lock().insert(child.id(), job as usize) {
+                CloseHandle(stale as HANDLE);
+            }
+        }
+    }
+
+    pub(super) fn terminate(pid: u32) {
+        let Some(job) = jobs().lock().remove(&pid) else { return };
+        // SAFETY: 登记表里的句柄只在这里和 `release` 中取出并关闭一次。
+        unsafe {
+            TerminateJobObject(job as HANDLE, 1);
+            CloseHandle(job as HANDLE);
+        }
+    }
+
+    pub(super) fn release(pid: u32) {
+        let Some(job) = jobs().lock().remove(&pid) else { return };
+        // SAFETY: 同 `terminate`。Job 没有设置 KILL_ON_JOB_CLOSE，关闭句柄不会杀进程。
+        unsafe {
+            CloseHandle(job as HANDLE);
+        }
+    }
+
+    pub(super) fn pid_alive(pid: u32) -> bool {
+        // SAFETY: 只查询退出码，句柄在返回前关闭。
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return GetLastError() == ERROR_ACCESS_DENIED;
+            }
+            let mut code = 0u32;
+            let queried = GetExitCodeProcess(handle, &mut code) != 0;
+            CloseHandle(handle);
+            queried && code == STILL_ACTIVE
+        }
+    }
 }
 
 /// 向以 `pid` 为组长的进程组广播 SIGKILL。组已空时内核返回 ESRCH，忽略即可。
 ///
-/// 只对经过 `own_process_group` 启动的子进程调用：那时 pid 就是它独占的 PGID，
+/// 只对经过 `spawn_in_group` 启动的子进程调用：那时 pid 就是它独占的 PGID，
 /// 负值不会命中别的进程组。
 pub(crate) fn kill_group(pid: u32) {
     #[cfg(unix)]
@@ -46,7 +173,9 @@ pub(crate) fn kill_group(pid: u32) {
             }
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    job::terminate(pid);
+    #[cfg(not(any(unix, windows)))]
     let _ = pid;
 }
 
@@ -100,7 +229,8 @@ pub(crate) enum WaitFailure {
 
 /// 等子进程退出。超时、被取消或等待出错时终止整个进程组并回收，再返回原因。
 ///
-/// 子进程必须经过 `own_process_group` 启动。
+/// 子进程必须经过 `spawn_in_group` 启动。正常退出时不终止进程组，
+/// 调用方随后自己调用 `kill_group` 或 `release_group`。
 pub(crate) fn wait_or_kill(
     child: &mut Child,
     timeout: Duration,
@@ -140,12 +270,7 @@ pub(crate) enum RunFailure {
 /// 管道必须边跑边读。等进程退出后再读的写法，在输出超过管道缓冲区时会让
 /// 子进程卡在写上，直到超时。
 pub(crate) fn run_captured(command: &mut Command, timeout: Duration, output_limit: usize) -> Result<Captured, RunFailure> {
-    own_process_group(command);
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+    let mut child = spawn_in_group(command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()))
         .map_err(RunFailure::Spawn)?;
     let stdout = child.stdout.take().map(|pipe| drain_bounded(pipe, output_limit));
     let stderr = child.stderr.take().map(|pipe| drain_bounded(pipe, output_limit));
@@ -202,12 +327,11 @@ impl CancellableChild {
     ///    spawn 之后、登记之前看到空槽位而返回，随后 worker 才把子进程放进来，
     ///    这个子进程就再也没人取消。
     pub(crate) fn spawn(&self, command: &mut Command) -> Result<ChildPipes, SpawnFailure> {
-        own_process_group(command);
         let mut slot = self.child.lock();
         if self.is_cancelled() {
             return Err(SpawnFailure::Cancelled);
         }
-        let mut child = command.spawn().map_err(SpawnFailure::Io)?;
+        let mut child = spawn_in_group(command).map_err(SpawnFailure::Io)?;
         let pipes = ChildPipes { stdin: child.stdin.take(), stdout: child.stdout.take(), stderr: child.stderr.take() };
         *slot = Some(child);
         Ok(pipes)
@@ -267,13 +391,13 @@ impl CancellableChild {
         self.terminate();
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn has_child(&self) -> bool {
         self.child.lock().is_some()
     }
 
     /// 测试直接放入一个已启动的子进程，跳过 `spawn` 的管道处理。
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn adopt(&self, child: Child) {
         *self.child.lock() = Some(child);
     }

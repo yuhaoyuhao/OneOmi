@@ -15,6 +15,7 @@ import {
   type ReactNode,
 } from "react";
 import { api, extIcon, formatSize, formatTime, store } from "../lib/api";
+import { shortcutLabel } from "../lib/platform";
 import type { DirEntry, SidebarFolder, SidebarState, TagsState } from "../lib/types";
 import { progressLabel, relativeTime, useReadingProgress } from "../lib/readingProgress";
 import "./sidebar.css";
@@ -447,8 +448,8 @@ export function Sidebar({
         {query ? (
           <button type="button" className="omi-search-clear" onClick={() => setQuery("")} aria-label="清除搜索">×</button>
         ) : onSearchGlobal ? (
-          <button type="button" className="omi-search-global" onClick={onSearchGlobal} title="搜索文件、笔记、知识库与操作">⌘K</button>
-        ) : <kbd>⌘K</kbd>}
+          <button type="button" className="omi-search-global" onClick={onSearchGlobal} title="搜索文件、笔记、知识库与操作">{shortcutLabel("⌘K")}</button>
+        ) : <kbd>{shortcutLabel("⌘K")}</kbd>}
       </div>
 
       {selectMode && tab === "files" && (

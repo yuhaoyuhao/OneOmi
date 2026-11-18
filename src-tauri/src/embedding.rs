@@ -207,9 +207,7 @@ impl RunningHelper {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
-        proc::own_process_group(&mut command);
-
-        let mut child = command.spawn().map_err(EmbeddingError::Process)?;
+        let mut child = proc::spawn_in_group(&mut command).map_err(EmbeddingError::Process)?;
         let stdout = child.stdout.take().ok_or_else(|| {
             EmbeddingError::Process(io::Error::new(
                 io::ErrorKind::BrokenPipe,
@@ -745,6 +743,10 @@ impl EmbeddingRuntime {
 /// `ONEOMI_EMBEDDING_DIR`; release builds only inspect the app's Resources
 /// directory (`Contents/Resources/embedding`).
 pub fn production_runtime() -> Result<EmbeddingRuntime, String> {
+    // helper 与 ONNX Runtime 都是 macOS arm64 二进制，其他系统不随包分发。
+    if !cfg!(target_os = "macos") {
+        return Err("语义检索目前只支持 macOS".into());
+    }
     let resource_dir = if cfg!(debug_assertions) {
         if let Ok(path) = std::env::var("ONEOMI_EMBEDDING_DIR") {
             PathBuf::from(path)

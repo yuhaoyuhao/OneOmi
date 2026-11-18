@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { shortcutLabel } from "../lib/platform";
 import "./ai-actions.css";
 
 interface Props {
@@ -49,7 +50,7 @@ export function AiActionsMenu({
         <div><strong>AI 工作台</strong><small>{agentOnline ? "Agent 已接入" : "Agent 尚未接入"}</small></div>
       </div>
       <button type="button" role="menuitem" onClick={() => { onClose(); onChat(); }}>
-        <span className="ai-actions-icon">⌁</span><span><strong>和 Agent 对话</strong><small>带着当前文件、页码和选区提问</small></span><kbd>⌘ ↵</kbd>
+        <span className="ai-actions-icon">⌁</span><span><strong>和 Agent 对话</strong><small>带着当前文件、页码和选区提问</small></span><kbd>{shortcutLabel("⌘ ↵")}</kbd>
       </button>
       {canCheckDocument && <button type="button" role="menuitem" onClick={() => { onClose(); onCheckDocument(); }}>
         <span className="ai-actions-icon">✓</span><span><strong>检查我对整篇的理解</strong><small>先核对证据与预算，再主动开始</small></span>

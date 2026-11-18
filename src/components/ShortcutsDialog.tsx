@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import { useFocusTrap } from "../lib/useFocusTrap";
+import { shortcutLabel } from "../lib/platform";
 import "./shortcuts.css";
 
 interface Props {
@@ -58,7 +59,7 @@ export function ShortcutsDialog({ onClose }: Props) {
               {section.items.map(([keys, label]) => (
                 <div className="shortcut-row" key={label}>
                   <span>{label}</span>
-                  <kbd>{keys}</kbd>
+                  <kbd>{shortcutLabel(keys)}</kbd>
                 </div>
               ))}
             </section>

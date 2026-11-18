@@ -9,6 +9,7 @@ import { AGENT_LABELS, AGENT_NAMES } from "../lib/agentNames";
 import { marked } from "marked";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { isWindows, shortcutLabel } from "../lib/platform";
 import {
   autoTitleSession,
   mergeChatSessionMeta,
@@ -885,7 +886,7 @@ export function ChatPanel({
             ref={textareaRef}
             value={draft}
             rows={2}
-            placeholder="说点什么…（⌘↵ / Ctrl↵ 发送）"
+            placeholder={`说点什么…（${isWindows() ? shortcutLabel("⌘↵") : "⌘↵ / Ctrl↵"} 发送）`}
             aria-label="发送给 Agent 的消息"
             aria-keyshortcuts="Control+Enter Meta+Enter"
             onPointerDown={captureSelection}

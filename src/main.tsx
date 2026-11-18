@@ -5,7 +5,9 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./styles.css";
 import "./workspace.css";
 import { installExternalLinkGuard } from "./lib/externalLinks";
+import { applyPlatformAttribute } from "./lib/platform";
 
+applyPlatformAttribute();
 installExternalLinkGuard();
 
 // 🔴 ErrorBoundary 必须在 StrictMode 外面一层：它兜的是"整棵树渲染失败"，

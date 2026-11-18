@@ -24,6 +24,7 @@ impl CaptureTemp {
         for _ in 0..100 {
             let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
             let path = std::env::temp_dir().join(format!("oneomi-shot-{}-{stamp}-{}", std::process::id(), NEXT_CAPTURE.fetch_add(1, Ordering::Relaxed)));
+            #[cfg_attr(not(unix), allow(unused_mut))]
             let mut builder = std::fs::DirBuilder::new();
             #[cfg(unix)] { use std::os::unix::fs::DirBuilderExt; builder.mode(0o700); }
             match builder.create(&path) {
@@ -40,12 +41,13 @@ impl Drop for CaptureTemp {
 }
 
 fn wait_capture(command: &mut Command, timeout: Duration) -> Result<ExitStatus, String> {
-    proc::own_process_group(command);
-    let mut child = command.spawn().map_err(|e| format!("调用截图进程失败：{e}"))?;
-    proc::wait_or_kill(&mut child, timeout, || false).map_err(|failure| match failure {
+    let mut child = proc::spawn_in_group(command).map_err(|e| format!("调用截图进程失败：{e}"))?;
+    let status = proc::wait_or_kill(&mut child, timeout, || false).map_err(|failure| match failure {
         proc::WaitFailure::Io(error) => format!("等待截图进程失败：{error}"),
         _ => "截图超时，已终止；请检查屏幕录制权限后重试".into(),
-    })
+    })?;
+    proc::release_group(child.id());
+    Ok(status)
 }
 
 /// 截屏。`out` 为 None 时截整个主屏；给了 `region` 就只截那一块
@@ -58,6 +60,9 @@ pub fn capture(out: Option<&str>, region: Option<Region>) -> Result<Value, Strin
         // extension.  Validate before spawning it so a caller cannot turn a
         // screenshot request into an arbitrary-file overwrite.
         crate::paths::validate_external_output(Path::new(path), &["png"])?;
+    }
+    if !cfg!(target_os = "macos") {
+        return Err("截图目前只支持 macOS".into());
     }
     let temp = CaptureTemp::new()?;
     let target = out
@@ -192,20 +197,23 @@ mod tests {
         let managed_error = capture(Some(managed.to_string_lossy().as_ref()), None).unwrap_err();
         assert!(managed_error.contains("数据目录"), "实际：{managed_error}");
 
-        let dir = std::env::temp_dir().join(format!(
-            "oneomi-capture-link-{}-{}",
-            std::process::id(),
-            NEXT_CAPTURE.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let victim = dir.join("victim");
-        let link = dir.join("capture.png");
-        std::fs::write(&victim, b"must survive").unwrap();
-        std::os::unix::fs::symlink(&victim, &link).unwrap();
-        let link_error = capture(Some(link.to_string_lossy().as_ref()), None).unwrap_err();
-        assert!(link_error.contains("符号链接"), "实际：{link_error}");
-        assert_eq!(std::fs::read(&victim).unwrap(), b"must survive");
-        std::fs::remove_dir_all(&dir).unwrap();
+        #[cfg(unix)]
+        {
+            let dir = std::env::temp_dir().join(format!(
+                "oneomi-capture-link-{}-{}",
+                std::process::id(),
+                NEXT_CAPTURE.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let victim = dir.join("victim");
+            let link = dir.join("capture.png");
+            std::fs::write(&victim, b"must survive").unwrap();
+            std::os::unix::fs::symlink(&victim, &link).unwrap();
+            let link_error = capture(Some(link.to_string_lossy().as_ref()), None).unwrap_err();
+            assert!(link_error.contains("符号链接"), "实际：{link_error}");
+            assert_eq!(std::fs::read(&victim).unwrap(), b"must survive");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
     }
 
     /// 🔴 不带 region 时必须保持「整屏」的原行为（capture_screen 依赖它），

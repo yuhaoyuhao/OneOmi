@@ -129,6 +129,8 @@ MiniMax Code 通过官方 `mcode exec` 无头入口接入。`watch` 把整段任
 
 agent 干完活用同一个 `oneomi.mjs` 路径调用 `say` 回一句、`open` 把结果弹到你面前。也可以把该路径加入 shell alias。
 
+Windows 版的 CLI 在安装目录的 `cli\` 下，入口是 `oneomi.cmd`。把这个目录加入 PATH 后运行 `oneomi watch --agent claude`（或 `codex`、`minimax`）。派活改走 `cmd.exe`，`watch` 会把 `cli\` 放进 agent 的 PATH，agent 可以直接调用 `oneomi say`。Windows 上不支持 `hermes`：它只能从命令行参数接收任务。
+
 ### 作为 MCP Server
 
 ```bash
@@ -238,6 +240,40 @@ npm run release:macos    # 正式发布：Developer ID + hardened runtime + 公�
 ```
 
 `npm run tauri:build` 使用 ad-hoc 签名，**不可分发**。正式发布需要设置 `ONEOMI_SIGN_IDENTITY`，以及 `ONEOMI_NOTARY_PROFILE` 或 `ONEOMI_APPLE_ID` / `ONEOMI_APPLE_TEAM_ID` / `ONEOMI_APPLE_PASSWORD`；`npm run release:macos -- --dry-run` 只校验参数并打印将执行的步骤。发布脚本先跑 `postbuild.mjs --release` 验证签名与 hardened runtime，公证后再跑 `--notarized` 验证 stapler 票据与 Gatekeeper 评估。
+
+### Windows（最小可用版，未在真机验证）
+
+Windows 安装包只在 macOS 上交叉打包验证过，没有在 Windows 上安装或运行过。
+
+在 macOS 上打 Windows 安装包：
+
+1. 安装工具链（只需一次）：
+
+   ```bash
+   rustup target add x86_64-pc-windows-gnu
+   brew install mingw-w64 makensis
+   ```
+
+2. 打包：
+
+   ```bash
+   npm run tauri:build:windows
+   ```
+
+   产物是 `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/OneOmi_<版本>_x64-setup.exe`，没有签名。
+
+说明：
+
+- 脚本去掉了代理环境变量。Tauri 通过本机 HTTP 代理下载 `nsis_tauri_utils.dll` 时会报 `io: unexpected end of file`，直连可以下载。
+- 插件下载后缓存在 `~/Library/Caches/tauri/NSIS/`。升级 `@tauri-apps/cli` 或清掉这个目录后，打包会重新下载插件，此时必须能直连 GitHub。
+- 交叉打包被 Tauri 标为实验性。正式发布前，必须在 Windows 主机上用 MSVC 工具链重新打包（`npx tauri build`），并签名。
+- Windows 构建不检查 macOS 专属资源，不跑 `postbuild`，配置见 `src-tauri/tauri.windows.conf.json`。
+
+Windows 版的范围：
+
+- 支持：阅读、Office（使用系统安装的 LibreOffice）、EPUB、agent 通道和 CLI。
+- 不支持：PDF OCR、语义检索、CAD 预览、HEIC/RAW 转码和截图。调用时报「目前只支持 macOS」。
+- 数据目录是 `%USERPROFILE%\.oneomi`，与 CLI 使用同一个目录。
 
 Office 阅读需要 LibreOffice。开发时会查找 `ONEOMI_OFFICE_BIN`、系统安装和本机运行时；打包前 `scripts/prepare-office-runtime.mjs` 将本机 LibreOffice.app 复制到应用资源中，保留原许可证，不联网下载安装。暂存缓存以整棵 `.app` 的内容摘要为键，复制后重新摘要校验；可用 `ONEOMI_OFFICE_RUNTIME=/绝对路径/LibreOffice.app` 指定来源。当前 arm64 验收运行时约 414MB；缺少引擎时明确说明并提供重试和外部打开。
 

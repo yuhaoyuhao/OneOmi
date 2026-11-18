@@ -461,7 +461,9 @@ fn validate_evidence(evidence: &[String], sources: &[&String; 3]) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codex_runner::test_support::{fake_cli_answering, fake_state};
+    use crate::codex_runner::test_support::fake_state;
+    #[cfg(unix)]
+    use crate::codex_runner::test_support::fake_cli_answering;
 
     fn source(quote: &str) -> ReadingSource {
         ReadingSource {
@@ -548,6 +550,7 @@ mod tests {
     }
 
 
+    #[cfg(unix)]
     fn run_fake(executable: &std::path::Path, task: &ReadingAiTask) -> String {
         CodexSession::with_executable(executable.to_path_buf(), RESPONSE_SCHEMA)
             .unwrap()
@@ -556,6 +559,8 @@ mod tests {
             .answer
     }
 
+    // 假 CLI 是 /bin/sh 脚本。
+    #[cfg(unix)]
     #[test]
     fn fake_cli_success_and_exact_evidence_passes() {
         let executable = fake_cli_answering(
@@ -569,6 +574,8 @@ mod tests {
         let _ = std::fs::remove_file(executable);
     }
 
+    // 假 CLI 是 /bin/sh 脚本。
+    #[cfg(unix)]
     #[test]
     fn fake_cli_bad_citation_is_rejected() {
         let executable = fake_cli_answering(

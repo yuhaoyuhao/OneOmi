@@ -635,7 +635,8 @@ fn resolve_engine(resource_dir: Option<&Path>) -> Result<OfficeEngine, String> {
         format!("找到候选程序但版本探测失败：{}", probe_errors.join("；"))
     };
     Err(format!(
-        "未找到可用的 LibreOffice/soffice（{detail}）。请安装 LibreOffice，或设置 ONEOMI_OFFICE_BIN，或将 LibreOffice.app 放入应用 Resources/office/。"
+        "未找到可用的 LibreOffice/soffice（{detail}）。请安装 LibreOffice，或设置 ONEOMI_OFFICE_BIN{}。",
+        if cfg!(target_os = "macos") { "，或将 LibreOffice.app 放入应用 Resources/office/" } else { "" }
     ))
 }
 
@@ -648,6 +649,28 @@ fn engine_candidates(resource_dir: Option<&Path>) -> Vec<PathBuf> {
         candidates.push(resource.join("office/LibreOffice.app/Contents/MacOS/soffice"));
         candidates.push(resource.join("LibreOffice.app/Contents/MacOS/soffice"));
         candidates.push(resource.join("office/soffice"));
+    }
+    // Windows：soffice.com 是控制台入口，会把转换日志写到 stdout；
+    // soffice.exe 是 GUI 程序，没有 stdout。所以 .com 排在前面。
+    #[cfg(windows)]
+    {
+        if let Some(resource) = resource_dir {
+            candidates.push(resource.join("office/program/soffice.com"));
+            candidates.push(resource.join("office/program/soffice.exe"));
+        }
+        for variable in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
+            if let Some(root) = std::env::var_os(variable) {
+                let program = PathBuf::from(root).join("LibreOffice").join("program");
+                candidates.push(program.join("soffice.com"));
+                candidates.push(program.join("soffice.exe"));
+            }
+        }
+        if let Some(path) = std::env::var_os("PATH") {
+            for directory in std::env::split_paths(&path) {
+                candidates.push(directory.join("soffice.com"));
+                candidates.push(directory.join("soffice.exe"));
+            }
+        }
     }
     candidates.push(PathBuf::from(
         "/Applications/LibreOffice.app/Contents/MacOS/soffice",
@@ -1247,6 +1270,12 @@ fn xml_attribute(
 
 fn file_url(path: &Path) -> String {
     let text = path.to_string_lossy();
+    // Windows：`C:\a\b` → `/C:/a/b`，拼成 `file:///C:/a/b`；去掉 `\\?\` 前缀。
+    #[cfg(windows)]
+    let text = {
+        let slashed = text.trim_start_matches(r"\\?\").replace('\\', "/");
+        if slashed.starts_with('/') { slashed } else { format!("/{slashed}") }
+    };
     let mut encoded = String::with_capacity(text.len() + 8);
     for byte in text.as_bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b':' | b'-' | b'_' | b'.' | b'~') {
@@ -1295,7 +1324,8 @@ fn display_process_text(bytes: &[u8]) -> String {
 
 // ---------- tests ----------
 
-#[cfg(test)]
+// 假 Office 引擎是 /bin/sh 脚本，只能在 Unix 上运行。
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::thread;

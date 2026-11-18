@@ -1,0 +1,2 @@
+# cmd.exe 解析批处理时依赖 CRLF 换行。
+*.cmd text eol=crlf

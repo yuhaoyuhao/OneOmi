@@ -7,7 +7,7 @@
 // 🔴 长内容一律走 stdin —— 几万字的翻译放不进命令行参数，
 //    而且拼进 argv 会撞上引号与长度限制。
 
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { mdToHtml, writeOutFile } from "./common.mjs";
 
 // 🔴 stdout 只出 JSON —— 任何未捕获异常都往 stderr 走。
@@ -82,7 +82,7 @@ async function main() {
     );
     process.exit(1);
   }
-  const title = ti >= 0 ? (argv[ti + 1] ?? "") : (out.split("/").pop() ?? "");
+  const title = ti >= 0 ? (argv[ti + 1] ?? "") : (basename(out) ?? "");
 
   const ext = (out.split(".").pop() ?? "md").toLowerCase();
   const body = ext === "html" ? mdToHtml(content, title) : content;

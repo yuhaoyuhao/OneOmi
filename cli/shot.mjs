@@ -8,7 +8,7 @@
 
 import { writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { submitControlRequest } from "./channel.mjs";
 
@@ -25,7 +25,7 @@ process.on("unhandledRejection", (e) => {
 });
 
 
-const selfName = (fileURLToPath(import.meta.url).split("/").pop() ?? "").replace(/\.mjs$/, "");
+const selfName = (basename(fileURLToPath(import.meta.url)) ?? "").replace(/\.mjs$/, "");
 if (selfName !== "shot") {
   await import("./see.mjs");
 } else {

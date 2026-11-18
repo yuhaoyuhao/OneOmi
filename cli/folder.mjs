@@ -18,7 +18,7 @@
 //    agent 整理文件时最容易出的错就是"顺手删了"，所以这里连 rm 文件的入口都不给。
 
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, statSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { acquireDataFileLock, fieldArray, readDataJson, snapshotFile } from "./common.mjs";
@@ -42,7 +42,7 @@ process.on("unhandledRejection", (e) => {
 const DATA_DIR = process.env.ONEOMI_HOME ?? join(homedir(), ".oneomi");
 const FILE = join(DATA_DIR, "sidebar.json");
 
-const selfName = (fileURLToPath(import.meta.url).split("/").pop() ?? "").replace(/\.mjs$/, "");
+const selfName = (basename(fileURLToPath(import.meta.url)) ?? "").replace(/\.mjs$/, "");
 if (selfName !== "folder") {
   await import("./see.mjs");
 } else {

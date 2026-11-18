@@ -778,6 +778,7 @@ mod tests {
         .unwrap()
     }
 
+    #[cfg(unix)]
     #[test]
     fn inlines_local_assets_and_rejects_paths_outside_the_html_dir() {
         let root = std::env::temp_dir().join(format!(

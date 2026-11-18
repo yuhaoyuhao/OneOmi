@@ -58,20 +58,12 @@ fn data_lock_is_stale(dir: &Path) -> bool {
         .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
     if let Some(owner) = owner {
         if let Some(pid) = owner.get("pid").and_then(|value| value.as_i64()) {
-            #[cfg(unix)]
-            {
-                let alive = pid > 0
-                    && unsafe { libc::kill(pid as i32, 0) == 0 };
-                if alive && lock_owner_age(&owner).is_some_and(|age| age < 60_000) {
-                    return false;
-                }
-                if alive {
-                    return true;
-                }
+            let alive = u32::try_from(pid).is_ok_and(|pid| pid > 0 && crate::proc::pid_alive(pid));
+            if alive && lock_owner_age(&owner).is_some_and(|age| age < 60_000) {
+                return false;
             }
-            #[cfg(not(unix))]
-            {
-                let _ = pid;
+            if alive {
+                return true;
             }
         }
     }
@@ -739,6 +731,7 @@ mod tests {
     ///
     /// 只按字面 rename 的话，链接本身被换成普通文件，用户真正在编辑的
     /// 目标文件一个字都没变 —— 表现为「保存成功但内容没变」。
+    #[cfg(unix)]
     #[test]
     fn atomic_write_follows_symlinks_and_keeps_mode() {
         use std::os::unix::fs::PermissionsExt;

@@ -1,5 +1,7 @@
 .app { position: relative; }
+/* macOS 的 Overlay 标题栏要给左上角红绿灯留 84px；Windows 保留系统标题栏，这里只是工具栏。 */
 .titlebar { padding: 0 18px 0 84px; gap: 10px; background: var(--bg); border-color: color-mix(in srgb, var(--border) 45%, transparent); }
+:root[data-platform="windows"] .titlebar { padding-left: 18px; }
 .brand-button { display: inline-flex; align-items: center; width: 132px; flex-shrink: 0; text-align: left; padding: 0 7px; background: none; border: 0; font: italic 24px Georgia, serif; letter-spacing: -1px; cursor: pointer; }
 .brand-icon { width: 27px; height: 27px; margin-right: 7px; }
 .cards-entry { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }

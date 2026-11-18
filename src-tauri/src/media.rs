@@ -2,7 +2,9 @@
 
 use serde_json::{json, Value};
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(target_os = "macos", test))]
+use std::path::PathBuf;
 
 const MAX_IMAGE_BYTES: u64 = 128 * 1024 * 1024;
 // Keep decoded previews near 96 MiB at four bytes per pixel, before WebView overhead.
@@ -344,6 +346,7 @@ fn validate_preview_dimensions(width: u32, height: u32, label: &str) -> Result<(
     Ok(())
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn preview_resize_limit_for_dimensions(width: u32, height: u32) -> Option<u32> {
     if width == 0 || height == 0 || !exceeds_preview_limit(width, height) {
         return None;
@@ -645,7 +648,9 @@ fn psd_thumbnail(
 ///
 /// 🔴 用 RAII 而不是手动 `remove_dir_all`：手动清理必然会漏掉某条
 ///    提前返回的路径，而转换失败恰恰是最需要清理的时候。
+#[cfg(any(target_os = "macos", test))]
 struct TempDir(PathBuf);
+#[cfg(any(target_os = "macos", test))]
 impl TempDir {
     fn new(tag: &str) -> std::io::Result<Self> {
         // 🔴 名字带随机后缀：只含 pid 的话，崩溃重启后 pid 可能被复用，
@@ -665,6 +670,7 @@ impl TempDir {
         &self.0
     }
 }
+#[cfg(any(target_os = "macos", test))]
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);

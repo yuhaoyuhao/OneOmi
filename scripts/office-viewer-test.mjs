@@ -12,6 +12,7 @@ const api = {
 };
 const { OfficeViewer } = loadTs("src/viewers/OfficeViewer.tsx", {
   "../lib/api": { api },
+  "../lib/paths": loadTs("src/lib/paths.ts"),
   "./PdfViewer": { PdfViewer: ({ path, sourcePath }) => React.createElement("div", { "data-original": path, "data-pdf": sourcePath }) },
   "./PagedTableViewer": { PagedTableViewer: ({ path, formulaPath }) => React.createElement("div", { "data-table": path, "data-formulas": formulaPath }) },
 });

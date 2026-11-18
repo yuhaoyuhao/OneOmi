@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ComponentProps } from "react";
 import { api } from "../lib/api";
+import { basename } from "../lib/paths";
 import type { OfficePreview } from "../lib/officeTypes";
 import { PdfViewer } from "./PdfViewer";
 import { PagedTableViewer } from "./PagedTableViewer";
@@ -19,7 +20,7 @@ export function OfficeViewer(props: PdfProps) {
   const [startedAt, setStartedAt] = useState(Date.now());
   const [elapsed, setElapsed] = useState(0);
   const requestIdRef = useRef<string>(crypto.randomUUID());
-  const fileName = path.split("/").pop() ?? path;
+  const fileName = basename(path) || path;
 
   useEffect(() => {
     const timer = window.setInterval(() => setElapsed(Math.max(0, Math.floor((Date.now() - startedAt) / 1000))), 1000);

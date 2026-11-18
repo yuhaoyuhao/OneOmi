@@ -18,6 +18,7 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build && node scripts/postbuild.mjs",
+    "tauri:build:windows": "env -u HTTPS_PROXY -u https_proxy -u HTTP_PROXY -u http_proxy -u ALL_PROXY -u all_proxy tauri build --target x86_64-pc-windows-gnu --bundles nsis",
     "cli": "node cli/oneomi.mjs",
     "pretest": "node scripts/check-version.mjs",
     "test": "node scripts/run-tests.mjs",

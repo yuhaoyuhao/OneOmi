@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { extIcon } from "../lib/api";
+import { basename, dirname, separatorOf, stripVerbatimPrefix } from "../lib/paths";
+import { shortcutLabel } from "../lib/platform";
 
 /** 由构建期注入；测试里没有这个全局，回落到不带版本号。 */
 const APP_VERSION = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "";
@@ -31,29 +33,29 @@ export function Home({ recent, onOpen, onResume, onPick, onFolder, onNew, childr
     <p className="welcome-subtitle">你的文件，你的想法。都在这里。</p>
     <div className="welcome-rule" />
     <div className="welcome-actions">
-      <button onClick={onPick}><Icon name="file" size={23} /><span>打开文件<small>文档、图片、代码与更多格式</small></span><kbd>⌘ O</kbd></button>
-      <button onClick={onNew}><Icon name="plus" size={23} /><span>写点什么<small>新建 Markdown，记录一个想法</small></span><kbd>⌘ N</kbd></button>
+      <button onClick={onPick}><Icon name="file" size={23} /><span>打开文件<small>文档、图片、代码与更多格式</small></span><kbd>{shortcutLabel("⌘ O")}</kbd></button>
+      <button onClick={onNew}><Icon name="plus" size={23} /><span>写点什么<small>新建 Markdown，记录一个想法</small></span><kbd>{shortcutLabel("⌘ N")}</kbd></button>
       <button onClick={onFolder}><Icon name="folder" size={23} /><span>打开文件夹<small>把本地资料整理到工作台</small></span><Icon name="arrow" size={14} /></button>
     </div>
     <p className="drop-hint">也可以将文件或文件夹直接拖到窗口中</p>
     {recent.length > 0 ? <div className="welcome-recent"><h2>继续阅读</h2>{recent.slice(0, 5).map(path => <button key={path} onClick={() => (onResume ?? onOpen)(path)} title={path}>
-      <span className="file-type">{extIcon(path.split(".").pop() ?? "")}</span><span>{path.split("/").pop()}<small>{path.slice(0, path.lastIndexOf("/"))}</small></span><Icon name="arrow" size={14} />
+      <span className="file-type">{extIcon(path.split(".").pop() ?? "")}</span><span>{basename(path) || path}<small>{dirname(path) === "." ? "" : dirname(path)}</small></span><Icon name="arrow" size={14} />
     </button>)}</div> : <div className="welcome-empty"><strong>从第一份资料开始</strong><span>打开文件后，最近阅读和进度会出现在这里。也可以把文件直接拖进窗口。</span></div>}
     <footer>本地文件 · 离线阅读 · 按需连接 AI</footer>
   </section></div>;
 }
 
 export function PathBreadcrumb({ path, folder = false }: { path: string; folder?: boolean }) {
-  const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
-  const rooted = normalized.startsWith("/");
-  const parts = normalized.split("/").filter(Boolean);
-  const name = parts.pop() ?? normalized;
-  const parent = `${rooted ? "/" : ""}${parts.join("/")}`;
-  const parentShort = parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : parent;
+  const shown = stripVerbatimPrefix(path);
+  const sep = separatorOf(shown);
+  const name = basename(shown) || shown;
+  const parent = dirname(shown) === "." ? "" : dirname(shown);
+  const parentParts = parent.split(/[\\/]/).filter(Boolean);
+  const parentShort = parentParts.length > 2 ? `…${sep}${parentParts.slice(-2).join(sep)}` : parent;
   return (
     <span className="crumb path-breadcrumb" title={path}>
       <Icon name={folder ? "folder" : "file"} size={13} />
-      {parentShort && <span className="path-breadcrumb-parent">{parentShort}{parentShort.endsWith("/") ? "" : "/"}</span>}
+      {parentShort && <span className="path-breadcrumb-parent">{parentShort}{/[\\/]$/.test(parentShort) ? "" : sep}</span>}
       <strong className="path-breadcrumb-name">{name}</strong>
     </span>
   );
@@ -88,7 +90,7 @@ export function Settings({ theme, onTheme, onClose, onVersions, onAgentSetup, on
     </section>
     <section className="settings-section">
       <p>工作台</p>
-      {onFocusMode && <button className="settings-row" onClick={onFocusMode}>{focusMode ? "退出专注阅读" : "进入专注阅读"}<kbd>⌘⇧F</kbd></button>}
+      {onFocusMode && <button className="settings-row" onClick={onFocusMode}>{focusMode ? "退出专注阅读" : "进入专注阅读"}<kbd>{shortcutLabel("⌘⇧F")}</kbd></button>}
       {onKnowledge && <button className="settings-row" onClick={onKnowledge}>本地知识库<Icon name="arrow" size={13} /></button>}
       {onNotes && <button className="settings-row" onClick={onNotes}>我的笔记<Icon name="arrow" size={13} /></button>}
       <button className="settings-row" onClick={onVersions}>文件分组与标签的版本历史<Icon name="arrow" size={13} /></button>
@@ -100,7 +102,7 @@ export function Settings({ theme, onTheme, onClose, onVersions, onAgentSetup, on
     </section>
     <section className="settings-section">
       <p>快捷键</p>
-      <div className="settings-shortcuts"><span>全局搜索<kbd>⌘ K</kbd></span><span>打开文件<kbd>⌘ O</kbd></span><span>新建文档<kbd>⌘ N</kbd></span><span>显示侧栏<kbd>⌘ B</kbd></span><span>保存文档<kbd>⌘ S</kbd></span></div>
+      <div className="settings-shortcuts"><span>全局搜索<kbd>{shortcutLabel("⌘ K")}</kbd></span><span>打开文件<kbd>{shortcutLabel("⌘ O")}</kbd></span><span>新建文档<kbd>{shortcutLabel("⌘ N")}</kbd></span><span>显示侧栏<kbd>{shortcutLabel("⌘ B")}</kbd></span><span>保存文档<kbd>{shortcutLabel("⌘ S")}</kbd></span></div>
       {onShortcuts && <button className="settings-row settings-all-shortcuts" onClick={onShortcuts}>查看全部快捷键<Icon name="arrow" size={13} /></button>}
     </section>
     <footer>{APP_VERSION ? `OneOmi ${APP_VERSION}` : "OneOmi"} · 本地工作台</footer>

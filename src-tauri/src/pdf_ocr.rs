@@ -138,6 +138,10 @@ fn create_private_dir(path: &Path) -> std::io::Result<()> {
 }
 
 fn resolve_helper_path(app_handle: &tauri::AppHandle) -> Result<PathBuf, String> {
+    // helper 用 macOS Vision 框架写成，其他系统不随包分发。
+    if !cfg!(target_os = "macos") {
+        return Err("PDF OCR 目前只支持 macOS".into());
+    }
     let mut candidates = Vec::new();
     if let Ok(executable) = std::env::current_exe() {
         if let Some(parent) = executable.parent() {
