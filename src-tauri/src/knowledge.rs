@@ -7,6 +7,13 @@
 //! the reading-AI worker.
 
 use crate::{embedding, paths, reading_ai};
+
+mod question;
+pub use question::{DocumentQuestionRequest, QuestionRetrievalPacket, QuestionRetrievalRequest};
+pub(crate) use question::{
+    retrieve_for_document_question, retrieve_for_question, validate_document_question_request,
+    validate_question_request, QUESTION_MAX_EVIDENCE,
+};
 use parking_lot::Mutex;
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
@@ -1354,6 +1361,84 @@ mod tests {
         assert_eq!(response.results[0].file_name, "meeting-notes.md");
         assert_eq!(response.results[0].section.as_deref(), Some("机器学习原理"));
         assert!(response.results[0].text.contains("机器学习"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// 全库问答按问题里的任意词检索（正文搜索要求全部词命中），只返回所选库，
+    /// 并把章节 id 换成标题。
+    #[test]
+    fn question_retrieval_matches_any_token_and_respects_library_scope() {
+        let root = temp_root("question-retrieval");
+        let selected_root = root.join("selected");
+        let other_root = root.join("other");
+        fs::create_dir_all(&selected_root).unwrap();
+        fs::create_dir_all(&other_root).unwrap();
+        let text = "潮汐灯塔在夜间用闪光周期区分航道。";
+        let other_text = "潮汐灯塔的另一份记录，不在所选范围。";
+        write_file(&selected_root.join("lighthouse.md"), text);
+        write_file(&other_root.join("other.md"), other_text);
+        let mut db = KnowledgeDb::open_in_memory().unwrap();
+        let selected = db.add_library(selected_root.to_str().unwrap(), "所选库", Vec::new()).unwrap();
+        let other = db.add_library(other_root.to_str().unwrap(), "其他库", Vec::new()).unwrap();
+        let document = db.documents(Some(&selected.id)).unwrap().pop().unwrap();
+        upsert_one(&mut db, &document, text, "chapter-light");
+        let other_document = db.documents(Some(&other.id)).unwrap().pop().unwrap();
+        upsert_one(&mut db, &other_document, other_text, "chapter-other");
+        db.conn
+            .execute(
+                "UPDATE sections SET heading = ?1, heading_path_json = ?2
+                 WHERE document_id = ?3 AND document_hash = ?4 AND extraction_version = ?5 AND id = ?6",
+                params!["航标", json_string(&vec!["航标"]).unwrap(), document.id, document.hash, "test-extractor-v1", "chapter-light"],
+            )
+            .unwrap();
+        // 问题里的「为什么」「闪光」不全在正文里；正文搜索会返回空，问答检索必须命中。
+        let request = QuestionRetrievalRequest {
+            question: "灯塔为什么要用闪光周期？".into(),
+            library_ids: vec![selected.id.clone()],
+            max_evidence: 0,
+        };
+        let packet = db.question_retrieve(&request, None).unwrap();
+        assert_eq!(packet.indexed_documents, 1);
+        assert_eq!(packet.evidence.len(), 1, "{:?}", packet.gaps);
+        assert_eq!(packet.evidence[0].file_name, "lighthouse.md");
+        assert_eq!(packet.evidence[0].section.as_deref(), Some("航标"));
+        assert!(!packet.semantic);
+        assert!(packet.gaps.iter().any(|gap| matches!(gap, RetrievalGap::NoIndex { library_id, .. } if library_id == "semantic")));
+        assert!(packet.estimated_tokens > 0);
+
+        let unrelated = QuestionRetrievalRequest {
+            question: "量子纠缠".into(),
+            library_ids: vec![selected.id.clone()],
+            max_evidence: 0,
+        };
+        let packet = db.question_retrieve(&unrelated, None).unwrap();
+        assert!(packet.evidence.is_empty());
+        assert!(packet.gaps.iter().any(|gap| matches!(gap, RetrievalGap::NoMatch { .. })));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn document_question_only_ranks_the_current_document() {
+        let root = temp_root("document-question");
+        let current_text = "潮汐灯塔在夜间用闪光周期区分航道。";
+        let sibling_text = "潮汐灯塔的闪光周期在另一篇文章里也有记录。";
+        write_file(&root.join("current.md"), current_text);
+        write_file(&root.join("sibling.md"), sibling_text);
+        let mut db = KnowledgeDb::open_in_memory().unwrap();
+        let library = db.add_library(root.to_str().unwrap(), "库", Vec::new()).unwrap();
+        for document in db.documents(Some(&library.id)).unwrap() {
+            let text = if document.path.ends_with("current.md") { current_text } else { sibling_text };
+            upsert_one(&mut db, &document, text, "chapter");
+        }
+        let current = db.current_document_for_path(root.join("current.md").to_str().unwrap()).unwrap().unwrap();
+        let packet = db.rank_question_evidence("灯塔的闪光周期", 6, std::slice::from_ref(&current), None).unwrap();
+        assert_eq!(packet.indexed_documents, 1);
+        assert_eq!(packet.evidence.len(), 1, "{:?}", packet.gaps);
+        assert_eq!(packet.evidence[0].file_name, "current.md", "同库的其他文档不能进入单文档对话");
+        let validation = DocumentQuestionRequest { question: " ".into(), path: "/tmp/a.md".into(), max_evidence: 0 };
+        assert!(validate_document_question_request(&validation).is_err());
+        let too_many = DocumentQuestionRequest { question: "问".into(), path: "/tmp/a.md".into(), max_evidence: QUESTION_MAX_EVIDENCE + 1 };
+        assert!(validate_document_question_request(&too_many).is_err());
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -8133,7 +8218,17 @@ impl KnowledgeDb {
                 documents.push(document);
             }
         }
-        let chunks = self.load_selected_chunks(&documents)?;
+        self.embedding_work_for_documents(&documents)
+    }
+
+    /// 全库问答没有「当前文章」，只为所选知识库补齐缺失的 chunk 向量。
+    fn embedding_work_for_libraries(&self, library_ids: &[String]) -> Result<Vec<EmbeddingChunkBatch>, String> {
+        let documents = self.selected_documents(library_ids)?;
+        self.embedding_work_for_documents(&documents)
+    }
+
+    fn embedding_work_for_documents(&self, documents: &[DbDocumentRow]) -> Result<Vec<EmbeddingChunkBatch>, String> {
+        let chunks = self.load_selected_chunks(documents)?;
         let mut grouped: BTreeMap<(String, String, String), Vec<(String, String)>> = BTreeMap::new();
         // 语句只编译一次：范围内每个 chunk 都要查一遍。
         let mut vector_exists = self

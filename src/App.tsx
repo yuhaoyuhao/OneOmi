@@ -20,12 +20,16 @@ import { ThoughtCards } from "./components/ThoughtCards";
 import { ReaderNotes } from "./components/ReaderNotes";
 import { ReadingAssistant } from "./components/ReadingAssistant";
 import { KnowledgeCheckPanel } from "./components/KnowledgeCheckPanel";
+import { LibraryQaPanel } from "./components/LibraryQaPanel";
+import { DocChatPanel } from "./components/DocChatPanel";
+import { isDocChatLaunch } from "./lib/docChat";
 import { KnowledgeManager } from "./components/KnowledgeManager";
 import { Onboarding } from "./components/Onboarding";
 import { PageNavigation } from "./components/PageNavigation";
 import { CommandPalette } from "./components/CommandPalette";
 import { AgentSetupWizard } from "./components/AgentSetupWizard";
 import { ModelSettingsPanel } from "./components/ModelSettingsPanel";
+import { ReadingPresetsPanel } from "./components/ReadingPresetsPanel";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { AiActionsMenu } from "./components/AiActionsMenu";
 import { sourceFromAnnotation } from "./lib/readingAi";
@@ -49,9 +53,13 @@ import { CodeViewer } from "./viewers/CodeViewer";
 import { ModelViewer } from "./viewers/ModelViewer";
 import { CadViewer } from "./viewers/CadViewer";
 import { installAgentHost } from "./lib/agentHost";
+import { autoConnectAgent } from "./lib/agentConnection";
 import { LeaveGuard } from "./lib/leaveGuard";
 import type { LeaveDecision } from "./lib/leaveGuard";
 import { knowledgeStart, knowledgeStop } from "./lib/knowledgeService";
+import { queueChatAttachment, type ChatAttachment } from "./lib/chatAttachments";
+import { DocumentOutline, LeftPane, PaneEmpty, RightPane } from "./components/WorkspacePanes";
+import { RIGHT_WIDTH, clampWidth, isLeftPaneTab, isRightPaneTab, rightPaneFromLayout, type LeftPaneTab, type RightPaneTab } from "./lib/workspaceLayout";
 import {
   ArchiveViewer, XmindViewer, PsdViewer, BinaryViewer, UnsupportedByPath,
 } from "./viewers/MiscViewers";
@@ -110,30 +118,46 @@ export default function App() {
   const [failedPath, setFailedPath] = useState<string | null>(null);
 
   const [dir, setDir] = useState<{ path: string; entries: DirEntry[]; folderId?: string } | null>(null);
-  const [showChat, setShowChat] = useState(false);
   const [showSidebar, setShowSidebar] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(() => Math.max(180, Math.min(380, Number(readPreference("sidebarWidth", "230")) || 230)));
-  const [chatWidth, setChatWidth] = useState(() => Math.max(280, Math.min(620, Number(readPreference("chatWidth", "360")) || 360)));
-  const [readingAiWidth, setReadingAiWidth] = useState(() => Math.max(320, Math.min(760, Number(readPreference("readingAiWidth", "440")) || 440)));
-  const readingAiResizeRef = useRef({ x: 0, width: 440 });
-  const [resizingReadingAi, setResizingReadingAi] = useState(false);
+  // 三栏布局（2.0 H5）：左栏在资料与目录之间切换，右栏在笔记、对话、工作室之间切换。
+  const [leftTab, setLeftTab] = useState<LeftPaneTab>(() => { const value = readPreference("leftPaneTab", "files"); return isLeftPaneTab(value) ? value : "files"; });
+  const [rightOpen, setRightOpen] = useState(false);
+  const [rightTab, setRightTab] = useState<RightPaneTab>(() => { const value = readPreference("rightPaneTab", "notes"); return isRightPaneTab(value) ? value : "notes"; });
+  // 右栏宽度沿用原阅读 AI 面板的偏好键，升级后宽度不变。
+  const [rightWidth, setRightWidth] = useState(() => clampWidth(Number(readPreference("readingAiWidth", "440")) || RIGHT_WIDTH.fallback, RIGHT_WIDTH));
+  /** 「对话」标签里有文档对话时，在它与 Agent 对话之间切换。 */
+  const [chatTarget, setChatTarget] = useState<"agent" | "doc">("agent");
+  const showChat = rightOpen && rightTab === "chat";
+  const showReaderNotes = rightOpen && rightTab === "notes";
+  // 文档笔记第一次显示后才挂载，之后切标签、收起右栏都不卸载：未保存的想法留在原处。
+  const [notesActivated, setNotesActivated] = useState(false);
+  useEffect(() => { if (showReaderNotes) setNotesActivated(true); }, [showReaderNotes]);
+  const showRight = useCallback((tab: RightPaneTab) => { setRightTab(tab); setRightOpen(true); }, []);
+  const rightStateRef = useRef({ open: rightOpen, tab: rightTab });
+  rightStateRef.current = { open: rightOpen, tab: rightTab };
+  const viewerStageRef = useRef<HTMLDivElement>(null);
   const [theme, setTheme] = useState<Theme>(readTheme);
   const [showSettings, setShowSettings] = useState(false);
   const [showCards, setShowCards] = useState(false);
   const [notesQuery, setNotesQuery] = useState("");
   const [notesFileFilter, setNotesFileFilter] = useState("all");
-  const [showReaderNotes, setShowReaderNotes] = useState(false);
   const [showKnowledge, setShowKnowledge] = useState(false);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showAgentSetup, setShowAgentSetup] = useState(false);
   const [showModelSettings, setShowModelSettings] = useState(false);
+  const [showPresets, setShowPresets] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [aiMenuOpen, setAiMenuOpen] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [chatRequest, setChatRequest] = useState<{ id: string; nonce: number } | null>(null);
   const [readingAi, setReadingAi] = useState<{ key: number; launch: ReadingAiLaunch } | null>(null);
+  // 全库问答与阅读 AI 共用右栏「工作室」，二者互斥；值是面板的 key。
+  const [libraryQaKey, setLibraryQaKey] = useState<number | null>(null);
   const readingAiOpenRef = useRef(false);
   readingAiOpenRef.current = readingAi !== null;
+  const docChatOpen = readingAi !== null && isDocChatLaunch(readingAi.launch);
+  const studioBusy = (readingAi !== null && !docChatOpen) || libraryQaKey !== null;
   const [focusSource, setFocusSource] = useState<ReadingSource>();
   const [focusExpectedHash, setFocusExpectedHash] = useState<string>();
   const showCardsRef = useRef(false);
@@ -267,19 +291,37 @@ export default function App() {
     void (async () => {
       if (!await dismissReadingAi()) return;
       setShowCards(false);
-      setShowChat(false);
       setAiMenuOpen(false);
+      setLibraryQaKey(null);
       setReadingAi({ key: Date.now(), launch });
+      if (isDocChatLaunch(launch)) {
+        setChatTarget("doc");
+        showRight("chat");
+      } else {
+        showRight("studio");
+      }
     })();
-  }, [dismissReadingAi]);
+  }, [dismissReadingAi, showRight]);
+
+  const openLibraryQa = useCallback(() => {
+    void (async () => {
+      if (!await dismissReadingAi()) return;
+      setShowCards(false);
+      setShowKnowledge(false);
+      setAiMenuOpen(false);
+      setReadingAi(null);
+      setLibraryQaKey(Date.now());
+      showRight("studio");
+    })();
+  }, [dismissReadingAi, showRight]);
 
   const openKnowledge = useCallback(() => {
     void (async () => {
       if (!await dismissReadingAi()) return;
       setShowCards(false);
-      setShowChat(false);
       setAiMenuOpen(false);
       setReadingAi(null);
+      setLibraryQaKey(null);
       setShowKnowledge(true);
     })();
   }, [dismissReadingAi]);
@@ -288,8 +330,8 @@ export default function App() {
     void (async () => {
       if (!await dismissReadingAi()) return;
       setReadingAi(null);
+      setLibraryQaKey(null);
       setAiMenuOpen(false);
-      setShowChat(false);
       setShowKnowledge(false);
       setNotesQuery(query);
       setNotesFileFilter(fileFilter);
@@ -297,18 +339,20 @@ export default function App() {
     })();
   }, [dismissReadingAi]);
 
-  const openChat = useCallback((sessionId?: string) => {
-    void (async () => {
-      // 与「我的笔记」「知识库」保持一致：先处理阅读 AI 面板里未保存的草稿。
-      if (!await dismissReadingAi()) return;
-      setAiMenuOpen(false);
-      setShowCards(false);
-      setShowKnowledge(false);
-      setReadingAi(null);
-      if (sessionId) setChatRequest({ id: sessionId, nonce: Date.now() });
-      setShowChat(true);
-    })();
-  }, [dismissReadingAi]);
+  const openChat = useCallback((sessionId?: string, attachment?: ChatAttachment) => {
+    // Agent 对话在右栏「对话」标签里，与工作室的阅读 AI 并存，切过去不关掉它们。
+    setAiMenuOpen(false);
+    setShowCards(false);
+    setShowKnowledge(false);
+    if (sessionId) setChatRequest({ id: sessionId, nonce: Date.now() });
+    if (attachment) queueChatAttachment(attachment);
+    setChatTarget("agent");
+    showRight("chat");
+  }, [showRight]);
+  /** 笔记、卡片、搜索结果交给 Agent 对话作为附件（2.0 E7）。 */
+  const attachToChat = useCallback((attachment: ChatAttachment | null) => {
+    if (attachment) openChat(undefined, attachment);
+  }, [openChat]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -320,8 +364,9 @@ export default function App() {
     return () => knowledgeStop();
   }, []);
   useEffect(() => { writePreference("sidebarWidth", String(sidebarWidth)); }, [sidebarWidth]);
-  useEffect(() => { writePreference("chatWidth", String(chatWidth)); }, [chatWidth]);
-  useEffect(() => { writePreference("readingAiWidth", String(readingAiWidth)); }, [readingAiWidth]);
+  useEffect(() => { writePreference("readingAiWidth", String(rightWidth)); }, [rightWidth]);
+  useEffect(() => { writePreference("leftPaneTab", leftTab); }, [leftTab]);
+  useEffect(() => { writePreference("rightPaneTab", rightTab); }, [rightTab]);
 
   // 原生菜单在 Rust setup 阶段安装；这里仅更新文档相关的启用状态和标题。
   useEffect(() => {
@@ -350,8 +395,12 @@ export default function App() {
 
   // 全屏是"只剩内容"的模式：进去之前先收起阅读设置浮层，
   // 否则会留下一个看不见也点不到的展开状态，退出全屏后又冒出来。
+  // 进入全屏时同时收起右栏；之后再点「问这段」之类的入口，右栏照常展开。
+  const fullscreenRef = useRef(false);
+  fullscreenRef.current = fullscreen;
   const toggleFullscreen = useCallback(() => {
     setReaderPanelOpen(false);
+    if (!fullscreenRef.current) setRightOpen(false);
     setFullscreen(value => !value);
   }, []);
 
@@ -364,7 +413,7 @@ export default function App() {
     focusModeRef.current = next;
     setFocusMode(next);
     if (next) {
-      setShowChat(false);
+      setRightOpen(false);
       setAiMenuOpen(false);
       setShowSidebar(false);
     } else {
@@ -457,11 +506,14 @@ export default function App() {
           case "view.fit": zoomFitRef.current?.(); break;
           case "view.zoomin": zoomByRef.current?.(1.25); break;
           case "view.zoomout": zoomByRef.current?.(1 / 1.25); break;
-          case "agent.toggle": setShowChat((v) => !v); break;
+          case "agent.toggle":
+            if (rightStateRef.current.open && rightStateRef.current.tab === "chat") setRightOpen(false);
+            else { setChatTarget("agent"); setRightTab("chat"); setRightOpen(true); }
+            break;
           case "agent.shot": void shotRef.current?.(); break;
           case "view.rotate": rotateRef.current?.(); break;
           case "file.recent": setShowSidebar(true); void closeDocRef.current?.(); break;
-          case "agent.say": setShowChat(true); break;
+          case "agent.say": setChatTarget("agent"); setRightTab("chat"); setRightOpen(true); break;
           case "app.quit": quitRef.current(); break;
           case "file.new": newDocRef.current(); break;
           default: break;
@@ -485,6 +537,12 @@ export default function App() {
     tick();
     const h = setInterval(tick, 2000);
     return () => { dead = true; clearInterval(h); };
+  }, []);
+
+  /* ── 应用内连接（2.0 E1）：用户勾选过「启动时自动连接」才启动 watch ── */
+  useEffect(() => {
+    if (!isTauri()) return;
+    void autoConnectAgent(api);
   }, []);
 
   /* ── 打开文件 ── */
@@ -641,8 +699,11 @@ export default function App() {
         workspaceTabState.current = new Map(available.map(({ tab }) => [tab.path, tab]));
         if (saved.savedAt > 0) {
           setShowSidebar(saved.layout.sidebarVisible); setSidebarWidth(saved.layout.sidebarWidth);
-          setChatWidth(saved.layout.chatWidth); setReadingAiWidth(saved.layout.readingAiWidth);
-          setShowReaderNotes(saved.layout.showReaderNotes); setReaderPanelOpen(saved.layout.readerPanelOpen);
+          setRightWidth(saved.layout.readingAiWidth);
+          const right = rightPaneFromLayout(saved.layout);
+          setRightOpen(right.open); setRightTab(right.tab);
+          if (saved.layout.leftPaneTab) setLeftTab(saved.layout.leftPaneTab);
+          setReaderPanelOpen(saved.layout.readerPanelOpen);
           setFocusMode(saved.layout.focusMode);
         }
         const active = saved.activePath === null ? undefined : available.find(item => item.tab.path === saved.activePath) ?? available[0];
@@ -673,8 +734,9 @@ export default function App() {
       return next;
     });
     await workspaceStore.save({ tabs: savedTabs, activePath: editor?.path ?? probe?.path ?? null,
-      layout: { sidebarVisible: showSidebar, sidebarWidth, chatWidth, readingAiWidth, focusMode, showReaderNotes, readerPanelOpen } });
-  }, [workspaceReady, workspaceStore, loading, tabs, probe, editor?.path, page, pageCount, showSidebar, sidebarWidth, chatWidth, readingAiWidth, focusMode, showReaderNotes, readerPanelOpen]);
+      layout: { sidebarVisible: showSidebar, sidebarWidth, readingAiWidth: rightWidth, focusMode, showReaderNotes, readerPanelOpen,
+        rightPaneOpen: rightOpen, rightPaneTab: rightTab, leftPaneTab: leftTab } });
+  }, [workspaceReady, workspaceStore, loading, tabs, probe, editor?.path, page, pageCount, showSidebar, sidebarWidth, rightWidth, focusMode, showReaderNotes, readerPanelOpen, rightOpen, rightTab, leftTab]);
   persistWorkspaceRef.current = async () => {
     progressRef.current = await flushReadingProgress();
     await saveWorkspace(); await workspaceStore.flush();
@@ -980,6 +1042,7 @@ export default function App() {
       if (key === "/") { event.preventDefault(); setShowShortcuts(true); return; }
       if (key === ",") { event.preventDefault(); setShowSettings(true); return; }
       if (key === "n") { event.preventDefault(); newDocRef.current(); return; }
+      if (key === "b" && event.shiftKey) { event.preventDefault(); setRightOpen((value) => !value); return; }
       if (key === "b") { event.preventDefault(); setShowSidebar((value) => !value); return; }
       if (key === "1") { event.preventDefault(); void goHome(); return; }
       if (key === "2") { event.preventDefault(); openCards(); return; }
@@ -1107,6 +1170,8 @@ export default function App() {
     suffix: "",
     heading: probe?.name ?? "整篇文档",
   });
+  /** 文档对话：没有选区，先在本机检索全文。 */
+  const openDocChat = () => launchReadingAi({ source: wholeDocumentSource(), mode: "ask" });
 
   const renderViewer = () => {
     if (editor) return <TextEditor key={editor.key} path={editor.path} resume={resumePath === editor.path} onSaved={path => { void handleSaved(path); }} onDirtyChange={onDirtyChange} onSavingChange={onSavingChange} onHandle={handle => { editorHandleRef.current = handle; }} />;
@@ -1217,7 +1282,7 @@ export default function App() {
       <div className="titlebar" data-tauri-drag-region>
         <button className="brand-button" onClick={() => void goHome()} title="回到文件工作台"><img className="brand-icon" src="/oneomi-icon.png" alt="" />One<span>Omi</span></button>
         <button className="icon-button" aria-label="新建文件" title={`新建文件 (${shortcutLabel("⌘N")})`} onClick={() => void newDocument()}><Icon name="plus" /></button>
-        <button className="icon-button" aria-label={showSidebar ? "收起侧栏" : "展开侧栏"} title={`显示 / 隐藏侧栏 (${shortcutLabel("⌘B")})`} aria-pressed={showSidebar} onClick={() => setShowSidebar(s => !s)}><Icon name="sidebar" /></button>
+        <button className="icon-button" aria-label={showSidebar ? "收起侧栏" : "展开侧栏"} title={`显示 / 隐藏左栏 (${shortcutLabel("⌘B")})`} aria-pressed={showSidebar} onClick={() => setShowSidebar(s => !s)}><Icon name="sidebar" /></button>
         <nav className="app-nav" aria-label="工作台导航">
           <button type="button" className="app-nav-item" onClick={() => void goHome()} aria-current={!showCards && !showKnowledge ? "page" : undefined}>文件</button>
           <button type="button" className={`app-nav-item${showKnowledge ? " is-active" : ""}`} onClick={openKnowledge} aria-current={showKnowledge ? "page" : undefined}>知识库</button>
@@ -1228,6 +1293,7 @@ export default function App() {
         {editor && <span className="save-indicator"><span className={`dot${editorDirty ? " busy" : ""}`} />{editorDirty ? "未保存" : "无改动"}</span>}
         <button type="button" className="titlebar-search" aria-label="全局搜索" title={`全局搜索 (${shortcutLabel("⌘K")})`} onClick={() => setShowCommandPalette(true)}><span aria-hidden="true">⌕</span><span>搜索</span><kbd>{shortcutLabel("⌘K")}</kbd></button>
         <button className="tool-btn" onClick={() => void pickFile()}>打开</button>
+        <button className="icon-button right-pane-toggle" aria-label={rightOpen ? "隐藏右栏" : "显示右栏"} title={`显示 / 隐藏右栏 (${shortcutLabel("⌘⇧B")})`} aria-pressed={rightOpen} onClick={() => setRightOpen(value => !value)}><Icon name="sidebar" /></button>
         <button className="icon-button" aria-label="设置" aria-expanded={showSettings} onClick={() => setShowSettings(value => !value)}><Icon name="settings" size={17} /></button>
       </div>
 
@@ -1246,24 +1312,36 @@ export default function App() {
           focusMode={focusMode}
         />
       )}
-      {showCards && <ThoughtCards initialQuery={notesQuery} initialTab={notesFileFilter === "all" && !notesQuery ? "cards" : "all"} initialFileFilter={notesFileFilter} onClose={() => setShowCards(false)} onOpenSource={openAnnotationSource} onOpenReadingSource={openReadingSource} onDraftChange={onCardDraftChange} onBusyChange={onCardBusyChange} onReadingAi={launchReadingAi} />}
+      {showCards && <ThoughtCards initialQuery={notesQuery} initialTab={notesFileFilter === "all" && !notesQuery ? "cards" : "all"} initialFileFilter={notesFileFilter} onClose={() => setShowCards(false)} onOpenSource={openAnnotationSource} onOpenReadingSource={openReadingSource} onDraftChange={onCardDraftChange} onBusyChange={onCardBusyChange} onReadingAi={launchReadingAi} onAttachToChat={attachToChat} />}
       {showKnowledge && <KnowledgeManager onClose={() => setShowKnowledge(false)} />}
       {notice && <div className={`app-notice${/失败|错误|无法|不可用|超时/.test(notice) ? " is-error" : ""}`} role="status"><span>{notice}</span><button className="tool-btn" aria-label="关闭提示" onClick={() => setNotice(null)}>×</button></div>}
 
-      <div className={`body${readingAi ? " has-reading-ai" : ""}${showReaderNotes && probe && !editor ? " has-reader-notes" : ""}${resizingReadingAi ? " is-resizing-ai" : ""}`} style={{ ["--reading-ai-width" as string]: `${readingAiWidth}px` }}>
-        {showSidebar && <><Sidebar
-          sidebar={sidebar}
-          tags={tags}
-          current={probe?.path ?? dir?.path ?? null}
-          onSelectFile={(p) => void openPath(p)}
-          onResumeFile={(p) => void openPath(p, { resume: true })}
-          onSelectFolder={(f) => void selectFolderNode(f)}
-          onChanged={() => void reloadStore()}
-          onTagFile={setTagFor}
-          onHome={() => void goHome()}
-          onSearchGlobal={() => setShowCommandPalette(true)}
-          onPickFile={() => void pickFile()}
-          commitSidebar={commitSidebar}
+      <div className={`body${rightOpen ? " has-right-pane" : ""}`}>
+        {showSidebar && <><LeftPane
+          tab={leftTab}
+          onTab={setLeftTab}
+          onCollapse={() => setShowSidebar(false)}
+          files={<Sidebar
+            sidebar={sidebar}
+            tags={tags}
+            current={probe?.path ?? dir?.path ?? null}
+            onSelectFile={(p) => void openPath(p)}
+            onResumeFile={(p) => void openPath(p, { resume: true })}
+            onSelectFolder={(f) => void selectFolderNode(f)}
+            onChanged={() => void reloadStore()}
+            onTagFile={setTagFor}
+            onHome={() => void goHome()}
+            onSearchGlobal={() => setShowCommandPalette(true)}
+            onPickFile={() => void pickFile()}
+            commitSidebar={commitSidebar}
+          />}
+          outline={<DocumentOutline
+            docKey={editor ? `editor:${editor.key}` : probe?.path ?? null}
+            kind={editor ? "markdown" : probe?.kind ?? null}
+            active={leftTab === "outline"}
+            getRoot={() => viewerStageRef.current}
+            onOpenViewerOutline={() => { window.dispatchEvent(new CustomEvent("oneomi:reader-command", { detail: "outline" })); }}
+          />}
         /><ResizeHandle width={sidebarWidth} onChange={setSidebarWidth} /></>}
 
         <main className="main">
@@ -1303,7 +1381,7 @@ export default function App() {
 
             {probe && (
               <>
-                <button type="button" className={`tool-btn${showReaderNotes ? " on" : ""}`} aria-pressed={showReaderNotes} onClick={() => setShowReaderNotes(true)}>文档笔记</button>
+                <button type="button" className={`tool-btn${showReaderNotes ? " on" : ""}`} aria-pressed={showReaderNotes} onClick={() => showRight("notes")}>文档笔记</button>
                 {/* PDF 与 EPUB 各自有常驻的查找/目录条；外层再放一份只会让同一次操作
                     出现两个入口。Office 分页预览仍由外层转发。 */}
                 {(["docx", "pptx", "xlsx"] as ViewerKind[]).includes(probe.kind) && (
@@ -1322,6 +1400,7 @@ export default function App() {
                   <div className="toolbar-more-menu">
                     <button type="button" onClick={() => api.revealInFinder(path).catch(() => {})}>在访达中显示</button>
                     <button type="button" onClick={() => api.openExternal(path).catch(() => {})}>用默认程序打开</button>
+                    {supportsWholeKnowledgeCheck && <button type="button" onClick={openDocChat}>和这篇文档对话</button>}
                     {supportsWholeKnowledgeCheck && <button type="button" onClick={() => launchReadingAi({ source: wholeDocumentSource(), mode: "check", scope: "document" })}>检查我对整篇的理解</button>}
                     <button type="button" onClick={() => { toggleFocusMode(); }}>{focusMode ? "退出专注阅读" : "进入专注阅读"}</button>
                     <button type="button" onClick={openKnowledge}>打开本地知识库</button>
@@ -1346,54 +1425,84 @@ export default function App() {
             </div>
           )}
 
-          <div className="viewer-stage" key={editor ? "editor" : probe?.path ?? dir?.path ?? "home"}>{renderViewer()}</div>
+          <div className="viewer-stage" ref={viewerStageRef} key={editor ? "editor" : probe?.path ?? dir?.path ?? "home"}>{renderViewer()}</div>
         </main>
 
-        {showReaderNotes && probe && !editor && <ReaderNotes
-          key={probe.path}
-          path={probe.path}
-          onClose={() => setShowReaderNotes(false)}
-          onManage={() => openCards("", probe.path)}
-          onOpenSource={async item => {
-            if (item.path !== probe.path) return openAnnotationSource(item);
-            if (item.pdf && item.pdf.page !== page && !await requestPage(item.pdf.page)) return false;
-            setFocusExpectedHash(undefined); setFocusAnnotationId(item.id);
-            setFocusSource(sourceFromAnnotation(item));
-            return true;
-          }}
-          onOpenReadingSource={openReadingSource}
-          onDraftChange={onReaderNoteDraftChange}
-          onBusyChange={onReaderNoteBusyChange}
-        />}
-
-        {readingAi && (
-          <div
-            className="reading-ai-resizer"
-            role="separator"
-            aria-label="调整 AI 面板宽度"
-            aria-orientation="vertical"
-            aria-valuenow={readingAiWidth}
-            aria-valuemin={320}
-            aria-valuemax={760}
-            tabIndex={0}
-            onPointerDown={(event) => {
-              readingAiResizeRef.current = { x: event.clientX, width: readingAiWidth };
-              event.currentTarget.setPointerCapture(event.pointerId);
-              setResizingReadingAi(true);
-            }}
-            onPointerMove={(event) => {
-              if (!resizingReadingAi) return;
-              setReadingAiWidth(Math.max(320, Math.min(760, readingAiResizeRef.current.width + readingAiResizeRef.current.x - event.clientX)));
-            }}
-            onPointerUp={() => setResizingReadingAi(false)}
-            onLostPointerCapture={() => setResizingReadingAi(false)}
-            onKeyDown={(event) => {
-              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-              event.preventDefault();
-              setReadingAiWidth((value) => Math.max(320, Math.min(760, value + (event.key === "ArrowLeft" ? 20 : -20))));
-            }}
-          />
-        )}
+        <RightPane
+          open={rightOpen}
+          tab={rightTab}
+          width={rightWidth}
+          badges={{ chat: agentOnline || docChatOpen, studio: studioBusy }}
+          onTab={setRightTab}
+          onOpen={showRight}
+          onCollapse={() => setRightOpen(false)}
+          onWidthChange={setRightWidth}
+          notes={probe && !editor
+            ? (notesActivated || showReaderNotes) && <ReaderNotes
+                key={probe.path}
+                path={probe.path}
+                onClose={() => setRightOpen(false)}
+                onManage={() => openCards("", probe.path)}
+                onOpenSource={async item => {
+                  if (item.path !== probe.path) return openAnnotationSource(item);
+                  if (item.pdf && item.pdf.page !== page && !await requestPage(item.pdf.page)) return false;
+                  setFocusExpectedHash(undefined); setFocusAnnotationId(item.id);
+                  setFocusSource(sourceFromAnnotation(item));
+                  return true;
+                }}
+                onOpenReadingSource={openReadingSource}
+                onDraftChange={onReaderNoteDraftChange}
+                onBusyChange={onReaderNoteBusyChange}
+                onAttachToChat={attachToChat}
+              />
+            : <PaneEmpty title="笔记" text="打开一篇文档后，这里显示本篇的划线、标注和想法。">
+                <button type="button" className="tool-btn" onClick={() => openCards()}>打开我的笔记</button>
+              </PaneEmpty>}
+          chat={<>
+            {docChatOpen && (
+              <div className="pane-switch" role="tablist" aria-label="对话对象">
+                <button type="button" role="tab" aria-selected={chatTarget === "doc"} onClick={() => setChatTarget("doc")}>本文档</button>
+                <button type="button" role="tab" aria-selected={chatTarget !== "doc"} onClick={() => setChatTarget("agent")}>Agent</button>
+              </div>
+            )}
+            <ChatPanel
+              visible={showChat && (!docChatOpen || chatTarget === "agent")}
+              current={editor?.path ?? probe?.path ?? null}
+              page={page}
+              agentOnline={agentOnline}
+              busy={busy}
+              onTagContext={() => {}}
+              onClose={() => setRightOpen(false)}
+              requestedSession={chatRequest}
+              onOpenSetup={() => setShowAgentSetup(true)}
+              onNotify={(message) => { if (document.hidden) setNotice(message); }}
+              onOpenFile={(path) => { void openPath(path); }}
+            />
+            {readingAi && docChatOpen && (
+              <div className="pane-slot" hidden={chatTarget !== "doc"}>
+                <DocChatPanel key={readingAi.key} launch={readingAi.launch} onClose={() => { setReadingAi(null); setChatTarget("agent"); }} onOpenSource={openReadingSource} onOpenModelSettings={() => setShowModelSettings(true)} onEditPresets={() => setShowPresets(true)} onBusyChange={onReadingBusyChange} />
+              </div>
+            )}
+          </>}
+          studio={readingAi && !docChatOpen
+            ? (readingAi.launch.mode === "check"
+              ? <KnowledgeCheckPanel key={readingAi.key} launch={readingAi.launch} onClose={() => setReadingAi(null)} onOpenSource={openReadingSource} onDraftChange={onReadingDraftChange} onBusyChange={onReadingBusyChange} />
+              : <ReadingAssistant key={readingAi.key} launch={readingAi.launch} onClose={() => setReadingAi(null)} onOpenSource={openReadingSource} onDraftChange={onReadingDraftChange} onBusyChange={onReadingBusyChange} onCheckRequested={launchReadingAi} onOpenModelSettings={() => setShowModelSettings(true)} onEditPresets={() => setShowPresets(true)} />)
+            : libraryQaKey !== null
+            ? <LibraryQaPanel
+                key={libraryQaKey}
+                onClose={() => setLibraryQaKey(null)}
+                onOpenSource={openReadingSource}
+                onOpenModelSettings={() => setShowModelSettings(true)}
+                onOpenKnowledge={openKnowledge}
+                onBusyChange={onReadingBusyChange}
+              />
+            : <PaneEmpty title="工作室" text="跨资料提问、讲解选中的段落、检查对整篇的理解。回答都带出处，可以点回原文。选中正文后，也可以用工具条上的「问这段」和预设动作。">
+                <button type="button" className="tool-btn" onClick={openLibraryQa}>全库问答</button>
+                {supportsWholeKnowledgeCheck && !editor && <button type="button" className="tool-btn" onClick={openDocChat}>和这篇文档对话</button>}
+                {supportsWholeKnowledgeCheck && <button type="button" className="tool-btn" onClick={() => launchReadingAi({ source: wholeDocumentSource(), mode: "check", scope: "document" })}>检查我对整篇的理解</button>}
+              </PaneEmpty>}
+        />
 
         {fullscreen && (
           <div className={`fullscreen-hint${fullscreenHint ? " show" : ""}`}>
@@ -1401,25 +1510,8 @@ export default function App() {
           </div>
         )}
 
-          <ChatPanel
-            visible={showChat && !readingAi}
-            current={editor?.path ?? probe?.path ?? null}
-            page={page}
-            agentOnline={agentOnline}
-            busy={busy}
-            onTagContext={() => {}}
-            onClose={() => setShowChat(false)}
-            requestedSession={chatRequest}
-            width={chatWidth}
-            onWidthChange={setChatWidth}
-            onOpenSetup={() => setShowAgentSetup(true)}
-            onNotify={(message) => { if (document.hidden) setNotice(message); }}
-          />
-        {readingAi && (readingAi.launch.mode === "check"
-          ? <KnowledgeCheckPanel key={readingAi.key} launch={readingAi.launch} onClose={() => setReadingAi(null)} onOpenSource={openReadingSource} onDraftChange={onReadingDraftChange} onBusyChange={onReadingBusyChange} />
-          : <ReadingAssistant key={readingAi.key} launch={readingAi.launch} onClose={() => setReadingAi(null)} onOpenSource={openReadingSource} onDraftChange={onReadingDraftChange} onBusyChange={onReadingBusyChange} onCheckRequested={launchReadingAi} onOpenModelSettings={() => setShowModelSettings(true)} />)}
         <AiActionsMenu
-          open={aiMenuOpen && !readingAi}
+          open={aiMenuOpen && !rightOpen}
           agentOnline={agentOnline}
           canCheckDocument={supportsWholeKnowledgeCheck}
           onClose={() => setAiMenuOpen(false)}
@@ -1427,6 +1519,8 @@ export default function App() {
           onCheckDocument={() => launchReadingAi({ source: wholeDocumentSource(), mode: "check", scope: "document" })}
           onNotes={() => openCards()}
           onKnowledge={openKnowledge}
+          onLibraryQa={openLibraryQa}
+          onDocChat={supportsWholeKnowledgeCheck && !editor ? openDocChat : undefined}
           onSetup={() => setShowAgentSetup(true)}
         />
         <button
@@ -1435,7 +1529,7 @@ export default function App() {
           aria-expanded={showChat || aiMenuOpen}
           onClick={() => {
             if (showChat) {
-              setShowChat(false);
+              setRightOpen(false);
               setAiMenuOpen(false);
             } else {
               setAiMenuOpen(value => !value);
@@ -1462,12 +1556,16 @@ export default function App() {
         onOpenNotes={(query) => openCards(query)}
         onOpenKnowledge={openKnowledge}
         onOpenChat={(sessionId) => openChat(sessionId)}
+        onAttachToChat={attachToChat}
         onNew={() => void newDocument()}
         onPickFile={() => void pickFile()}
         onOpenFolder={() => void openFolder()}
         onOpenSettings={() => setShowSettings(true)}
         onOpenAgentSetup={() => setShowAgentSetup(true)}
         onOpenModelSettings={() => setShowModelSettings(true)}
+        onOpenLibraryQa={openLibraryQa}
+        onOpenDocChat={supportsWholeKnowledgeCheck && !editor ? openDocChat : undefined}
+        onOpenPresets={() => setShowPresets(true)}
         onShowShortcuts={() => setShowShortcuts(true)}
         onToggleSidebar={() => setShowSidebar(value => !value)}
         onToggleFocus={toggleFocusMode}
@@ -1475,6 +1573,7 @@ export default function App() {
 
       {showAgentSetup && <AgentSetupWizard onClose={() => setShowAgentSetup(false)} onConnected={() => setAgentOnline(true)} />}
       {showModelSettings && <ModelSettingsPanel onClose={() => setShowModelSettings(false)} />}
+      {showPresets && <ReadingPresetsPanel onClose={() => setShowPresets(false)} />}
       {showShortcuts && <ShortcutsDialog onClose={() => setShowShortcuts(false)} />}
 
       {verFor && (

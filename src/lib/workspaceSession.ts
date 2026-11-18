@@ -1,5 +1,6 @@
 import { api } from "./api";
 import type { ReadingKind, ReadingRecord } from "./readingProgress";
+import { isLeftPaneTab, isRightPaneTab, type LeftPaneTab, type RightPaneTab } from "./workspaceLayout";
 
 /** The durable state used to reopen the user's last reading workspace. */
 export const WORKSPACE_SESSION_FILE = "workspace-session.json";
@@ -27,6 +28,10 @@ export interface WorkspaceLayout {
   focusMode: boolean;
   showReaderNotes: boolean;
   readerPanelOpen: boolean;
+  /** 三栏布局（2.0 H5）。旧文件没有这三项；缺失时右栏按 showReaderNotes 推断。 */
+  rightPaneOpen?: boolean;
+  rightPaneTab?: RightPaneTab;
+  leftPaneTab?: LeftPaneTab;
 }
 
 export interface WorkspaceSession {
@@ -183,6 +188,9 @@ export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayout {
     focusMode: source.focusMode === true,
     showReaderNotes: source.showReaderNotes === true,
     readerPanelOpen: source.readerPanelOpen === true,
+    ...(typeof source.rightPaneOpen === "boolean" ? { rightPaneOpen: source.rightPaneOpen } : {}),
+    ...(isRightPaneTab(source.rightPaneTab) ? { rightPaneTab: source.rightPaneTab } : {}),
+    ...(isLeftPaneTab(source.leftPaneTab) ? { leftPaneTab: source.leftPaneTab } : {}),
   };
 }
 

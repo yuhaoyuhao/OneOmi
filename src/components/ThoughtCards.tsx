@@ -24,6 +24,7 @@ import {
 } from "../lib/checkRevisions";
 import { exportAnnotationsMarkdown, exportCheckRevisionsMarkdown, exportKnowledgeChecksMarkdown } from "../lib/checkExport";
 import type { ReadingSource } from "../lib/readingAiTypes";
+import { attachmentFromAnnotation, type ChatAttachment } from "../lib/chatAttachments";
 
 export interface ThoughtCardsProps {
   onClose: () => void;
@@ -34,6 +35,8 @@ export interface ThoughtCardsProps {
   /** Let the host protect native close/navigation while an async action is running. */
   onBusyChange?: (busy: boolean) => void;
   onReadingAi?: (launch: ReadingAiLaunch) => void;
+  /** 把一条标注或卡片交给 Agent 对话作为附件。 */
+  onAttachToChat?: (attachment: ChatAttachment | null) => void;
   initialQuery?: string;
   initialTab?: ViewTab;
   initialFileFilter?: string;
@@ -93,7 +96,7 @@ function CardIcon({ className }: { className?: string }) {
   );
 }
 
-export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDraftChange, onBusyChange, onReadingAi, initialQuery = "", initialTab = "cards", initialFileFilter = "all" }: ThoughtCardsProps) {
+export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDraftChange, onBusyChange, onReadingAi, onAttachToChat, initialQuery = "", initialTab = "cards", initialFileFilter = "all" }: ThoughtCardsProps) {
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -825,6 +828,7 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
                     <footer>
                       <button type="button" className="omi-thought-source" onClick={() => void openSource(annotation)} disabled={busy} title={annotation.path}>↗ {basename(annotation.path)}{annotation.pdf && ` · 第 ${annotation.pdf.page} 页${annotation.pdf.textSource === "ocr" ? " · OCR" : ""}`}</button>
                       <div className="omi-thought-item-actions">
+                        {onAttachToChat && <button type="button" onClick={() => onAttachToChat(attachmentFromAnnotation(annotation))} disabled={busy || draftDirty} title="作为附件交给 Agent 对话">加到对话</button>}
                         <button type="button" onClick={() => void beginEdit(annotation)} disabled={busy}>编辑想法</button>
                         <button type="button" onClick={() => void toggleCard(annotation)} disabled={busy}>{annotation.isCard ? "取消卡片" : "转为卡片"}</button>
                         <button type="button" className="danger" onClick={() => void remove(annotation)} disabled={busy}>{deleting ? "删除中…" : "删除"}</button>

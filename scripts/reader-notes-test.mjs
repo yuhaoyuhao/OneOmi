@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import ts from "typescript";
 import React, { act } from "react";
-import { installDom, nativeRequire, readSource } from "./lib/harness.mjs";
+import { installDom, loadTs, nativeRequire, readSource } from "./lib/harness.mjs";
 
 const dom = installDom({ html: "<div id='root'></div>", url: "http://oneomi.test", globals: ["Event", "localStorage"] });
 dom.window.HTMLElement.prototype.attachEvent = () => {};
@@ -30,6 +30,7 @@ const annotations = {
     Object.assign(item, patch); changed(); return clone(item);
   },
 };
+const chatAttachments = loadTs("src/lib/chatAttachments.ts", {}, { resolve: () => ({}) });
 const source = readSource("src/components/ReaderNotes.tsx").replace(/^import "\.\/reader-notes.css";$/m, "");
 const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
 const module = { exports: {} };
@@ -37,6 +38,7 @@ vm.runInNewContext(`(function(require,module,exports){${output}\n})`, { localSto
   if (specifier === "../lib/annotations") return annotations;
   if (specifier === "../lib/checkRevisions") return { readCheckRevisions: async () => [{ id: "revision", source: { path: "/a.md" }, text: "修订后的理解" }], subscribeCheckRevisions: () => () => {} };
   if (specifier === "@tauri-apps/plugin-dialog") return { confirm: async (_message, options) => { confirmOptions = options; return confirmed; } };
+  if (specifier === "../lib/chatAttachments") return chatAttachments;
   return nativeRequire(specifier);
 }, module, module.exports);
 const { ReaderNotes } = module.exports;
@@ -83,4 +85,21 @@ confirmed = true;
 await click("关闭文档笔记");
 assert.equal(closed, 1);
 await act(async () => nextRoot.unmount());
-console.log("Reader notes: filtering, source navigation, save, conflict, close guard and draft recovery passed");
+
+// E7：笔记可以拖到 Agent 对话，也可以点「加到对话」。
+const attached = [];
+const attachRoot = createRoot(document.getElementById("root"));
+localStorage.removeItem("oneomi.reader-note-draft.a");
+await act(async () => attachRoot.render(React.createElement(ReaderNotes, { ...props, onAttachToChat: attachment => attached.push(attachment) })));
+await click("加到对话");
+assert.equal(attached.length, 1);
+assert.equal(attached[0].kind, "note");
+assert.equal(attached[0].id, "a");
+const article = document.querySelector(".reader-notes-list article");
+assert.equal(article.getAttribute("draggable"), "true", "笔记条目可拖动");
+const dragData = {};
+const dataTransfer = { effectAllowed: "", setData: (type, value) => { dragData[type] = value; } };
+await act(async () => Simulate.dragStart(article, { dataTransfer }));
+assert.equal(JSON.parse(dragData[chatAttachments.ATTACHMENT_MIME]).id, "a", "拖动时写入附件数据");
+await act(async () => attachRoot.unmount());
+console.log("Reader notes: filtering, source navigation, save, conflict, close guard, draft recovery and chat attachment passed");

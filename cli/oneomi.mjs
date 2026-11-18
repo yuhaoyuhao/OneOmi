@@ -113,20 +113,25 @@ export const COMMANDS = {
   },
   say: {
     summary: "在 OneOmi 的对话里回一句",
-    usage: 'oneomi say "…" [--opened <path>]',
-    detail: "回到用户当前那个会话。--opened 注明你打开了什么，方便他知道结果在哪。",
+    usage: 'oneomi say "…" [--file <path>]… [--opened <path>]',
+    detail: "回到用户当前那个会话。--file 注明你生成或改写的文件（可重复，最多 10 个，必须已存在），用户会看到能点开的文件卡片；--opened 注明你打开了什么。",
     script: "chat.mjs",
     argv0: "say",
     input: {
       type: "object",
       properties: {
         text: { type: "string", description: "要说的话" },
+        files: { type: "array", items: { type: "string" }, maxItems: 10, description: "这次生成或改写的文件路径，显示为可点开的卡片" },
         opened: { type: "string", description: "顺手打开了哪个文件" },
       },
       required: ["text"],
     },
     // MCP 通过 stdin 传正文，CLI 直用仍保留 `oneomi say "…"` 语法。
-    toArgv: (a) => ["--stdin", ...(a.opened ? ["--opened", a.opened] : [])],
+    toArgv: (a) => [
+      "--stdin",
+      ...(Array.isArray(a.files) ? a.files.flatMap((file) => ["--file", String(file)]) : []),
+      ...(a.opened ? ["--opened", a.opened] : []),
+    ],
   },
   ls: {
     summary: "看见 OneOmi 里到底有什么文件（整理的第一步）",

@@ -72,6 +72,11 @@
   --highlight: #f4c84a;
   --highlight-underline: #c28b16;
   --highlight-edge: #b27a0b;
+  /* 划线的其他颜色（2.0 H4）：与 --highlight 一样按透明度混合，深浅主题共用 */
+  --mark-green: #6fbf73;
+  --mark-blue: #5b9bd5;
+  --mark-pink: #e57fa8;
+  --mark-purple: #a387d6;
 
   /* ── 颜色 · 警示与类别（告警文字、边框与类别标识） ── */
   --warn: #b76a22;

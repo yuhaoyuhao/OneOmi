@@ -18,6 +18,7 @@ import type {
   UnderstandingCheck,
 } from "../lib/readingAiTypes";
 import { describeAnswerSource, describeDestination, type ModelSettingsView } from "../lib/modelSettings";
+import { useReadingPresets } from "../lib/readingPresets";
 import "./reading-assistant.css";
 
 export interface ReadingAssistantProps {
@@ -32,6 +33,8 @@ export interface ReadingAssistantProps {
   onBusyChange?: (busy: boolean) => void;
   /** Open the model settings when no model is ready. */
   onOpenModelSettings?: () => void;
+  /** 打开预设动作的编辑面板。 */
+  onEditPresets?: () => void;
 }
 
 type AssistantMode = "ask" | "check";
@@ -175,7 +178,9 @@ export function ReadingAssistant({
   onDraftChange,
   onBusyChange,
   onOpenModelSettings,
+  onEditPresets,
 }: ReadingAssistantProps) {
+  const { presets } = useReadingPresets();
   const panelRef = useRef<HTMLElement>(null);
   const launchKeyRef = useRef(sourceKey(launch.source));
   const requestGenerationRef = useRef(0);
@@ -187,8 +192,11 @@ export function ReadingAssistant({
   });
 
   const [mode, setMode] = useState<AssistantMode>(launch.mode);
-  const [question, setQuestion] = useState("");
+  const [question, setQuestion] = useState(launch.mode === "ask" ? launch.question ?? "" : "");
   const [understanding, setUnderstanding] = useState(launch.understanding ?? "");
+  // 每次加一就发送一次当前问题：预设动作先写入问题，再在同一次渲染后发送。
+  const [autoSubmitNonce, setAutoSubmitNonce] = useState(launch.mode === "ask" && launch.autoSubmit && launch.question?.trim() ? 1 : 0);
+  const handledAutoSubmitRef = useRef(0);
   const [showContext, setShowContext] = useState(false);
   const [history, setHistory] = useState<ReadingAnalysis[]>([]);
   const [analysis, setAnalysis] = useState<StoredAnalysis | null>(null);
@@ -266,7 +274,7 @@ export function ReadingAssistant({
     launchKeyRef.current = sourceId;
     lastSubmittedRef.current = { ask: "", check: launch.understanding ?? "" };
     setMode(launch.mode);
-    setQuestion("");
+    setQuestion(launch.mode === "ask" ? launch.question ?? "" : "");
     setUnderstanding(launch.understanding ?? "");
     setAnalysis(null);
     setPendingSave(null);
@@ -274,7 +282,7 @@ export function ReadingAssistant({
     setSaveError(null);
     setStatusMessage(null);
     setDraftEpoch((value) => value + 1);
-  }, [launch.mode, launch.understanding, sourceId]);
+  }, [launch.mode, launch.question, launch.understanding, sourceId]);
 
   useEffect(() => {
     let alive = true;
@@ -530,6 +538,19 @@ export function ReadingAssistant({
     }
   }, [busy, clearTimeoutTimer, makeTask, pendingSave, saveAnalysis]);
 
+  useEffect(() => {
+    if (autoSubmitNonce === handledAutoSubmitRef.current) return;
+    handledAutoSubmitRef.current = autoSubmitNonce;
+    void submit();
+  }, [autoSubmitNonce, submit]);
+
+  const runPreset = useCallback((prompt: string) => {
+    if (busy) return;
+    setMode("ask");
+    setQuestion(prompt);
+    setAutoSubmitNonce((value) => value + 1);
+  }, [busy]);
+
   const retrySave = useCallback(async () => {
     if (!pendingSave || busy) return;
     setSaveError(null);
@@ -608,6 +629,15 @@ export function ReadingAssistant({
             <div><b>后文</b><p>{source.suffix || "（没有发送后文）"}</p></div>
           </div>}
         </section>
+
+        {mode === "ask" && (presets.length > 0 || onEditPresets) && (
+          <div className="omi-reading-presets" role="group" aria-label="预设动作">
+            {presets.map((preset) => (
+              <button type="button" key={preset.id} className="omi-reading-preset" title={preset.prompt} onClick={() => runPreset(preset.prompt)} disabled={hostBusy}>{preset.label}</button>
+            ))}
+            {onEditPresets && <button type="button" className="omi-reading-preset is-quiet" onClick={onEditPresets} disabled={hostBusy}>编辑动作</button>}
+          </div>
+        )}
 
         {mode === "ask" ? (
           <label className="omi-reading-input-label" htmlFor="reading-ai-question">

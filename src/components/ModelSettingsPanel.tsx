@@ -186,13 +186,13 @@ export function ModelSettingsPanel({ onClose }: Props) {
               <section className="model-settings-assign" aria-label="任务分配">
                 <h2>每类任务使用</h2>
                 <label>
-                  <span>阅读 AI（选区问答、理解检查）</span>
+                  <span>阅读 AI（文档对话、选区问答、理解检查）</span>
                   <select value={settings.assignments.reading} onChange={(event) => void assign("reading", event.target.value)} disabled={busy}>
                     {options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
                   </select>
                 </label>
                 <label>
-                  <span>知识库检查</span>
+                  <span>知识库（全库问答、知识库检查）</span>
                   <select value={settings.assignments.knowledgeCheck} onChange={(event) => void assign("knowledgeCheck", event.target.value)} disabled={busy}>
                     {options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
                   </select>

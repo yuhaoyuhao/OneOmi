@@ -4,6 +4,7 @@
 //    全部能力对所有用户无条件开放。这是本项目的硬性约束，不是默认值。
 
 pub mod agent;
+pub mod agent_host;
 pub mod cad;
 pub mod capture;
 pub mod htmlinline;
@@ -25,6 +26,7 @@ pub mod model;
 pub mod migrate;
 pub mod reading_ai;
 pub mod knowledge_ai;
+pub mod library_qa;
 pub mod pdf_ocr;
 pub mod knowledge;
 pub mod embedding;

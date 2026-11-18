@@ -184,6 +184,23 @@ try {
   assert.equal(opened?.docHash, "hash-1");
   assert.equal(opened?.path, "/tmp/book.md");
 
+  // E7：⌥ 点击正文命中，把它交给 Agent 对话作为附件，不打开文件。
+  opened = null;
+  const attached = [];
+  let closedForAttach = 0;
+  await mount({ onOpenBodyResult: (result) => { opened = result; }, onAttachToChat: (attachment) => attached.push(attachment), onClose: () => { closedForAttach += 1; } });
+  await inputEvent(host.querySelector("input[aria-label='全局搜索']"), "命");
+  await flush(230);
+  const attachTarget = [...host.querySelectorAll(".command-result")].find((button) => button.textContent.includes("命命中正文"));
+  await act(async () => attachTarget.dispatchEvent(new host.ownerDocument.defaultView.MouseEvent("mouseover", { bubbles: true })));
+  assert.match(host.querySelector(".command-footer").textContent, /加到 Agent 对话/, "可附带的结果在底栏提示快捷键");
+  await act(async () => attachTarget.dispatchEvent(new host.ownerDocument.defaultView.MouseEvent("click", { bubbles: true, altKey: true })));
+  assert.equal(opened, null, "⌥ 点击不打开文件");
+  assert.equal(closedForAttach, 1, "附带后关闭搜索面板");
+  assert.equal(attached.length, 1);
+  assert.equal(attached[0].kind, "search");
+  assert.equal(attached[0].path, "/tmp/book.md");
+
   console.log("command palette behavior tests passed");
 } finally {
   if (root) await act(async () => root.unmount());

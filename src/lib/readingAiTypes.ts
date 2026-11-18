@@ -95,4 +95,8 @@ export interface ReadingAiLaunch {
   scope?: "selection" | "document";
   /** V2 history id; `analysisId` remains for legacy reading-ai records. */
   knowledgeAnalysisId?: string;
+  /** 预设动作带来的问题；只对 ask 有效。 */
+  question?: string;
+  /** 预设动作：打开面板后立即发送 `question`。 */
+  autoSubmit?: boolean;
 }

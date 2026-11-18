@@ -12,6 +12,9 @@ import {
 import "./annotation.css";
 import { api } from "../lib/api";
 import type { ReadingAiLaunch, ReadingSource } from "../lib/readingAiTypes";
+import { useReadingPresets, type ReadingPreset } from "../lib/readingPresets";
+import { annotationStyleClass, type AnchorRect, type HighlightColor } from "../lib/selectionToolbar";
+import { HighlightColorPicker, SelectionToolbar } from "./SelectionToolbar";
 
 export interface AnnotatedMarkdownProps {
   path: string;
@@ -42,9 +45,19 @@ type DraftSelection = {
   anchorBottom: number;
   left: number;
   top: number;
+  /** 选区的副本：工具条滚动时据此重新定位。 */
+  range?: Range;
 };
 
 type NewMode = "underline" | "note" | "card";
+
+/** 选区在视口里的位置；选区已从文档移除时返回 null。 */
+function rangeAnchor(range: Range | undefined): AnchorRect | null {
+  if (!range) return null;
+  const rect = range.getBoundingClientRect();
+  if (!rect || (rect.width === 0 && rect.height === 0)) return null;
+  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+}
 type ExistingPanel = {
   id: string;
   left: number;
@@ -218,7 +231,7 @@ function wrapRange(root: HTMLElement, annotation: Annotation, start: number, end
     if (to - from < segment.data.length) segment.splitText(to - from);
 
     const mark = document.createElement("span");
-    mark.className = `${HIGHLIGHT_CLASS} omi-annotation-${annotation.color}`;
+    mark.className = `${HIGHLIGHT_CLASS} ${annotationStyleClass("omi-annotation-", annotation.color)}`;
     mark.dataset.annotationId = annotation.id;
     mark.dataset.annotationCard = annotation.isCard ? "true" : "false";
     segment.parentNode?.insertBefore(mark, segment);
@@ -263,6 +276,7 @@ function makeSelection(root: HTMLElement): DraftSelection | null {
     prefix: Array.from(content.slice(Math.max(0, offsets.start - CONTEXT_LENGTH * 2), offsets.start)).slice(-CONTEXT_LENGTH).join(""),
     suffix: Array.from(content.slice(offsets.end, offsets.end + CONTEXT_LENGTH * 2)).slice(0, CONTEXT_LENGTH).join(""),
     ...position,
+    range: range.cloneRange(),
   };
 }
 
@@ -304,6 +318,8 @@ export function AnnotatedMarkdown({
   const rootRef = useRef<HTMLDivElement>(null);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [selection, setSelection] = useState<DraftSelection | null>(null);
+  const { presets } = useReadingPresets();
+  const pinnedPresets = useMemo(() => presets.filter((preset) => preset.pinned), [presets]);
   const [newMode, setNewMode] = useState<NewMode | null>(null);
   const [existing, setExisting] = useState<ExistingPanel | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
@@ -507,7 +523,7 @@ export function AnnotatedMarkdown({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [existing, requestClose, selection]);
 
-  const saveNew = useCallback(async (mode: NewMode, note: string) => {
+  const saveNew = useCallback(async (mode: NewMode, note: string, color: HighlightColor = "yellow") => {
     if (!selection || saving) return;
     setSaving(true);
     setActionError(null);
@@ -526,7 +542,7 @@ export function AnnotatedMarkdown({
         suffix: selection.suffix,
         note,
         isCard: mode === "card",
-        color: mode === "underline" ? "underline" : mode === "card" ? "card" : "yellow",
+        color: mode === "underline" ? "underline" : mode === "card" ? "card" : color,
       });
       await reload();
       if (mode === "card") onCardsChanged?.();
@@ -571,6 +587,20 @@ export function AnnotatedMarkdown({
       setSaving(false);
     }
   }, [activeAnnotation, closePopovers, noteDraft, onCardsChanged, reload, saving]);
+
+  const recolorExisting = useCallback(async (color: HighlightColor) => {
+    if (!activeAnnotation || saving) return;
+    setSaving(true);
+    setActionError(null);
+    try {
+      await updateAnnotation(activeAnnotation.id, { color });
+      await reload();
+    } catch (error) {
+      setActionError(`修改颜色失败：${errorText(error)}`);
+    } finally {
+      setSaving(false);
+    }
+  }, [activeAnnotation, reload, saving]);
 
   const removeExisting = useCallback(async () => {
     if (!activeAnnotation || saving) return;
@@ -630,7 +660,7 @@ export function AnnotatedMarkdown({
     setExisting({ id, ...composerPosition(anchor), ...anchor });
   }, [annotations, draftDirty, existing, saving]);
 
-  const askReadingAi = (mode: "ask" | "check") => {
+  const askReadingAi = (mode: "ask" | "check", preset?: ReadingPreset) => {
     if (!onReadingAi || saving || draftDirty) return;
     const anchor = activeAnnotation ?? selection;
     if (!anchor) return;
@@ -650,7 +680,10 @@ export function AnnotatedMarkdown({
       heading: headings.map(heading => heading.text).filter(Boolean).join(" / "),
       ...(activeAnnotation ? { annotationId: activeAnnotation.id } : {}),
     };
-    onReadingAi({ source, mode, understanding: activeAnnotation?.note ?? "" });
+    onReadingAi({
+      source, mode, understanding: activeAnnotation?.note ?? "",
+      ...(preset && mode === "ask" ? { question: preset.prompt, autoSubmit: true } : {}),
+    });
     closePopovers();
   };
 
@@ -672,19 +705,23 @@ export function AnnotatedMarkdown({
       />
 
       {selection && !existing && !newMode && (
-        <div
+        <SelectionToolbar
           className="omi-annotation-toolbar"
-          style={{ left: selection.left, top: selection.top }}
-          role="toolbar"
-          aria-label="添加标注"
-          onMouseDown={(event) => event.preventDefault()}
-        >
-          <button disabled={saving} onClick={() => void saveNew("underline", "")}>划线</button>
-          <button disabled={saving} onClick={() => { setNewMode("note"); setNoteDraft(""); }}>标注</button>
-          <button disabled={saving} onClick={() => { setNewMode("card"); setNoteDraft(""); }}>思考卡片</button>
-          {onReadingAi && <button disabled={saving} onClick={() => askReadingAi("ask")}>问这段</button>}
-          <button className="omi-annotation-dismiss" disabled={saving} onClick={requestClose} aria-label="取消">×</button>
-        </div>
+          dismissClassName="omi-annotation-dismiss"
+          ariaLabel="添加标注"
+          quote={selection.quote}
+          getAnchor={() => rangeAnchor(selection.range)}
+          fallback={{ left: selection.left, top: selection.top }}
+          disabled={saving}
+          presets={pinnedPresets}
+          onHighlight={(color) => void saveNew("note", "", color)}
+          onUnderline={() => void saveNew("underline", "")}
+          onNote={() => { setNewMode("note"); setNoteDraft(""); }}
+          onCard={() => { setNewMode("card"); setNoteDraft(""); }}
+          onPreset={onReadingAi ? (preset) => askReadingAi("ask", preset) : undefined}
+          onAsk={onReadingAi ? () => askReadingAi("ask") : undefined}
+          onClose={requestClose}
+        />
       )}
 
       {selection && newMode && (
@@ -729,6 +766,7 @@ export function AnnotatedMarkdown({
             <button className="omi-annotation-close" disabled={saving} onClick={requestClose} aria-label="关闭">×</button>
           </div>
           <div className="omi-annotation-quote">“{activeAnnotation.quote}”</div>
+          {!activeAnnotation.isCard && <HighlightColorPicker current={activeAnnotation.color} disabled={saving} onPick={(color) => void recolorExisting(color)} />}
           <textarea value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} disabled={saving} rows={3} placeholder="记录一点想法…" />
           <div className="omi-annotation-actions">
             <button className="danger" disabled={saving} onClick={() => void removeExisting()}>删除</button>

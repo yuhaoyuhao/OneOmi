@@ -3,7 +3,7 @@
 // in jsdom instead of by duplicating the implementation in this file.
 import { createHash } from "node:crypto";
 import React, { act } from "react";
-import { createChecks, installDom, loadTs } from "./lib/harness.mjs";
+import { createChecks, installDom, loadTs, readingPresetsStub, selectionToolbarModules } from "./lib/harness.mjs";
 
 const { ok, finish } = createChecks();
 
@@ -116,10 +116,14 @@ if (!dom.window.CSS.escape) dom.window.CSS.escape = (value) => String(value).rep
 globalThis.CSS = dom.window.CSS;
 
 state.content = JSON.stringify({ version: 1, annotations: [] });
+let toolbarPresets = [];
 const componentModule = loadTs("src/components/AnnotatedMarkdown.tsx", {
+  ...selectionToolbarModules(),
   "../lib/markdownSanitize": loadTs("src/lib/markdownSanitize.ts"),
   "../lib/annotations": annotationModule,
   "../lib/api": { api: { knowledgeEnsureDocument: async (path) => ({ path, hash: "a".repeat(64) }) } },
+  // 列表在测试末尾才填入；前面的用例与没有预设动作时一致。
+  "../lib/readingPresets": readingPresetsStub(() => toolbarPresets),
 });
 const AnnotatedMarkdown = componentModule.default;
 const host = dom.window.document.createElement("div");
@@ -338,6 +342,40 @@ await selectRange(emojiSelection, 0, emojiSelection, emojiSelection.textContent.
 await act(async () => { [...host.querySelectorAll('.omi-annotation-toolbar button')].find(button => button.textContent === '问这段').click(); await tick(); });
 const emojiSource = aiLaunches.at(-1).source;
 ok('上下文截取保留完整 emoji，避免非法 Unicode 请求', emojiSource.prefix.startsWith('😀') && emojiSource.suffix.endsWith('😀'));
+ok('「问这段」只打开面板，不自动发送', aiLaunches[0]?.autoSubmit === undefined && aiLaunches[0]?.question === undefined);
+
+toolbarPresets = [{ id: 'explain', label: '解释', prompt: '解释这段的关键意思。', pinned: true }, { id: 'lookup', label: '查词', prompt: '解释生词。', pinned: false }];
+await render({ path: '/preset.md', html: aiHtml, onReadingAi: launchAi });
+const presetStart = host.querySelector('strong').firstChild;
+await selectRange(presetStart, 0, presetStart, presetStart.textContent.length);
+const toolbarLabels = [...host.querySelectorAll('.omi-annotation-toolbar button')].map(button => button.textContent);
+ok('选区工具条只显示固定的预设动作', toolbarLabels.includes('解释') && !toolbarLabels.includes('查词') && toolbarLabels.indexOf('解释') < toolbarLabels.indexOf('问这段'));
+await act(async () => { [...host.querySelectorAll('.omi-annotation-toolbar button')].find(button => button.textContent === '解释').click(); await tick(); });
+ok('预设动作带着提示词直接发送', aiLaunches.at(-1)?.mode === 'ask' && aiLaunches.at(-1)?.question === '解释这段的关键意思。' && aiLaunches.at(-1)?.autoSubmit === true && aiLaunches.at(-1)?.source.quote === '仅适用于');
+
+// 2.0 H4：五色划线、改色、复制。
+state.content = JSON.stringify({ version: 1, annotations: [] });
+await render({ path: '/color.md', html: '<p>前文 <strong>绿色这段</strong> 后文</p>' });
+const colorText = host.querySelector('strong').firstChild;
+await selectRange(colorText, 0, colorText, colorText.textContent.length);
+ok('工具条有五个颜色按钮', host.querySelectorAll('.omi-annotation-toolbar .omi-selection-swatch').length === 5);
+ok('工具条有复制按钮', [...host.querySelectorAll('.omi-annotation-toolbar button')].some((button) => button.textContent === '复制'));
+await act(async () => { host.querySelector('.omi-annotation-toolbar [aria-label="绿色划线"]').click(); await tick(); });
+const greenSaved = (await readAnnotations('/color.md'))[0];
+ok('点颜色直接保存为该颜色的划线', greenSaved?.color === 'green' && greenSaved.isCard === false && greenSaved.note === '' && greenSaved.quote === '绿色这段', JSON.stringify(greenSaved));
+ok('划线按颜色上色', Boolean(host.querySelector('.omi-annotation-highlight.omi-annotation-green')));
+await act(async () => { host.querySelector('.omi-annotation-green').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })); await tick(); });
+const pickers = host.querySelectorAll('.omi-annotation-existing .omi-selection-swatch');
+ok('已有划线可以改色，当前颜色不可再点', pickers.length === 5 && host.querySelector('.omi-annotation-existing [aria-label="改为绿色"]')?.disabled === true);
+await act(async () => { host.querySelector('.omi-annotation-existing [aria-label="改为蓝色"]').click(); await tick(); await tick(); });
+ok('改色写回标注', (await readAnnotations('/color.md'))[0]?.color === 'blue');
+ok('改色后重新上色', Boolean(host.querySelector('.omi-annotation-highlight.omi-annotation-blue')) && !host.querySelector('.omi-annotation-green'));
+
+state.content = JSON.stringify({ version: 1, annotations: [{ ...sameAnnotation, id: 'odd-color', path: '/odd.md', color: 'x onclick' }] });
+await render({ path: '/odd.md', html: '<p>A same Z</p>' });
+await act(async () => { await tick(); });
+const oddMark = host.querySelector('[data-annotation-id="odd-color"]');
+ok('不认识的颜色按黄色画，不把原值拼进类名', oddMark?.classList.contains('omi-annotation-yellow') && !oddMark.className.includes('onclick'), oddMark?.className);
 
 await act(async () => { root.unmount(); await tick(); });
 ok("卸载时清理导航状态", draftEvents.at(-1) === false && savingEvents.at(-1) === false);

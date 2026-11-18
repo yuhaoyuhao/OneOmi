@@ -591,12 +591,35 @@ try {
   await mount(); await settle(20);
   assert.deepEqual([...host.querySelectorAll(".document-tab [role='tab']")].map(node => node.title), ["/tmp/first.md", "/tmp/second.md"]);
   assert.equal(host.querySelector(".document-tab [aria-selected='true']").title, "/tmp/second.md");
-  assert.ok(host.querySelector(".reader-notes"), "恢复笔记侧栏");
-  assert.equal(host.querySelector(".body > .sidebar"), null, "恢复侧栏隐藏状态");
+  assert.ok(host.querySelector(".right-pane:not([hidden]) .reader-notes"), "旧工作现场的笔记侧栏恢复为右栏「笔记」");
+  assert.equal(host.querySelector(".right-pane [role='tab'][aria-selected='true']").textContent, "笔记");
+  assert.equal(host.querySelector(".body > .left-pane"), null, "恢复左栏隐藏状态");
   assert.match(host.querySelector(".app-notice").textContent, /1 个文件无法访问/);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 550)); });
   assert.equal(workspaceWrites.at(-1).activePath, "/tmp/second.md");
   assert.equal(workspaceWrites.at(-1).tabs[1].page, 4);
+  assert.equal(workspaceWrites.at(-1).layout.rightPaneOpen, true, "右栏开合写进工作现场");
+  assert.equal(workspaceWrites.at(-1).layout.rightPaneTab, "notes");
+
+  // 13b. 三栏布局（2.0 H5）：右栏切到对话再切回笔记，笔记不重新挂载；收起后留窄边。
+  const notesNode = host.querySelector(".reader-notes");
+  await act(async () => buttonByText(".right-pane [role='tab']", "对话").click());
+  assert.ok(host.querySelector("#right-pane-panel-notes").hidden, "切到对话后笔记隐藏");
+  assert.equal(host.querySelector(".right-pane [data-test-chat]").hidden, false, "Agent 对话显示在右栏里");
+  assert.equal(host.querySelector(".agent-fab").getAttribute("aria-expanded"), "true");
+  await act(async () => buttonByText(".right-pane [role='tab']", "笔记").click());
+  assert.equal(host.querySelector(".reader-notes"), notesNode, "切回笔记是同一个组件实例");
+  await act(async () => buttonByText(".right-pane [role='tab']", "工作室").click());
+  assert.match(host.querySelector("#right-pane-panel-studio").textContent, /全库问答/, "工作室空着时给出入口");
+  await act(async () => host.querySelector(".right-pane .pane-collapse").click());
+  assert.ok(host.querySelector(".right-pane").hidden, "收起右栏");
+  assert.equal(host.querySelectorAll(".right-rail button").length, 3, "收起后留三个入口");
+  assert.equal(host.querySelector(".reader-notes"), notesNode, "收起右栏不卸载笔记");
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 550)); });
+  assert.equal(workspaceWrites.at(-1).layout.rightPaneOpen, false);
+  assert.equal(workspaceWrites.at(-1).layout.rightPaneTab, "studio");
+  await act(async () => host.querySelector(".right-rail button[aria-label='展开右栏：笔记']").click());
+  assert.equal(host.querySelector(".right-pane").hidden, false, "点窄边入口展开右栏");
 
   // 14. 首页也是工作现场的一部分，不应强行打开仍在标签列表里的文件。
   await act(async () => root.unmount()); root = null;

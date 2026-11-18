@@ -3,6 +3,7 @@ import { confirm } from "@tauri-apps/plugin-dialog";
 import { readAnnotations, subscribeAnnotations, updateAnnotation, type Annotation } from "../lib/annotations";
 import { readCheckRevisions, subscribeCheckRevisions, type KnowledgeCheckRevision } from "../lib/checkRevisions";
 import type { ReadingSource, ReadingSourceOpenOptions } from "../lib/readingAiTypes";
+import { attachmentFromAnnotation, writeAttachmentDrag, type ChatAttachment } from "../lib/chatAttachments";
 import "./reader-notes.css";
 
 interface Props {
@@ -13,6 +14,8 @@ interface Props {
   onOpenReadingSource: (source: ReadingSource, options?: ReadingSourceOpenOptions) => Promise<boolean>;
   onDraftChange: (dirty: boolean) => void;
   onBusyChange: (busy: boolean) => void;
+  /** 把一条笔记交给 Agent 对话作为附件。 */
+  onAttachToChat?: (attachment: ChatAttachment | null) => void;
 }
 
 function backupKey(id: string) { return `oneomi.reader-note-draft.${id}`; }
@@ -23,7 +26,7 @@ function backup(id: string, value: string | null) {
   } catch { /* The unsaved draft remains in the editor and is guarded on exit. */ }
 }
 
-export function ReaderNotes({ path, onClose, onManage, onOpenSource, onOpenReadingSource, onDraftChange, onBusyChange }: Props) {
+export function ReaderNotes({ path, onClose, onManage, onOpenSource, onOpenReadingSource, onDraftChange, onBusyChange, onAttachToChat }: Props) {
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [revisions, setRevisions] = useState<KnowledgeCheckRevision[]>([]);
   const [query, setQuery] = useState("");
@@ -104,12 +107,14 @@ export function ReaderNotes({ path, onClose, onManage, onOpenSource, onOpenReadi
     {status && <p className="reader-notes-status" role="status">{status}</p>}
     <div className="reader-notes-list">
       {loading ? <p role="status">正在读取笔记…</p> : items.length + savedRevisions.length === 0 && <p className="reader-notes-empty">{needle ? "没有匹配的笔记。" : "选中正文的一段话，添加标注或想法。保存后会显示在这里，可与原文对照阅读。"}</p>}
-      {items.map(item => <article key={item.id}>
+      {items.map(item => <article key={item.id} draggable={editing?.id !== item.id} title={editing?.id === item.id ? undefined : "可拖到 Agent 对话作为附件"}
+        onDragStart={event => { const attachment = attachmentFromAnnotation(item); if (attachment) writeAttachmentDrag(event.dataTransfer, attachment); else event.preventDefault(); }}>
         <button className="reader-notes-quote" disabled={busy} onClick={() => void onOpenSource(item)} title="定位原文">{item.pdf && <small>第 {item.pdf.page} 页</small>}<blockquote>{item.quote}</blockquote></button>
         {editing?.id === item.id ? <div className="reader-notes-editor">
           <textarea aria-label="编辑文档笔记" value={draft} disabled={busy} onChange={event => { setDraft(event.target.value); backup(item.id, event.target.value); }} autoFocus />
           <div><button className="tb-btn primary" disabled={busy} onClick={() => void save()}>{busy ? "保存中…" : "保存笔记"}</button><button className="tool-btn" disabled={busy} onClick={() => void leave()}>取消</button></div>
-        </div> : <><p className="reader-notes-text">{item.note || "尚未写想法"}</p><button className="tool-btn" disabled={busy} onClick={() => void edit(item)}>{item.note ? "编辑想法" : "写下想法"}</button></>}
+        </div> : <><p className="reader-notes-text">{item.note || "尚未写想法"}</p><button className="tool-btn" disabled={busy} onClick={() => void edit(item)}>{item.note ? "编辑想法" : "写下想法"}</button>
+          {onAttachToChat && <button className="tool-btn" disabled={busy} onClick={() => onAttachToChat(attachmentFromAnnotation(item))}>加到对话</button>}</>}
       </article>)}
       {savedRevisions.map(item => <article key={`revision:${item.id}`}><small>理解修订</small><p className="reader-notes-text">{item.text}</p><button className="tool-btn" disabled={busy} onClick={() => void onOpenReadingSource(item.source, { focusExpectedHash: item.sourceDocumentHash ?? undefined })}>定位出处</button></article>)}
     </div>

@@ -4,6 +4,7 @@ import type { FormEvent } from "react";
 import { confirm as confirmDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, RenderTask, TextContent } from "pdfjs-dist/types/src/display/api";
 import type { ReadingAiLaunch, ReadingSource } from "../lib/readingAiTypes";
+import { useReadingPresets, type ReadingPreset } from "../lib/readingPresets";
 import {
   createAnnotation,
   deleteAnnotation,
@@ -20,6 +21,8 @@ import { registerPdfSession, type PdfSessionLease } from "../lib/pdfSessions";
 import { fileNameOf, useReadingProgress } from "../lib/readingProgress";
 import { ImageLightbox } from "../components/ImageLightbox";
 import { PdfThumbnail } from "../components/PdfThumbnail";
+import { HighlightColorPicker, SelectionToolbar } from "../components/SelectionToolbar";
+import { annotationStyleClass, type AnchorRect, type HighlightColor } from "../lib/selectionToolbar";
 import "./pdf.css";
 
 /* 缩放范围与步长。范围 50%–400% 是用户明确选定的；菜单命令与页面右下角的
@@ -188,7 +191,17 @@ type SelectionState = {
   textSource: "text" | "ocr";
   left: number;
   top: number;
+  /** 选区的副本：工具条滚动时据此重新定位。 */
+  range?: Range;
 };
+
+/** 选区在视口里的位置；选区所在的文字层已重绘时返回 null。 */
+function rangeAnchor(range: Range | undefined): AnchorRect | null {
+  if (!range) return null;
+  const rect = range.getBoundingClientRect();
+  if (!rect || (rect.width === 0 && rect.height === 0)) return null;
+  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+}
 
 const OCR_LONG_EDGE = 2200;
 const OCR_MAX_PIXELS = 6_000_000;
@@ -530,6 +543,8 @@ export function PdfViewer({
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [annotationError, setAnnotationError] = useState<string | null>(null);
   const [selection, setSelection] = useState<SelectionState | null>(null);
+  const { presets } = useReadingPresets();
+  const pinnedPresets = presets.filter((preset) => preset.pinned);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
   const [newMode, setNewMode] = useState<"note" | "card" | null>(null);
@@ -1826,7 +1841,7 @@ export function PdfViewer({
         const rect = displayRotation === 0 ? docRect : rectFromDocumentSpace(docRect, displayRotation);
         const mark = document.createElement("button");
         mark.type = "button";
-        mark.className = `omi-pdf-annotation omi-pdf-annotation-${annotation.color}`;
+        mark.className = `omi-pdf-annotation ${annotationStyleClass("omi-pdf-annotation-", annotation.color)}`;
         mark.dataset.annotationId = annotation.id;
         mark.style.left = `${clamp(rect.x) * 100}%`;
         mark.style.top = `${clamp(rect.y) * 100}%`;
@@ -1974,6 +1989,7 @@ export function PdfViewer({
       textSource,
       left: Math.max(8, bounds.left),
       top: Math.max(8, bounds.top - 42),
+      range: range.cloneRange(),
     };
     setSelection(next);
     setActiveId(null);
@@ -2200,22 +2216,23 @@ export function PdfViewer({
     pdf: pdfAnchorFor(anchor.page, docStateRef.current?.hash ?? "", anchor.textSource, anchor.rects),
   }), [path]);
 
-  const askAi = useCallback((mode: "ask" | "check") => {
+  const askAi = useCallback((mode: "ask" | "check", preset?: ReadingPreset) => {
     if (!onReadingAi || saving) return;
+    const presetLaunch = preset && mode === "ask" ? { question: preset.prompt, autoSubmit: true } : {};
     if (activeAnnotation && activeAnchor) {
-      onReadingAi({ source: sourceFor({ page: activeAnchor.page, quote: activeAnnotation.quote, start: activeAnnotation.start, end: activeAnnotation.end, prefix: activeAnnotation.prefix, suffix: activeAnnotation.suffix, rects: activeAnchor.rects, textSource: activeAnchor.textSource }, activeAnnotation.id), mode, understanding: activeAnnotation.note });
+      onReadingAi({ source: sourceFor({ page: activeAnchor.page, quote: activeAnnotation.quote, start: activeAnnotation.start, end: activeAnnotation.end, prefix: activeAnnotation.prefix, suffix: activeAnnotation.suffix, rects: activeAnchor.rects, textSource: activeAnchor.textSource }, activeAnnotation.id), mode, understanding: activeAnnotation.note, ...presetLaunch });
     } else if (selection) {
       const anchorState = pagesRef.current.get(selection.page) ?? pageTextRef.current;
       const displayRotation = (anchorState?.pageProxy.rotate ?? 0) + rotation;
       const rects = displayRotation === 0
         ? selection.rects
         : selection.rects.map((rect) => rectToDocumentSpace(rect, displayRotation));
-      onReadingAi({ source: sourceFor({ ...selection, rects }), mode, understanding: noteDraft });
+      onReadingAi({ source: sourceFor({ ...selection, rects }), mode, understanding: noteDraft, ...presetLaunch });
     } else return;
     clearComposer();
   }, [activeAnchor, activeAnnotation, clearComposer, noteDraft, onReadingAi, saving, selection, sourceFor]);
 
-  const saveNew = useCallback(async (mode: "underline" | "note" | "card", note: string) => {
+  const saveNew = useCallback(async (mode: "underline" | "note" | "card", note: string, color: HighlightColor = "yellow") => {
     const selected = selectionRef.current;
     const state = pageTextRef.current;
     const documentState = docStateRef.current;
@@ -2241,7 +2258,7 @@ export function PdfViewer({
         suffix: selected.suffix,
         note,
         isCard: mode === "card",
-        color: mode === "underline" ? "underline" : mode === "card" ? "card" : "yellow",
+        color: mode === "underline" ? "underline" : mode === "card" ? "card" : color,
         // 🔴 存盘必须是文档原生坐标：选区是按当前显示方向量出来的，
         //    页面转过 90°/180° 后直接存，下次以 0° 打开就会错位。
         pdf: pdfAnchorFor(selected.page, documentState.hash, selected.textSource, displayRotation === 0 ? selected.rects : selected.rects.map((rect) => rectToDocumentSpace(rect, displayRotation))),
@@ -2288,6 +2305,19 @@ export function PdfViewer({
       setSaving(false);
     }
   }, [activeAnnotation, clearComposer, noteDraft, onOpenCards, saving]);
+
+  const recolorExisting = useCallback(async (color: HighlightColor) => {
+    if (!activeAnnotation || saving) return;
+    setSaving(true);
+    try {
+      const updated = await updateAnnotation(activeAnnotation.id, { color });
+      if (updated) setAnnotations((current) => current.map((item) => item.id === updated.id ? updated : item));
+    } catch (cause) {
+      setAnnotationError(`修改颜色失败：${errorText(cause)}`);
+    } finally {
+      setSaving(false);
+    }
+  }, [activeAnnotation, saving]);
 
   const removeExisting = useCallback(async () => {
     if (!activeAnnotation || saving) return;
@@ -2565,13 +2595,23 @@ export function PdfViewer({
         </div>
       )}
       {showSelectionComposer && selection && (
-        <div className="omi-pdf-toolbar" style={{ left: composerLeft, top: composerTop }} role="toolbar" aria-label="添加 PDF 标注">
-          <button type="button" disabled={saving} onClick={() => void saveNew("underline", "")}>划线</button>
-          <button type="button" disabled={saving} onClick={() => setNewMode("note")}>标注</button>
-          <button type="button" disabled={saving} onClick={() => setNewMode("card")}>思考卡片</button>
-          {onReadingAi && <button type="button" disabled={saving} onClick={() => askAi("ask")}>问这段</button>}
-          <button type="button" className="dismiss" onClick={requestClose}>×</button>
-        </div>
+        <SelectionToolbar
+          className="omi-pdf-toolbar"
+          dismissClassName="dismiss"
+          ariaLabel="添加 PDF 标注"
+          quote={selection.quote}
+          getAnchor={() => rangeAnchor(selection.range)}
+          fallback={{ left: composerLeft, top: composerTop }}
+          disabled={saving}
+          presets={pinnedPresets}
+          onHighlight={(color) => void saveNew("note", "", color)}
+          onUnderline={() => void saveNew("underline", "")}
+          onNote={() => setNewMode("note")}
+          onCard={() => setNewMode("card")}
+          onPreset={onReadingAi ? (preset) => askAi("ask", preset) : undefined}
+          onAsk={onReadingAi ? () => askAi("ask") : undefined}
+          onClose={requestClose}
+        />
       )}
       {showNewComposer && selection && newMode && (
         <div className="omi-pdf-composer" style={{ left: composerLeft, top: composerTop }} role="dialog" aria-label={newMode === "card" ? "保存思考卡片" : "保存 PDF 标注"}>
@@ -2586,6 +2626,7 @@ export function PdfViewer({
         <div className="omi-pdf-composer omi-pdf-existing" role="dialog" aria-label="编辑 PDF 标注">
           <div className="omi-pdf-composer-heading"><strong>{activeAnnotation.isCard ? "思考卡片" : "标注"}</strong><button type="button" onClick={requestClose}>×</button></div>
           <div className="omi-pdf-quote">“{activeAnnotation.quote}”</div>
+          {!activeAnnotation.isCard && <HighlightColorPicker current={activeAnnotation.color} disabled={saving} onPick={(color) => void recolorExisting(color)} />}
           <textarea rows={3} value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} placeholder="记录一点想法…" />
           <div className="omi-pdf-actions"><button type="button" className="danger" disabled={saving} onClick={() => void removeExisting()}>删除</button><button type="button" disabled={saving} onClick={() => void toggleCard()}>{activeAnnotation.isCard ? "取消卡片" : "转为思考卡片"}</button><button type="button" className="primary" disabled={saving} onClick={() => void saveExisting()}>{saving ? "保存中…" : "保存"}</button></div>
           {onReadingAi && <div className="omi-pdf-ai-actions"><button type="button" disabled={saving || draftDirty} onClick={() => askAi("ask")}>问这段 · 带出处</button><button type="button" disabled={saving || draftDirty} onClick={() => askAi("check")}>检查我的理解</button>{draftDirty && <small>先保存想法，再交给 AI 检查。</small>}</div>}

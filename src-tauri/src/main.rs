@@ -35,6 +35,7 @@ fn main() {
         .on_window_event(|_window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 oneomi_lib::codex_runner::cancel_all();
+                oneomi_lib::agent_host::shutdown();
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -127,12 +128,21 @@ fn main() {
             oneomi_lib::knowledge::knowledge_retrieve,
             oneomi_lib::knowledge_ai::knowledge_check,
             oneomi_lib::knowledge_ai::preview_knowledge_check,
+            oneomi_lib::library_qa::library_qa_status,
+            oneomi_lib::library_qa::library_qa_retrieve,
+            oneomi_lib::library_qa::library_qa_ask,
+            oneomi_lib::library_qa::doc_chat_retrieve,
+            oneomi_lib::library_qa::doc_chat_ask,
+            oneomi_lib::agent_host::agent_host_start,
+            oneomi_lib::agent_host::agent_host_stop,
+            oneomi_lib::agent_host::agent_host_status,
         ])
         .build(tauri::generate_context!())
         .expect("OneOmi 启动失败");
     app.run(|_app, event| {
         if matches!(event, tauri::RunEvent::Exit) {
             oneomi_lib::codex_runner::cancel_all();
+            oneomi_lib::agent_host::shutdown();
         }
     });
 }

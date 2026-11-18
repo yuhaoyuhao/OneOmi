@@ -35,8 +35,20 @@ const trashBoundary = { sessions: [], restored: [] };
 const loadPure = (path) => loadTs(path, {}, { compilerOptions: { isolatedModules: true } });
 const loadAgentNames = () => loadPure("src/lib/agentNames.ts");
 const loadChatSessions = () => loadPure("src/lib/chatSessions.ts");
+// 产物卡片只用到 api.probeFile / revealInFinder 和三个格式化函数。
+const artifactCards = loadTs("src/components/ArtifactCards.tsx", {
+  "../lib/api": {
+    api: apiBoundary,
+    extIcon: (ext) => ext.toUpperCase(),
+    formatSize: (bytes) => `${bytes} B`,
+    formatTime: () => "今天",
+  },
+}, { compilerOptions: { isolatedModules: true } });
+// 附件模块只有类型 import；用真身，测试里直接调用它的队列。
+const chatAttachments = loadPure("src/lib/chatAttachments.ts");
 const { ChatPanel } = loadTs("src/components/ChatPanel.tsx", {
   "../lib/api": { api: apiBoundary },
+  "../lib/chatAttachments": chatAttachments,
   "../lib/sessionTrash": { sessionTrash: {
     list: async () => ({ sessions: structuredClone(trashBoundary.sessions) }),
     restore: async (id, stamp) => { trashBoundary.restored.push({ id, stamp }); trashBoundary.sessions = trashBoundary.sessions.filter(item => !(item.id === id && item.stamp === stamp)); return { id, stamp, restored: 1 }; },
@@ -47,6 +59,7 @@ const { ChatPanel } = loadTs("src/components/ChatPanel.tsx", {
     if (specifier === "../lib/agentNames") return loadAgentNames();
     if (specifier === "../lib/chatSessions") return loadChatSessions();
     if (specifier === "../lib/platform") return loadPure("src/lib/platform.ts");
+    if (specifier === "./ArtifactCards") return artifactCards;
   },
 });
 assert.equal(typeof ChatPanel, "function", "组件应可由 TSX transpile 后挂载");
@@ -452,6 +465,128 @@ console.log("\nChatPanel 行为回归\n");
   ok("隐藏期间完成发送会清空草稿", textarea.value === "");
   await rerender(view, { visible: true });
   ok("重新显示后发送按钮不再显示发送中", !sendButtonOf(view.container).textContent?.includes("发送中"));
+  await unmount(view);
+}
+
+// E4 产物卡片：agent 回复里的 files 与绝对路径的 opened 显示成卡片，点击在标签页打开。
+{
+  const { artifactPaths } = artifactCards;
+  ok("用户消息没有产物卡片", artifactPaths({ role: "user", files: ["/a.md"] }).length === 0);
+  ok("files 在前、opened 去重排在后", JSON.stringify(artifactPaths({ role: "agent", files: ["/out/a.md", "/out/b.pdf", "/out/a.md"], opened: "/out/c.html" })) === JSON.stringify(["/out/a.md", "/out/b.pdf", "/out/c.html"]));
+  ok("相对路径和非字符串不显示成卡片", JSON.stringify(artifactPaths({ role: "agent", files: ["rel.md", 3, ""], opened: "note.md" })) === "[]");
+  ok("Windows 盘符路径也能显示", artifactPaths({ role: "agent", files: ["C:\\out\\a.docx"] }).length === 1);
+  ok("一条回复最多 10 张产物卡片", artifactPaths({ role: "agent", files: Array.from({ length: 14 }, (_, index) => `/out/${index}.md`) }).length === 10);
+
+  const probes = [];
+  const revealed = [];
+  const openedFiles = [];
+  defaultStub({
+    listSessions: async () => ({ sessions: ["artifacts"] }),
+    readConversation: async () => ({ messages: [
+      { role: "user", at: "2026-11-18T00:00:00.000Z", text: "把这份做成报告" },
+      { role: "agent", at: "2026-11-18T00:00:01.000Z", text: "已生成报告。", files: ["/out/报告.html", "/out/丢了.pptx"], opened: "/out/报告.html" },
+      { role: "agent", at: "2026-11-18T00:00:02.000Z", text: "顺手打开了笔记。", opened: "notes/相对.md" },
+    ] }),
+    probeFile: async (path) => {
+      probes.push(path);
+      if (path.endsWith("丢了.pptx")) throw new Error("不存在");
+      return { path, name: path.split("/").pop(), ext: "html", mime: "text/html", size: 2048, mtime: 1, kind: "html" };
+    },
+    revealInFinder: async (path) => { revealed.push(path); },
+  });
+  const view = await mount({ onOpenFile: (path) => openedFiles.push(path) });
+  await settle(30);
+  const cards = [...view.container.querySelectorAll(".chat-artifact")];
+  ok("每个产物显示一张卡片，opened 与 files 重复时不重复显示", cards.length === 2, String(cards.length));
+  ok("卡片写出文件名、所在文件夹和大小", cards[0]?.textContent.includes("报告.html") && cards[0]?.textContent.includes("out") && cards[0]?.textContent.includes("2048 B"));
+  ok("不存在的文件标出原因并禁用", cards[1]?.classList.contains("is-missing") && cards[1]?.textContent.includes("文件不存在") && cards[1]?.querySelector(".chat-artifact-open")?.disabled === true);
+  await act(async () => { cards[0].querySelector(".chat-artifact-open").click(); await wait(); });
+  ok("点卡片在标签页打开该文件", JSON.stringify(openedFiles) === JSON.stringify(["/out/报告.html"]));
+  await act(async () => { cards[0].querySelector(".chat-artifact-reveal").click(); await wait(); });
+  ok("卡片可以在访达中显示", JSON.stringify(revealed) === JSON.stringify(["/out/报告.html"]));
+  ok("已有卡片的 opened 不再显示文字标签", !view.container.textContent.includes("已打开 · 报告.html"));
+  ok("相对路径的 opened 仍显示为文字标签", view.container.textContent.includes("已打开 · 相对.md"));
+  const probeCount = probes.length;
+  await settle(1200);
+  ok("轮询重渲染不会重复探测同一张卡片", probes.length === probeCount, `${probeCount} → ${probes.length}`);
+  await unmount(view);
+
+  defaultStub({
+    listSessions: async () => ({ sessions: ["artifacts"] }),
+    readConversation: async () => ({ messages: [{ role: "agent", at: "2026-11-18T00:00:01.000Z", text: "已生成。", files: ["/out/报告.html"] }] }),
+    probeFile: async (path) => ({ path, name: "报告.html", ext: "html", mime: "text/html", size: 1, mtime: 1, kind: "html" }),
+  });
+  const noHost = await mount();
+  await settle(30);
+  ok("宿主不提供打开函数时不显示卡片", view.container.querySelectorAll(".chat-artifact").length === 0 && noHost.container.querySelectorAll(".chat-artifact").length === 0);
+  await unmount(noHost);
+}
+
+// 12. E7 上下文附件：拖进输入区、发送前列出、随消息发送、发送后清空。
+{
+  const fakeDrag = (data) => ({
+    types: Object.keys(data),
+    getData: (type) => data[type] ?? "",
+    dropEffect: "none",
+  });
+  const stub = defaultStub();
+  const view = await mount();
+  const composer = view.container.querySelector(".chat-composer");
+  const list = () => [...view.container.querySelectorAll(".chat-attachments li")];
+
+  const fileDrag = fakeDrag({ "text/oneomi-path": "/Users/test/报告.pdf", "text/plain": "/Users/test/报告.pdf" });
+  await act(async () => { Simulate.dragOver(composer, { dataTransfer: fileDrag }); await wait(); });
+  ok("拖到输入区时显示松开提示", Boolean(view.container.querySelector(".chat-drop-hint")) && composer.classList.contains("is-drop-target"));
+  ok("拖放时声明复制", fileDrag.dropEffect === "copy");
+  await act(async () => { Simulate.drop(composer, { dataTransfer: fileDrag }); await wait(); });
+  ok("松开后提示消失", !view.container.querySelector(".chat-drop-hint"));
+  ok("侧栏文件拖进来成为文件附件", list().length === 1 && list()[0].textContent.includes("文件") && list()[0].textContent.includes("报告.pdf"));
+
+  await act(async () => { Simulate.drop(composer, { dataTransfer: fakeDrag({ "text/oneomi-path": "/Users/test/报告.pdf" }) }); await wait(); });
+  ok("同一文件不重复附带", list().length === 1);
+
+  await act(async () => { Simulate.drop(composer, { dataTransfer: fakeDrag({ "text/plain": "  选中的一段话  " }) }); await wait(); });
+  ok("纯文本拖进来成为当前文件的选中文字", list().length === 2 && list()[1].textContent.includes("选中文字") && list()[1].textContent.includes("选中的一段话"));
+
+  const note = { kind: "note", id: "n1", path: "/Users/test/a.md", quote: "原文", note: "我的想法", isCard: true };
+  await act(async () => { Simulate.drop(composer, { dataTransfer: fakeDrag({ "application/x-oneomi-attachment": JSON.stringify(note) }) }); await wait(); });
+  ok("笔记拖进来显示为卡片", list().length === 3 && list()[2].textContent.includes("卡片") && list()[2].textContent.includes("我的想法"));
+  ok("清单写出将附带的条数", view.container.querySelector(".chat-attachments-head")?.textContent.includes("发送时将附带 3 项"));
+
+  await act(async () => { Simulate.drop(composer, { dataTransfer: fakeDrag({ "application/x-oneomi-attachment": "{坏的 JSON" }) }); await wait(); });
+  ok("无法识别的拖放数据给出提示，不加入清单", list().length === 3 && view.container.querySelector(".chat-attach-notice")?.textContent.includes("不能作为附件"));
+
+  await act(async () => { list()[1].querySelector("button").click(); await wait(); });
+  ok("× 移除单条附件", list().length === 2 && !view.container.textContent.includes("选中的一段话"));
+
+  await act(async () => { chatAttachments.queueChatAttachment({ kind: "search", path: "/Users/test/b.pdf", text: "命中的段落", section: null, page: 4 }); await wait(); });
+  ok("搜索面板交来的附件进入清单", list().length === 3 && list()[2].textContent.includes("b.pdf · 第 4 页"));
+
+  await changeTextarea(textareaOf(view.container), "请对照这些材料");
+  await act(async () => { Simulate.click(sendButtonOf(view.container)); await wait(20); });
+  const sent = stub.calls.userSay.at(-1)?.context?.attachments ?? [];
+  ok("附件随消息写入 context.attachments", sent.length === 3 && sent[0].kind === "file" && sent[1].kind === "note" && sent[2].kind === "search", JSON.stringify(sent));
+  ok("发送成功后清单清空", list().length === 0 && !view.container.querySelector(".chat-attachments"));
+  const bubble = [...view.container.querySelectorAll(".bubble.user")].at(-1);
+  ok("用户气泡列出附带的内容", Boolean(bubble?.textContent.includes("附带文件 · 报告.pdf")) && bubble.textContent.includes("附带卡片"));
+  await unmount(view);
+}
+
+// 13. E7：发送失败时附件留在清单里，供重试。
+{
+  const stub = defaultStub({
+    userSay: async (...args) => {
+      stub.calls.userSay.push({ id: args[0], text: args[1], context: args[2] });
+      throw new Error("agent channel unavailable");
+    },
+  });
+  const view = await mount();
+  await act(async () => { chatAttachments.queueChatAttachment({ kind: "file", path: "/Users/test/c.md" }); await wait(); });
+  await changeTextarea(textareaOf(view.container), "看看这个");
+  await act(async () => { Simulate.click(sendButtonOf(view.container)); await wait(20); });
+  ok("发送失败时附件保留", view.container.querySelectorAll(".chat-attachments li").length === 1);
+  await act(async () => { view.container.querySelector(".chat-attachments-head button").click(); await wait(); });
+  ok("全部移除清空清单", !view.container.querySelector(".chat-attachments"));
   await unmount(view);
 }
 

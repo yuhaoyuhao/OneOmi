@@ -9,35 +9,11 @@
 .page-navigation { display: inline-flex; align-items: center; gap: var(--space-4); flex-shrink: 0; color: var(--text-dim); font-size: var(--fs-12); }
 .page-navigation input { width: 40px; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3) var(--space-4); text-align: center; background: var(--bg-raised); font-variant-numeric: tabular-nums; }
 .annotated-markdown.doc-body { padding: 0; }
-.body.has-reading-ai .main { margin-right: var(--reading-ai-width, 440px); }
-.body.has-reading-ai .agent-fab { display: none; }
-.reading-ai-resizer {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  right: calc(var(--reading-ai-width, 440px) - 3px);
-  z-index: var(--z-resizer);
-  width: 7px;
-  cursor: col-resize;
-  touch-action: none;
-}
-.reading-ai-resizer::after {
-  content: "";
-  position: absolute;
-  left: 2px;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  background: transparent;
-}
-.reading-ai-resizer:hover::after,
-.body.is-resizing-ai .reading-ai-resizer::after { background: var(--accent); }
 .omi-annotation-ai-actions, .omi-thought-ai-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-5); padding-top: var(--space-10); margin-top: var(--space-8); border-top: 1px solid var(--border); }
 .omi-annotation-ai-actions small, .omi-thought-ai-actions small { width: 100%; color: var(--text-faint); font-size: var(--fs-11); }
 .omi-thought-ai-actions button { border: 1px solid var(--border); border-radius: var(--radius-6); padding: var(--space-5) var(--space-8); background: var(--bg-raised); color: var(--accent); font-size: var(--fs-11); cursor: pointer; }
 .omi-thought-ai-actions button:disabled { opacity: .45; cursor: default; }
 .omi-thought-understanding-label { display: block; color: var(--text-faint); font-size: var(--fs-10); padding-top: var(--space-8); }
-@media (max-width: 1100px) { .body.has-reading-ai > .sidebar, .body.has-reading-ai > .sidebar-resizer { display: none; } }
 .brand-button span { color: var(--accent); }
 .titlebar-file { display: flex; align-items: center; gap: var(--space-8); min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-13); font-weight: 550; color: var(--text-dim); }
 .titlebar-file svg { flex-shrink: 0; color: var(--accent); }

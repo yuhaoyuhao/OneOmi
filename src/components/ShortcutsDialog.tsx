@@ -16,7 +16,8 @@ const SHORTCUTS: Array<{ group: string; items: Array<[string, string]> }> = [
       ["⌘ N", "新建 Markdown"],
       ["⌘ W", "关闭当前标签"],
       ["⌘ ⇧ T", "重新打开关闭的标签"],
-      ["⌘ B", "显示或隐藏侧栏"],
+      ["⌘ B", "显示或隐藏左栏"],
+      ["⌘ ⇧ B", "显示或隐藏右栏"],
     ],
   },
   {

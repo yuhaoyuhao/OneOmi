@@ -8,6 +8,8 @@ const { ok, finish } = createChecks();
 
 const state = {
   runCalls: 0,
+  lastTask: null,
+  presetEdits: 0,
   cancelCalls: 0,
   saveCalls: 0,
   cardCalls: 0,
@@ -102,6 +104,7 @@ const fakeTransport = {
   modelSettingsGet: async () => state.modelView,
   runReadingAi: async (task) => {
     state.runCalls += 1;
+    state.lastTask = task;
     if (state.deferredRun) return state.deferredRun.promise;
     if (state.failRun) throw new Error("模拟网络失败");
     return makeResponse(task);
@@ -119,11 +122,14 @@ dom.window.requestAnimationFrame = (callback) => setTimeout(callback, 0);
 dom.window.confirm = () => true;
 
 const dialog = { confirm: async () => true };
+const presetList = [];
 const componentModule = loadTs("src/components/ReadingAssistant.tsx", {
   "../lib/readingAi": fakeReadingAi,
   "../lib/api": { api: fakeTransport },
   "../lib/readingAiTypes": {},
   "../lib/modelSettings": loadTs("src/lib/modelSettings.ts"),
+  // 列表在测试末尾才填入；前面的用例与没有预设动作时一致。
+  "../lib/readingPresets": { useReadingPresets: () => ({ presets: presetList, loaded: true, error: null }) },
   "@tauri-apps/plugin-dialog": dialog,
 });
 const ReadingAssistant = componentModule.ReadingAssistant ?? componentModule.default;
@@ -141,6 +147,7 @@ const render = async (launch = { source, mode: "ask" }) => {
       onDraftChange: (dirty) => state.draftEvents.push(dirty),
       onBusyChange: (busy) => state.busyEvents.push(busy),
       onOpenModelSettings: () => { state.modelSettingsOpened = (state.modelSettingsOpened ?? 0) + 1; },
+      onEditPresets: presetList.length > 0 ? () => { state.presetEdits += 1; } : undefined,
     }));
     await tick();
   });
@@ -389,5 +396,33 @@ await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); 
 ok("保存卡片期间切换历史不误标新分析", host.querySelector(".omi-reading-history-item.is-active")?.textContent?.includes("历史乙") && button("保存到思考卡片") !== undefined && !text().includes("已保存为思考卡片"));
 await act(async () => { historyButton("历史甲")?.click(); await tick(); });
 ok("切回原分析显示已保存为卡片", text().includes("已保存为思考卡片"));
+
+console.log("\nReading AI presets\n");
+const remount = async (launch) => {
+  await act(async () => { root.unmount(); });
+  root = createRoot(host);
+  await render(launch);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); await tick(); });
+};
+state.analyses = [];
+ok("没有预设动作时不显示动作行", !host.querySelector(".omi-reading-presets"));
+let runsBefore = state.runCalls;
+await remount({ source: { ...source, annotationId: "preset-auto" }, mode: "ask", question: "用一句话解释这段。", autoSubmit: true });
+ok("工具条的预设动作打开面板后立即发送", state.runCalls === runsBefore + 1 && state.lastTask?.question === "用一句话解释这段。");
+ok("预设的问题留在输入框里", host.querySelector("textarea[aria-label='我的问题']")?.value === "用一句话解释这段。");
+runsBefore = state.runCalls;
+await remount({ source: { ...source, annotationId: "preset-manual" }, mode: "ask", question: "只填入不发送" });
+ok("没有 autoSubmit 时只填入问题，不发送", state.runCalls === runsBefore && host.querySelector("textarea[aria-label='我的问题']")?.value === "只填入不发送");
+
+presetList.push({ id: "explain", label: "解释", prompt: "解释这段的关键意思。", pinned: true }, { id: "lookup", label: "查词", prompt: "解释这段里的生词。", pinned: false });
+await remount({ source: { ...source, annotationId: "preset-chips" }, mode: "ask" });
+const chips = [...host.querySelectorAll(".omi-reading-preset")].map((item) => item.textContent);
+ok("面板列出全部预设动作与编辑入口", JSON.stringify(chips) === JSON.stringify(["解释", "查词", "编辑动作"]));
+runsBefore = state.runCalls;
+await act(async () => { button("查词")?.click(); await tick(); });
+await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); await tick(); });
+ok("点预设动作发送它的提示词", state.runCalls === runsBefore + 1 && state.lastTask?.question === "解释这段里的生词。");
+await act(async () => { button("编辑动作")?.click(); await tick(); });
+ok("编辑动作打开预设编辑面板", state.presetEdits === 1);
 
 finish();

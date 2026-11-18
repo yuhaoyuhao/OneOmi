@@ -1,0 +1,17 @@
+/* 预设动作编辑面板：外框沿用 model-settings.css。 */
+.reading-presets { width: min(680px, 100%); }
+.reading-presets-body { flex: 1; min-height: 0; overflow: auto; padding: var(--space-18) var(--space-26); }
+.reading-presets-list { display: flex; flex-direction: column; gap: var(--space-12); margin: 0; padding: 0; list-style: none; }
+.reading-presets-list li { display: flex; flex-direction: column; gap: var(--space-6); padding: var(--space-10) var(--space-11); border: 1px solid var(--border); border-radius: var(--radius-10); background: var(--bg); }
+.reading-presets-row { display: flex; align-items: center; gap: var(--space-6); }
+.reading-presets-row > input { flex: 1 1 auto; min-width: 0; height: 30px; padding: 0 var(--space-9); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-raised); color: var(--text); font-size: var(--fs-12); }
+.reading-presets-row .model-settings-secondary,
+.reading-presets-row .model-settings-danger { flex: 0 0 auto; }
+.reading-presets-pin { display: flex; align-items: center; gap: var(--space-4); color: var(--text-dim); font-size: var(--fs-11); white-space: nowrap; }
+.reading-presets-list textarea { width: 100%; resize: vertical; min-height: 48px; padding: var(--space-7) var(--space-9); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-raised); color: var(--text); font: inherit; font-size: var(--fs-12); line-height: 1.5; }
+.reading-presets-list input:focus-visible,
+.reading-presets-list textarea:focus-visible { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+.reading-presets-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-10); flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .reading-presets-body { padding: var(--space-12) var(--space-18); }
+}

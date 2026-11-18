@@ -9,6 +9,8 @@ import type {
 import type { ReadingAiResponse, ReadingAiStatus, ReadingAiTask } from "./readingAiTypes";
 import type { DataMigrationStatus, ModelSettings, ModelSettingsView, ModelTestResult } from "./modelSettings";
 import type { PdfOcrResult } from "./pdfTypes";
+import type { LibraryAnswer, LibraryAskTask, LibraryQaPacket, QuestionRetrievalRequest } from "./libraryQa";
+import type { DocChatTask, DocumentQuestionRequest } from "./docChat";
 import type {
   Document,
   DocumentSummary,
@@ -37,6 +39,15 @@ export interface AgentSetupStatus {
   codexCliAvailable: boolean;
   /** 当前 agentName 对应的 CLI 是否在 PATH 上（codexCliAvailable 只服务阅读 AI）。 */
   agentCliAvailable: boolean;
+}
+
+/** App 管理的 watch 进程状态（2.0 E1）。终端里运行的 watch 不在 hosted 里，只体现在 online。 */
+export interface AgentHostStatus {
+  hosted: { agent: AgentName; pid: number; startedAt: string } | null;
+  lastExit: { agent: AgentName; code: number | null; at: string; requested: boolean } | null;
+  log: Array<{ at: string; stream: "out" | "err" | "app"; text: string }>;
+  online: boolean;
+  info: unknown;
 }
 
 export const api = {
@@ -168,6 +179,10 @@ export const api = {
   /** Read-only environment diagnosis; it never starts an agent or calls a model. */
   agentSetupStatus: (agentName: AgentName = "codex") =>
     invoke<AgentSetupStatus>("agent_setup_status", { agentName }),
+  /** 2.0 E1：由 App 启动并管理 watch。 */
+  agentHostStart: (agentName: AgentName) => invoke<AgentHostStatus>("agent_host_start", { agentName }),
+  agentHostStop: () => invoke<AgentHostStatus>("agent_host_stop"),
+  agentHostStatus: () => invoke<AgentHostStatus>("agent_host_status"),
   takeControlRequest: () =>
     invoke<{ request: { request: ControlRequest; resultPath: string } | null }>("take_control_request"),
   replyControl: (result: ControlSnapshot) => invoke<void>("reply_control", { result }),
@@ -230,6 +245,24 @@ export const api = {
     invoke<CheckResponse>("knowledge_check", { task }),
   previewKnowledgeCheck: (task: CheckTask) =>
     invoke<CheckAssemblyPreview>("preview_knowledge_check", { task }),
+
+  // ── 全库问答：先本机检索，用户确认证据后才发送 ──
+  /** 只检查配置与 key，不发请求；不可用时界面退化为只列证据。 */
+  libraryQaStatus: () => invoke<ReadingAiStatus>("library_qa_status"),
+  /** 只在本机检索，不联网。 */
+  libraryQaRetrieve: (requestId: string, input: QuestionRetrievalRequest) =>
+    invoke<LibraryQaPacket>("library_qa_retrieve", { requestId, input }),
+  /** 只发送用户勾选的证据；取消沿用 cancelReadingAi。 */
+  libraryQaAsk: (task: LibraryAskTask) =>
+    invoke<LibraryAnswer>("library_qa_ask", { task }),
+
+  // ── 单文档对话：检索范围只有当前文档；状态沿用 readingAiStatus ──
+  /** 只在本机检索当前文档，不联网。调用前必须先等文档提取完成。 */
+  docChatRetrieve: (requestId: string, input: DocumentQuestionRequest) =>
+    invoke<LibraryQaPacket>("doc_chat_retrieve", { requestId, input }),
+  /** 发送确认过的片段或选区；取消沿用 cancelReadingAi。 */
+  docChatAsk: (task: DocChatTask) =>
+    invoke<LibraryAnswer>("doc_chat_ask", { task }),
 };
 
 type TagsMutation = (latest: TagsState) => TagsState | Promise<TagsState>;

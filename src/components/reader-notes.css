@@ -16,6 +16,4 @@
 .reader-notes-empty, .reader-notes-status { color: var(--text-dim); font-size: var(--fs-12); line-height: 1.7; }
 .reader-notes-error, .reader-notes-status { margin: var(--space-4) var(--space-12) var(--space-8); }
 .reader-notes-error { color: var(--danger); font-size: var(--fs-12); }
-.app.is-focus-mode .reader-notes, .app.is-fullscreen .reader-notes { display: none; }
-.body.has-reading-ai .reader-notes { display: none; }
-@media (max-width: 1100px) { .body.has-reader-notes > .sidebar, .body.has-reader-notes > .sidebar-resizer { display: none; } }
+/* 文档笔记放在右栏「笔记」标签里；显示与否由右栏的开合决定（2.0 H5）。 */

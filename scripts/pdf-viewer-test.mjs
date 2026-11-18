@@ -2,7 +2,7 @@
 // source and mounted in jsdom; pdf.js and Tauri are replaced only at their
 // boundaries so lifecycle, selection, overlays and draft state are exercised.
 import React, { act } from "react";
-import { createChecks, installDom, loadTs } from "./lib/harness.mjs";
+import { createChecks, installDom, loadTs, readingPresetsStub, selectionToolbarModules } from "./lib/harness.mjs";
 
 const { ok, finish } = createChecks();
 
@@ -275,8 +275,10 @@ const extractionModule = loadTs("src/lib/documentExtraction.ts", {
 });
 
 const sourceModule = loadTs("src/viewers/PdfViewer.tsx", {
+  ...selectionToolbarModules(),
   "../lib/api": { api: fakeApi },
   "../lib/annotations": fakeAnnotations,
+  "../lib/readingPresets": readingPresetsStub(),
   "../lib/documentExtraction": extractionModule,
   "../lib/pdfSource": pdfSourceModule,
   "../lib/pdfSessions": pdfSessionsModule,
@@ -428,6 +430,24 @@ await act(async () => { underline?.click(); await tick(); });
 const created = state.createCalls.at(-1);
 ok("标注保存页码 hash 与矩形", created?.pdf?.page === 1 && created?.pdf?.documentHash?.length === 64 && created?.pdf?.rects?.length === 1);
 
+// 2.0 H4：PDF 上同样可以选颜色划线、改色。
+state.annotations = [];
+await render({ path: "/color.pdf", page: 1 });
+{
+  const [a, b] = [...host.querySelectorAll(".omi-pdf-text-layer span")].map((span) => span.firstChild);
+  const range = dom.window.document.createRange();
+  range.setStart(a, 0); range.setEnd(b, b.textContent?.length ?? 0);
+  const selection = dom.window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range);
+  await act(async () => { host.querySelector(".omi-pdf-host")?.dispatchEvent(new dom.window.MouseEvent("mouseup", { bubbles: true })); await tick(); });
+}
+ok("PDF 工具条有颜色和复制", host.querySelectorAll(".omi-pdf-toolbar .omi-selection-swatch").length === 5 && [...host.querySelectorAll(".omi-pdf-toolbar button")].some((button) => button.textContent === "复制"));
+await act(async () => { host.querySelector('.omi-pdf-toolbar [aria-label="蓝色划线"]')?.click(); await tick(); await tick(); });
+ok("PDF 点颜色保存为该颜色的划线", state.createCalls.at(-1)?.color === "blue" && state.createCalls.at(-1)?.isCard === false);
+ok("PDF 划线按颜色上色", Boolean(host.querySelector(".omi-pdf-annotation.omi-pdf-annotation-blue")));
+await act(async () => { host.querySelector(".omi-pdf-annotation-blue")?.click(); await tick(); });
+await act(async () => { host.querySelector('.omi-pdf-existing [aria-label="改为粉色"]')?.click(); await tick(); await tick(); });
+ok("PDF 已有划线可以改色", state.annotations.at(-1)?.color === "pink" && Boolean(host.querySelector(".omi-pdf-annotation-pink")));
+
 state.annotations = [{ ...created, id: "resize-anchor", note: "保留我的草稿" }];
 await render({ path: "/book.pdf", page: 1 });
 const overlayBefore = host.querySelector(".omi-pdf-annotation")?.getAttribute("style") ?? "";
@@ -510,7 +530,7 @@ await render({
   page: 1,
   focusSource: {
     path: "/book.pdf", quote: "跨", start: 0, end: 1, prefix: "", suffix: "",
-    heading: "PDF", pdf: { page: 1, documentHash: state.createCalls.at(-1)?.pdf?.documentHash ?? "", textSource: "ocr", rects: [] },
+    heading: "PDF", pdf: { page: 1, documentHash: created?.pdf?.documentHash ?? "", textSource: "ocr", rects: [] },
   },
 });
 ok("文字层来源不匹配时不按 offset 强行定位", host.textContent.includes("来源不同"));
@@ -519,7 +539,7 @@ await render({
   page: 3,
   focusSource: {
     path: "/book.pdf", quote: "跨", start: 0, end: 1, prefix: "", suffix: "",
-    heading: "PDF", pdf: { page: 3, documentHash: state.createCalls.at(-1)?.pdf?.documentHash ?? "", textSource: "text", rects: [] },
+    heading: "PDF", pdf: { page: 3, documentHash: created?.pdf?.documentHash ?? "", textSource: "text", rects: [] },
   },
 });
 ok("出处页超出当前 PDF 页数时给出提示", host.textContent.includes("当前 PDF 只有 2 页"));

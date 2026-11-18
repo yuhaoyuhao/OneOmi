@@ -1,5 +1,7 @@
 /** OneOmi 共享类型 —— 与 Rust 侧的 serde 输出严格对应。 */
 
+import type { ChatAttachment } from "./chatAttachments";
+
 export type ViewerKind =
   | "folder" | "pdf" | "docx" | "pptx" | "xlsx" | "markdown" | "html"
   | "csv" | "data" | "image" | "heic" | "psd" | "video"
@@ -60,12 +62,16 @@ export interface ChatMessage {
   at: string;
   text: string;
   opened?: string;
+  /** agent 用 `oneomi say --file` 注明的产物文件（绝对路径）。 */
+  files?: string[];
   context?: {
     path?: string;
     page?: number;
     selection?: string;
     shot?: string;
     styles?: Record<string, string | number>;
+    /** 用户随消息附带的文件、选区、笔记和搜索结果（2.0 E7）。 */
+    attachments?: ChatAttachment[];
   };
 }
 

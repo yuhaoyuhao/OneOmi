@@ -368,6 +368,86 @@
   background: var(--chat-warm);
 }
 
+/* E7 上下文附件：拖放目标与发送前清单 */
+.chat-composer { position: relative; }
+.chat-composer.is-drop-target {
+  outline: 2px dashed color-mix(in srgb, var(--chat-green) 60%, transparent);
+  outline-offset: -6px;
+}
+.chat-drop-hint {
+  position: absolute;
+  inset: var(--space-4);
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-6);
+  background: color-mix(in srgb, var(--chat-warm) 88%, transparent);
+  color: color-mix(in srgb, var(--chat-green) 80%, var(--chat-ink));
+  font-size: var(--fs-11, 12px);
+  pointer-events: none;
+}
+.chat-attachments {
+  margin: 0 0 var(--space-6);
+  padding: var(--space-4) var(--space-6);
+  border: 1px solid color-mix(in srgb, var(--chat-green) 25%, var(--border));
+  border-radius: var(--radius-6);
+  background: var(--chat-green-soft);
+}
+.chat-attachments-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-3);
+  color: color-mix(in srgb, var(--chat-green) 80%, var(--chat-ink));
+  font-size: var(--fs-10);
+}
+.chat-attachments-head button,
+.chat-attachments li button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: var(--fs-10);
+}
+.chat-attachments ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 132px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.chat-attachments li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  font-size: var(--fs-10);
+  line-height: 1.4;
+}
+.chat-attachment-label {
+  flex: 0 0 auto;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-5);
+  background: color-mix(in srgb, var(--chat-green) 14%, transparent);
+}
+.chat-attachment-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-attach-notice {
+  margin: 0 0 var(--space-6);
+  color: var(--danger, #b42318);
+  font-size: var(--fs-10);
+}
+.chat-chip-attachment { max-width: 100%; }
+
 .chat-context-row { margin: 0 0 var(--space-6); }
 .chat-context-chip {
   max-width: 100%;
@@ -578,3 +658,19 @@
 .chat-draft-notice span { flex: 1; min-width: 0; }
 .chat-draft-notice button { padding: var(--space-1) var(--space-4); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--chat-green); font-size: var(--fs-9-5); cursor: pointer; }
 .chat-draft-notice button:hover { background: var(--chat-green-soft); }
+
+/* E4 产物卡片：agent 用 `oneomi say --file` 注明的文件，点击在标签页打开。 */
+.chat-artifacts { display: grid; gap: var(--space-5); margin: var(--space-7) 0 0; padding: 0; list-style: none; }
+.chat-artifact { display: flex; align-items: stretch; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-6); background: var(--bg); overflow: hidden; }
+.chat-artifact-open { display: flex; flex: 1 1 auto; align-items: center; gap: var(--space-7); min-width: 0; padding: var(--space-6) var(--space-8); border: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+.chat-artifact-open:hover:not(:disabled) { background: var(--bg-hover); }
+.chat-artifact-open:disabled { cursor: default; }
+.chat-artifact-kind { flex: 0 0 auto; min-width: 34px; padding: var(--space-3) var(--space-4); border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent); font-family: var(--mono); font-size: var(--fs-9-5); font-weight: 700; text-align: center; }
+.chat-artifact-main { display: grid; min-width: 0; }
+.chat-artifact-main strong { overflow: hidden; font-size: var(--fs-11); font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.chat-artifact-main small { overflow: hidden; color: var(--text-faint); font-size: var(--fs-10); text-overflow: ellipsis; white-space: nowrap; }
+.chat-artifact-reveal { flex: 0 0 auto; padding: 0 var(--space-8); border: 0; border-left: 1px solid var(--border); background: transparent; color: var(--text-faint); cursor: pointer; }
+.chat-artifact-reveal:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
+.chat-artifact-reveal:disabled { cursor: default; opacity: .5; }
+.chat-artifact.is-missing .chat-artifact-kind { background: var(--bg-raised); color: var(--text-faint); }
+.chat-artifact.is-missing .chat-artifact-main strong { color: var(--text-dim); text-decoration: line-through; }

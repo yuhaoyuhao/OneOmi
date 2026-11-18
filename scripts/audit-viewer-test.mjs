@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 import React, { act } from "react";
 import { Simulate } from "react-dom/test-utils";
 import { zipSync, strToU8 } from "fflate";
-import { ROOT, installDom, loadTs, nativeRequire } from "./lib/harness.mjs";
+import { ROOT, installDom, loadTs, nativeRequire, readingPresetsStub } from "./lib/harness.mjs";
 
 const dom = installDom({
   html: "<!doctype html><body></body>",
@@ -21,6 +21,7 @@ function load(path, overrides = {}) {
     resolve: (name) => {
       if (name.endsWith("/api") || name === "./api") return { api };
       if (name.endsWith("/annotations")) return annotations;
+      if (name.endsWith("/readingPresets")) return readingPresetsStub();
       if (name.startsWith(".")) {
         const base = resolve(dirname(path), name);
         return load(existsSync(`${base}.ts`) ? `${base}.ts` : `${base}.tsx`);

@@ -3,8 +3,10 @@
 
 import { createChecks, loadTs } from "./lib/harness.mjs";
 
+const workspaceLayout = loadTs("src/lib/workspaceLayout.ts");
+
 function loadModule(api) {
-  return loadTs("src/lib/workspaceSession.ts", { "./api": { api } }, {
+  return loadTs("src/lib/workspaceSession.ts", { "./api": { api }, "./workspaceLayout": workspaceLayout }, {
     resolve: (specifier) => { throw new Error("workspace-session-test 不认识依赖：" + specifier); },
   });
 }

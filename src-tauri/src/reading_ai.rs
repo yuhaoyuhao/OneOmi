@@ -216,7 +216,17 @@ pub async fn cancel_reading_ai(request_id: String) -> Result<ReadingAiCancellati
 
 fn validate_task(task: &ReadingAiTask) -> Result<(), String> {
     validate_request_id(task.request_id())?;
-    let source = task.source();
+    validate_source(task.source())?;
+    let (_, instruction) = task.instruction();
+    if instruction.trim().is_empty() {
+        return Err("问题或理解不能为空".into());
+    }
+    validate_limit("问题或理解", instruction, 6_000)?;
+    Ok(())
+}
+
+/// 选区来源的长度与位置校验；单文档对话（`library_qa::doc_chat_ask`）也用它。
+pub(crate) fn validate_source(source: &ReadingSource) -> Result<(), String> {
     if source.quote.is_empty() {
         return Err("选区不能为空".into());
     }
@@ -234,11 +244,6 @@ fn validate_task(task: &ReadingAiTask) -> Result<(), String> {
     if let Some(pdf) = &source.pdf {
         validate_pdf_anchor(pdf)?;
     }
-    let (_, instruction) = task.instruction();
-    if instruction.trim().is_empty() {
-        return Err("问题或理解不能为空".into());
-    }
-    validate_limit("问题或理解", instruction, 6_000)?;
     Ok(())
 }
 

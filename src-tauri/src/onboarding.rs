@@ -49,7 +49,7 @@ fn probe_version(command: &str, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-fn shell_quote(value: &str) -> String {
+pub(crate) fn shell_quote(value: &str) -> String {
     if !value.is_empty()
         && value.bytes().all(|byte| {
             byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-' | b':')
@@ -60,7 +60,7 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-fn resolve_cli(app: &tauri::AppHandle) -> Option<PathBuf> {
+pub(crate) fn resolve_cli(app: &tauri::AppHandle) -> Option<PathBuf> {
     let resource = app
         .path()
         .resource_dir()

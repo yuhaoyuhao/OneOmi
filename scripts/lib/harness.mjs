@@ -92,6 +92,30 @@ export function loadTs(path, stubs = {}, options = {}) {
   return mod.exports;
 }
 
+/**
+ * `src/lib/readingPresets.ts` 的替身：固定的预设列表，不读写磁盘。
+ * 默认空列表，选区工具条与没有预设动作时一致。
+ * 传函数时每次渲染取一次，用来在测试中途换一组新的预设（组件按数组引用判断变化）。
+ */
+export function readingPresetsStub(presets = []) {
+  const current = typeof presets === "function" ? presets : () => presets;
+  return { useReadingPresets: () => ({ presets: current(), loaded: true, error: null }) };
+}
+
+/**
+ * 选区工具条（2.0 H4）的真身：规则模块与共用组件，按两个阅读器的 import 写法各登记一份。
+ * 放进 loadTs 的桩表即可：`{ ...selectionToolbarModules(), ... }`。
+ */
+export function selectionToolbarModules() {
+  const lib = loadTs("src/lib/selectionToolbar.ts");
+  const component = loadTs("src/components/SelectionToolbar.tsx", { "../lib/selectionToolbar": lib });
+  return {
+    "../lib/selectionToolbar": lib,
+    "./SelectionToolbar": component,
+    "../components/SelectionToolbar": component,
+  };
+}
+
 const DOM_GLOBALS = ["window", "document", "navigator", "HTMLElement", "Node"];
 
 /**

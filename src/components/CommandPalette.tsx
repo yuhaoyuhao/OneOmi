@@ -7,6 +7,7 @@ import { bodySearchDetail, searchBody, type BodySearchResult } from "../lib/body
 import type { ReadingRecord } from "../lib/readingProgress";
 import type { SidebarState, TagsState } from "../lib/types";
 import { useFocusTrap } from "../lib/useFocusTrap";
+import { attachmentFromAnnotation, attachmentFromBodyResult, type ChatAttachment } from "../lib/chatAttachments";
 import "./command-palette.css";
 
 export interface CommandPaletteProps {
@@ -28,6 +29,12 @@ export interface CommandPaletteProps {
   onOpenSettings: () => void;
   onOpenAgentSetup: () => void;
   onOpenModelSettings?: () => void;
+  onOpenLibraryQa?: () => void;
+  /** 和当前文档对话；没有可对话的文档时宿主不传。 */
+  onOpenDocChat?: () => void;
+  onOpenPresets?: () => void;
+  /** ⌥↵ 或 ⌥ 点击：把文件、笔记、正文结果交给 Agent 对话作为附件。 */
+  onAttachToChat?: (attachment: ChatAttachment) => void;
   onShowShortcuts: () => void;
   onToggleSidebar: () => void;
   onToggleFocus: () => void;
@@ -43,6 +50,8 @@ interface ResultItem {
   detail?: string;
   keywords?: string;
   action: () => void;
+  /** 可以作为附件交给 Agent 对话的结果才有。 */
+  attachment?: ChatAttachment | null;
 }
 
 const KIND_LABELS: Record<ResultKind, string> = {
@@ -88,6 +97,10 @@ export function CommandPalette({
   onOpenSettings,
   onOpenAgentSetup,
   onOpenModelSettings,
+  onOpenLibraryQa,
+  onOpenDocChat,
+  onOpenPresets,
+  onAttachToChat,
   onShowShortcuts,
   onToggleSidebar,
   onToggleFocus,
@@ -181,12 +194,15 @@ export function CommandPalette({
     { id: "cmd-knowledge", kind: "command", title: "打开本地知识库", keywords: "knowledge 知识库 索引", action: () => { onClose(); onOpenKnowledge(); } },
     { id: "cmd-agent", kind: "command", title: "与 Agent 对话", detail: "带着当前文件上下文提问", keywords: "agent ai chat 对话 ai", action: () => { onClose(); onOpenChat(); } },
     { id: "cmd-agent-setup", kind: "command", title: "设置 Agent 接入", detail: "检测并连接本机 Agent", keywords: "agent setup connect 接入 安装", action: () => { onClose(); onOpenAgentSetup(); } },
+    ...(onOpenLibraryQa ? [{ id: "cmd-library-qa", kind: "command" as const, title: "全库问答", detail: "在知识库里找证据，带出处回答", keywords: "library qa ask question knowledge 问答 提问 知识库 出处", action: () => { onClose(); onOpenLibraryQa(); } }] : []),
+    ...(onOpenDocChat ? [{ id: "cmd-doc-chat", kind: "command" as const, title: "文档对话", detail: "和当前文档连续对话，回答带出处", keywords: "document chat ask question 文档 对话 提问 问这篇", action: () => { onClose(); onOpenDocChat(); } }] : []),
+    ...(onOpenPresets ? [{ id: "cmd-presets", kind: "command" as const, title: "编辑预设动作", detail: "解释、总结、翻译等一键提问", keywords: "preset prompt action 预设 动作 提示词 解释 翻译 总结", action: () => { onClose(); onOpenPresets(); } }] : []),
     ...(onOpenModelSettings ? [{ id: "cmd-model-settings", kind: "command" as const, title: "模型设置", detail: "Codex、API key 或本机模型", keywords: "model api key ollama lm studio claude openai 模型 密钥", action: () => { onClose(); onOpenModelSettings(); } }] : []),
     { id: "cmd-sidebar", kind: "command", title: "显示或隐藏侧栏", keywords: "sidebar layout 侧栏", action: () => { onClose(); onToggleSidebar(); } },
     { id: "cmd-focus", kind: "command", title: "切换专注阅读", detail: "收起侧栏、面板与浮动控件", keywords: "focus zen 专注", action: () => { onClose(); onToggleFocus(); } },
     { id: "cmd-settings", kind: "command", title: "外观与设置", keywords: "settings theme 设置 主题", action: () => { onClose(); onOpenSettings(); } },
     { id: "cmd-shortcuts", kind: "command", title: "查看全部快捷键", keywords: "shortcut keyboard 快捷键", action: () => { onClose(); onShowShortcuts(); } },
-  ], [onClose, onNew, onOpenAgentSetup, onOpenChat, onOpenFolder, onOpenKnowledge, onOpenModelSettings, onOpenNotes, onOpenSettings, onPickFile, onShowShortcuts, onToggleFocus, onToggleSidebar]);
+  ], [onClose, onNew, onOpenAgentSetup, onOpenChat, onOpenFolder, onOpenKnowledge, onOpenLibraryQa, onOpenDocChat, onOpenModelSettings, onOpenNotes, onOpenPresets, onOpenSettings, onPickFile, onShowShortcuts, onToggleFocus, onToggleSidebar]);
 
   const items = useMemo<ResultItem[]>(() => {
     const needle = normalize(query);
@@ -201,6 +217,7 @@ export function CommandPalette({
         detail: path,
         keywords: (tags.files[path]?.tags ?? []).join(" "),
         action: () => { onClose(); onOpenPath(path); },
+        attachment: { kind: "file", path },
       }));
     const noteItems = annotations
       .filter((item) => matches([item.quote, item.note, item.path, basename(item.path)]))
@@ -212,6 +229,7 @@ export function CommandPalette({
         detail: `${basename(item.path)}${item.isCard ? " · 卡片" : " · 标注"}`,
         keywords: item.quote,
         action: () => { onClose(); onOpenNotes(item.note.trim() || item.quote); },
+        attachment: attachmentFromAnnotation(item),
       }));
     const knowledgeItems = knowledge
       .filter((item) => matches([item.name, item.path]))
@@ -222,6 +240,7 @@ export function CommandPalette({
         title: item.name,
         detail: item.path,
         action: () => { onClose(); onOpenPath(item.path); },
+        attachment: { kind: "file", path: item.path },
       }));
     const sessionItems = sessions
       .filter((item) => matches([item.title, item.id]))
@@ -245,6 +264,7 @@ export function CommandPalette({
           if (onOpenBodyResult) onOpenBodyResult(item);
           else onOpenPath(item.path);
         },
+        attachment: attachmentFromBodyResult(item),
       }));
     const commandItems = commands.filter((item) => matches([item.title, item.detail, item.keywords]));
     const metadataItems = [
@@ -275,7 +295,16 @@ export function CommandPalette({
   }, {});
   const order: ResultKind[] = ["command", "file", "body", "note", "knowledge", "session"];
 
-  const run = (item: ResultItem) => item.action();
+  const attachItem = (item: ResultItem): boolean => {
+    if (!onAttachToChat || !item.attachment) return false;
+    onClose();
+    onAttachToChat(item.attachment);
+    return true;
+  };
+  const run = (item: ResultItem, attach = false) => {
+    if (attach && attachItem(item)) return;
+    item.action();
+  };
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown") {
       event.preventDefault();
@@ -286,7 +315,7 @@ export function CommandPalette({
     } else if (event.key === "Enter") {
       event.preventDefault();
       const item = items[active];
-      if (item) run(item);
+      if (item) run(item, event.altKey);
     } else if (event.key === "Escape") {
       event.preventDefault();
       onClose();
@@ -347,7 +376,7 @@ export function CommandPalette({
                     aria-selected={active === index}
                     className={`command-result${active === index ? " is-active" : ""}`}
                     onMouseEnter={() => setActive(index)}
-                    onClick={() => run(item)}
+                    onClick={(event) => run(item, event.altKey)}
                   >
                     <span className={`command-result-kind is-${item.kind}`} aria-hidden="true">
                       {kind === "command" ? "⌘" : kind === "file" ? "▤" : kind === "body" ? "⌕" : kind === "note" ? "✎" : kind === "knowledge" ? "◫" : "⌁"}
@@ -397,6 +426,7 @@ export function CommandPalette({
         <footer className="command-footer">
           <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
           <span><kbd>↵</kbd> 打开</span>
+          {onAttachToChat && items[active]?.attachment && <span><kbd>{shortcutLabel("⌥↵")}</kbd> 加到 Agent 对话</span>}
           <span><kbd>Esc</kbd> 关闭</span>
           <span className="command-scope">搜索范围：{scope === "body" ? "正文" : scope === "metadata" ? "文件与操作" : "全部"}</span>
         </footer>

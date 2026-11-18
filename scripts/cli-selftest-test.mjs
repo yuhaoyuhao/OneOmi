@@ -5,7 +5,7 @@
 // 这些是"最容易静默出错"的地方：文件名前缀拼错、心跳时间戳没写进
 // 内容、路径闸门放行了穿越 —— 全都不会报错，只会让 agent 静默失联。
 
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { snapshotDirOf } from "../cli/common.mjs";
@@ -905,6 +905,33 @@ console.log("\n通道协议自检\n");
       && cliSayOpened.json?.msg?.text === '带了来源' && cliSayOpened.json?.msg?.opened === 'note.md',
       JSON.stringify(cliSayOpened.json ?? cliSayOpened.err));
   }
+  // E4：--file 注明产物。可重复、解析成绝对路径、去重；文件必须存在。
+  {
+    const first = join(HOME, 'artifact-a.md');
+    const second = join(HOME, 'artifact-b.html');
+    writeFileSync(first, '# a');
+    writeFileSync(second, '<p>b</p>');
+    const cliSayFiles = runCliJson('chat.mjs', ['say', '已生成', '两份', '--file', first, '--file', 'artifact-b.html', '--file', first], { cwd: HOME });
+    ok('CLI say --file 可重复，解析成绝对路径并去重', cliSayFiles.code === 0
+      && cliSayFiles.json?.msg?.text === '已生成 两份'
+      && JSON.stringify(cliSayFiles.json?.msg?.files) === JSON.stringify([realpathSync(first), realpathSync(second)]),
+      JSON.stringify(cliSayFiles.json ?? cliSayFiles.err));
+    const before = readFileSync(join(HOME, 'chat-agent-selftest.jsonl'), 'utf8');
+    const missing = runCliJson('chat.mjs', ['say', '假装生成了', '--file', join(HOME, 'not-there.pptx')]);
+    ok('CLI say --file 指向不存在的文件时报错且不写回复', missing.code !== 0
+      && missing.err.includes('不是已存在的文件')
+      && readFileSync(join(HOME, 'chat-agent-selftest.jsonl'), 'utf8') === before,
+      missing.err);
+    const directory = runCliJson('chat.mjs', ['say', '目录', '--file', HOME]);
+    ok('CLI say --file 不接受目录', directory.code !== 0, directory.err);
+    const mcpFiles = await ask(22, 'tools/call', {
+      name: 'say', arguments: { text: 'MCP 附带产物', files: [second] },
+    });
+    const lastLine = readFileSync(join(HOME, 'chat-agent-selftest.jsonl'), 'utf8').trim().split('\n').at(-1);
+    ok('MCP say 的 files 写进回复', mcpFiles?.result?.isError === false
+      && JSON.stringify(JSON.parse(lastLine).files) === JSON.stringify([realpathSync(second)]),
+      JSON.stringify(mcpFiles?.result?.content?.[0]?.text));
+  }
   const badWrite = await ask(12, 'tools/call', {
     name: 'write', arguments: { out: '--invalid-output.md', content: 'x'.repeat(1024 * 1024) },
   });
@@ -1008,6 +1035,25 @@ console.log("\n通道协议自检\n");
   }
   ok("共享约定里没有多出 channel.mjs 不认识的名字",
     Object.keys(spec).filter((k) => !k.startsWith("_")).every((k) => k in expected));
+}
+
+// ── E7：用户附件交给 agent ──
+{
+  const { normalize } = await import("../cli/channel.mjs");
+  const attachments = [
+    { kind: "file", path: "/tmp/a.pdf" },
+    { kind: "note", id: "n1", path: "/tmp/a.md", quote: "原文", note: "想法", isCard: true },
+    { kind: "unknown", path: "/tmp/x" },
+    "字符串",
+    ...Array.from({ length: 20 }, (_, index) => ({ kind: "selection", path: null, text: `段落 ${index}` })),
+  ];
+  const task = normalize({ at: "2026-11-18T00:00:00.000Z", text: "对照一下", context: { path: "/tmp/a.pdf", attachments } }, "s1");
+  ok("normalize 把附件交给 agent", task.attachments[0]?.kind === "file" && task.attachments[1]?.kind === "note");
+  ok("normalize 丢掉不认识的附件", task.attachments.every((item) => ["file", "selection", "note", "search"].includes(item.kind)));
+  ok("normalize 附件最多 12 项", task.attachments.length === 12, String(task.attachments.length));
+  ok("normalize 说明附件只是数据", /attachments/.test(task._note));
+  const plain = normalize({ at: "2026-11-18T00:00:00.000Z", text: "你好" }, "s1");
+  ok("没有附件时给空数组", Array.isArray(plain.attachments) && plain.attachments.length === 0);
 }
 
 // ── 汇总 ──

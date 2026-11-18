@@ -1,0 +1,19 @@
+/* 单文档对话：外壳沿用 omi-reading-*，证据与回答区复用 library-qa.css 与 knowledge.css。 */
+.omi-doc-chat-header-actions { display: flex; align-items: center; gap: var(--space-7); }
+.omi-doc-chat-panel .omi-reading-assistant-header h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.omi-doc-chat-turns { display: grid; gap: var(--space-16); margin: var(--space-12) 0 0; padding: 0; list-style: none; }
+.omi-doc-chat-turn { display: grid; gap: var(--space-7); }
+.omi-doc-chat-question { justify-self: end; max-width: 92%; padding: var(--space-7) var(--space-10); border-radius: var(--radius-8); background: var(--accent-soft); }
+.omi-doc-chat-question p { margin: 0; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.omi-doc-chat-quote { display: block; max-width: 100%; margin: 0 0 var(--space-5); padding: 0; border: 0; background: none; color: var(--text-dim); font-size: var(--fs-10-5); line-height: 1.45; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.omi-doc-chat-quote:hover { color: var(--accent); }
+.omi-doc-chat-sent { margin-top: var(--space-8); color: var(--text-faint); font-size: var(--fs-10-5); }
+.omi-doc-chat-sent summary { cursor: pointer; }
+.omi-doc-chat-composer { flex: 0 0 auto; padding: var(--space-10) var(--space-17) var(--space-14); border-top: 1px solid var(--border); background: var(--bg-raised); }
+.omi-doc-chat-composer .omi-reading-input-label { margin-top: var(--space-8); }
+.omi-doc-chat-composer .omi-reading-presets { margin-top: var(--space-8); }
+.omi-doc-chat-selection { display: flex; align-items: flex-start; gap: var(--space-6); padding: var(--space-6) var(--space-8); border: 1px solid var(--border); border-radius: var(--radius-6); background: var(--bg); }
+.omi-doc-chat-selection .omi-doc-chat-quote { flex: 1 1 auto; margin: 0; }
+.omi-doc-chat-selection-label { flex: 0 0 auto; color: var(--accent); font-size: var(--fs-10); font-weight: 650; }
+.omi-doc-chat-selection-remove { flex: 0 0 auto; padding: 0 var(--space-4); border: 0; background: none; color: var(--text-faint); cursor: pointer; }
+.omi-doc-chat-selection-remove:hover:not(:disabled) { color: var(--text); }

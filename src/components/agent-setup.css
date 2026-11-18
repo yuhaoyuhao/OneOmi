@@ -129,6 +129,20 @@
 .agent-setup-hint { display: flex; gap: var(--space-7); margin-top: var(--space-12); color: var(--text-faint); font-size: var(--fs-10-5); line-height: 1.55; }
 .agent-setup-hint kbd { flex: 0 0 auto; align-self: flex-start; }
 
+/* 2.0 E1 应用内连接：连接按钮、自动连接、日志与终端方式 */
+.agent-setup-connect-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-10); margin-top: var(--space-13); }
+.agent-setup-connect-row button:disabled { opacity: 0.55; cursor: default; }
+.agent-setup-auto { display: inline-flex; align-items: center; gap: var(--space-5); color: var(--text-dim); font-size: var(--fs-10-5); cursor: pointer; }
+.agent-setup-log,
+.agent-setup-terminal { margin-top: var(--space-12); }
+.agent-setup-log summary,
+.agent-setup-terminal summary { color: var(--text-dim); font-size: var(--fs-10-5); cursor: pointer; }
+.agent-setup-log pre { max-height: 180px; margin: var(--space-7) 0 0; padding: var(--space-8) var(--space-9); overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-8); background: var(--bg-sunken); font-family: var(--mono); font-size: var(--fs-10); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.agent-setup-log pre .is-err { color: var(--warn-icon); }
+.agent-setup-log pre .is-app { color: var(--accent); }
+.agent-setup-log p { margin: var(--space-7) 0 0; color: var(--text-faint); font-size: var(--fs-10-5); line-height: 1.5; }
+.agent-setup-terminal .agent-setup-command { margin-top: var(--space-7); }
+
 .agent-setup-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); padding: var(--space-14) var(--space-26); border-top: 1px solid var(--border); background: var(--bg-sunken); }
 .agent-setup-foot > span { color: var(--text-faint); font-size: var(--fs-11); }
 .agent-setup-foot > span.is-connected { color: var(--accent); }

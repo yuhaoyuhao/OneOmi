@@ -158,6 +158,7 @@ const componentModule = loadTs("src/components/ThoughtCards.tsx", {
   },
   "../lib/checkExport": checkExportModule,
   "../lib/api": { api },
+  "../lib/chatAttachments": loadTs("src/lib/chatAttachments.ts", {}, { resolve: () => ({}) }),
   "@tauri-apps/plugin-dialog": dialog,
 });
 const ThoughtCards = componentModule.ThoughtCards ?? componentModule.default;
@@ -186,11 +187,13 @@ const render = async () => {
       onDraftChange: (dirty) => { state.draftEvents.push(dirty); },
       onBusyChange: (busy) => { state.busyEvents.push(busy); },
       onReadingAi: launch => aiLaunches.push(launch),
+      onAttachToChat: attachment => chatAttached.push(attachment),
     }));
     await tick();
   });
   await flush();
 };
+const chatAttached = [];
 const text = () => host?.textContent ?? "";
 const buttonWithText = (scope, label) => [...scope.querySelectorAll("button")]
   .find((button) => button.textContent?.includes(label));
@@ -238,6 +241,9 @@ ok("所有标注包含划线", Boolean(underline) && text().includes("Underline 
 await act(async () => { buttonWithText(underline, "转为卡片")?.click(); await tick(); });
 await flush();
 ok("划线可转换为思考卡片且保留原文", state.annotations.find((item) => item.id === "u1")?.isCard === true && state.annotations.find((item) => item.id === "u1")?.quote === "Underline 原文");
+
+await act(async () => { buttonWithText(host.querySelector("[data-annotation-id='c1']"), "加到对话")?.click(); await tick(); });
+ok("卡片可以加到 Agent 对话作为附件", chatAttached.length === 1 && chatAttached[0].kind === "note" && chatAttached[0].id === "c1" && chatAttached[0].isCard === true, JSON.stringify(chatAttached));
 
 state.sourceMode = "false";
 await act(async () => { buttonWithText(host.querySelector("[data-annotation-id='c1']"), "alpha.md")?.click(); await tick(); });

@@ -148,6 +148,11 @@
 .omi-reading-context b { color: var(--text-faint); font-size: var(--fs-10); font-weight: 600; }
 .omi-reading-context p { max-height: 70px; overflow: auto; margin: var(--space-3) 0 0; padding: var(--space-6) var(--space-7); color: var(--text-dim); background: var(--bg-raised); border-radius: var(--radius-5); font-size: var(--fs-10-5); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 
+.omi-reading-presets { display: flex; flex-wrap: wrap; gap: var(--space-5); margin-top: var(--space-14); }
+.omi-reading-preset { padding: var(--space-4) var(--space-9); color: var(--text); background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius-round); font-size: var(--fs-11); cursor: pointer; }
+.omi-reading-preset:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.omi-reading-preset:disabled { opacity: .45; cursor: default; }
+.omi-reading-preset.is-quiet { color: var(--text-faint); background: transparent; border-style: dashed; }
 .omi-reading-input-label { display: block; margin-top: var(--space-16); }
 .omi-reading-input-label > span { display: block; margin-bottom: var(--space-6); color: var(--text-dim); font-size: var(--fs-11-5); font-weight: 650; }
 .omi-reading-input-label textarea { display: block; width: 100%; resize: vertical; min-height: 70px; padding: var(--space-9) var(--space-10); color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-8); outline: none; line-height: 1.52; }

@@ -20,6 +20,16 @@ import {
 } from "../lib/chatSessions";
 import { sessionTrash, type DeletedSession } from "../lib/sessionTrash";
 import type { ChatMessage } from "../lib/types";
+import { ArtifactCards, artifactPaths } from "./ArtifactCards";
+import {
+  addAttachment,
+  attachmentKey,
+  describeAttachment,
+  dragMayHaveAttachment,
+  readAttachmentDrag,
+  subscribeChatAttachments,
+  type ChatAttachment,
+} from "../lib/chatAttachments";
 import "./chat.css";
 
 interface Props {
@@ -37,6 +47,8 @@ interface Props {
   onWidthChange?: (width: number) => void;
   onOpenSetup?: () => void;
   onNotify?: (message: string) => void;
+  /** 在标签页里打开 agent 生成的文件；不传时不显示文件卡片。 */
+  onOpenFile?: (path: string) => void;
 }
 
 /** 单次渲染最多铺开的历史消息。会话文件不会被截断。 */
@@ -121,7 +133,9 @@ export function ChatPanel({
   onWidthChange,
   onOpenSetup,
   onNotify,
+  onOpenFile,
 }: Props) {
+  const openedHasCard = (message: ChatMessage) => Boolean(onOpenFile) && artifactPaths(message).includes(message.opened?.trim() ?? "");
   const [msgs, setMsgs] = useState<ChatMessage[]>([]);
   const [sessions, setSessions] = useState<string[]>([]);
   const [sessionMeta, setSessionMeta] = useState<ChatSessionMeta[]>([]);
@@ -138,6 +152,19 @@ export function ChatPanel({
   const [copiedCommand, setCopiedCommand] = useState<string | null>(null);
   const [selectionPreview, setSelectionPreview] = useState("");
   const [contextFields, setContextFields] = useState({ file: true, page: true, selection: true });
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [attachNotice, setAttachNotice] = useState<string | null>(null);
+  const [dropActive, setDropActive] = useState(false);
+  const attachmentsRef = useRef<ChatAttachment[]>([]);
+  attachmentsRef.current = attachments;
+  const attach = useCallback((attachment: ChatAttachment | null) => {
+    if (!attachment) { setAttachNotice("拖进来的内容不能作为附件。"); return; }
+    const next = addAttachment(attachmentsRef.current, attachment);
+    attachmentsRef.current = next.list;
+    setAttachments(next.list);
+    setAttachNotice(next.error);
+  }, []);
+  useEffect(() => subscribeChatAttachments(attach), [attach]);
   const [sessionMenu, setSessionMenu] = useState(false);
   const [sessionQuery, setSessionQuery] = useState("");
   const [savedDraftNotice, setSavedDraftNotice] = useState<string | null>(null);
@@ -502,11 +529,13 @@ export function ChatPanel({
       styles.lineHeight = computed.lineHeight;
       styles.fontFamily = computed.fontFamily.slice(0, 90);
     }
+    const submittedAttachments = attachmentsRef.current;
     const ctx = {
       ...(contextFields.file && current ? { path: current } : {}),
       ...(contextFields.file && current && contextFields.page && page > 0 ? { page } : {}),
       ...(selection ? { selection } : {}),
       ...(contextFields.file && Object.keys(styles).length ? { styles } : {}),
+      ...(submittedAttachments.length ? { attachments: submittedAttachments } : {}),
       at: new Date().toISOString(),
     };
     onTagContext(ctx);
@@ -538,6 +567,12 @@ export function ChatPanel({
       }
       // 只清掉真正提交的那一版；等待期间新输入的草稿必须保留。
       setDraft((current) => current === submittedDraft ? "" : current);
+      // 附件同理：只移除已经随这条消息发出的，等待期间新加的保留。
+      const sentKeys = new Set(submittedAttachments.map(attachmentKey));
+      const remaining = attachmentsRef.current.filter((item) => !sentKeys.has(attachmentKey(item)));
+      attachmentsRef.current = remaining;
+      setAttachments(remaining);
+      setAttachNotice(null);
     } catch (error) {
       setSendError(`发送失败：${errorMessage(error)}。草稿已保留，可直接重试。`);
       setAwaitingAgent(false);
@@ -546,6 +581,30 @@ export function ChatPanel({
       if (!agentOnline) setSendStartedAt(null);
     }
   }, [agentOnline, contextFields, current, draft, msgs, onTagContext, page, sending, updateSid]);
+
+  const dragHasAttachment = (event: React.DragEvent) => dragMayHaveAttachment(Array.from(event.dataTransfer.types ?? []));
+  const onComposerDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!dragHasAttachment(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    if (!dropActive) setDropActive(true);
+  };
+  const onComposerDragLeave = (event: React.DragEvent<HTMLDivElement>) => {
+    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+    setDropActive(false);
+  };
+  const onComposerDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    setDropActive(false);
+    if (!dragHasAttachment(event)) return;
+    event.preventDefault();
+    attach(readAttachmentDrag(event.dataTransfer, current));
+  };
+  const removeAttachment = (key: string) => {
+    const next = attachmentsRef.current.filter((item) => attachmentKey(item) !== key);
+    attachmentsRef.current = next;
+    setAttachments(next);
+    setAttachNotice(null);
+  };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // nativeEvent.isComposing 兼容 macOS 中文输入法，避免候选词上屏时误发。
@@ -812,6 +871,7 @@ export function ChatPanel({
             <span className="chat-empty-mark">⌁</span>
             <span>在这里描述你要处理的文件或问题。</span>
             <span>发送时会附带当前文件、页码和选中文字。</span>
+            <span>可以把侧栏文件、选中的文字和笔记拖到输入框，随消息一起发送。</span>
           </div>
         )}
         {msgs.length >= MAX_IN_MEMORY && (
@@ -824,19 +884,52 @@ export function ChatPanel({
             ) : (
               <div className="chat-plain-text">{message.text}</div>
             )}
-            {(message.opened || message.context?.path || message.context?.page || message.context?.selection) && (
+            {onOpenFile && <ArtifactCards message={message} onOpen={onOpenFile} />}
+            {((message.opened && !openedHasCard(message)) || message.context?.path || message.context?.page || message.context?.selection || (message.context?.attachments?.length ?? 0) > 0) && (
               <div className="chat-message-context">
-                {message.opened && <span className="chat-chip">已打开 · {fileName(message.opened)}</span>}
+                {message.opened && !openedHasCard(message) && <span className="chat-chip">已打开 · {fileName(message.opened)}</span>}
                 {message.context?.path && <span className="chat-chip">文件 · {fileName(message.context.path)}</span>}
                 {message.context?.page && <span className="chat-chip">第 {message.context.page} 页</span>}
                 {message.context?.selection && <span className="chat-chip chat-chip-selection">选中 · {message.context.selection.slice(0, 54)}</span>}
+                {Array.isArray(message.context?.attachments) && message.context.attachments.map((attachment, attachmentIndex) => {
+                  const { label, text } = describeAttachment(attachment);
+                  return <span key={attachmentIndex} className="chat-chip chat-chip-attachment" title={text}>附带{label} · {text.slice(0, 40)}</span>;
+                })}
               </div>
             )}
           </div>
         ))}
       </div>
 
-      <div className="chat-composer">
+      <div
+        className={`chat-composer${dropActive ? " is-drop-target" : ""}`}
+        onDragOver={onComposerDragOver}
+        onDragLeave={onComposerDragLeave}
+        onDrop={onComposerDrop}
+      >
+        {dropActive && <div className="chat-drop-hint" aria-hidden="true">松开鼠标，作为附件随下一条消息发送</div>}
+        {attachments.length > 0 && (
+          <section className="chat-attachments" aria-label="本次将附带的内容">
+            <div className="chat-attachments-head">
+              <span>发送时将附带 {attachments.length} 项</span>
+              <button type="button" onClick={() => { attachmentsRef.current = []; setAttachments([]); setAttachNotice(null); }}>全部移除</button>
+            </div>
+            <ul>
+              {attachments.map((attachment) => {
+                const key = attachmentKey(attachment);
+                const { label, text } = describeAttachment(attachment);
+                return (
+                  <li key={key} title={attachment.kind === "file" ? attachment.path : text}>
+                    <span className="chat-attachment-label">{label}</span>
+                    <span className="chat-attachment-text">{text}</span>
+                    <button type="button" onClick={() => removeAttachment(key)} aria-label={`移除附件：${label} ${text.slice(0, 30)}`}>×</button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+        {attachNotice && <div className="chat-attach-notice" role="status">{attachNotice}</div>}
         {savedDraftNotice && (
           <div className="chat-draft-notice">
             <span>发现上次未发送的草稿</span>
