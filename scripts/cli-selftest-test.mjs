@@ -66,7 +66,7 @@ function runBg(script, args, mark, { waitMs = 8000 } = {}) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const { ok, finish } = createChecks();
+const { ok, skip, finish } = createChecks();
 
 console.log("\n通道协议自检\n");
 
@@ -965,12 +965,19 @@ console.log("\n通道协议自检\n");
     ok('shq 运行时转义单引号（POSIX 注入面）',
       shellQuote("/tmp/it's; touch /tmp/oneomi-pwned") === "'/tmp/it'\\''s; touch /tmp/oneomi-pwned'",
       shellQuote("/tmp/it's; touch /tmp/oneomi-pwned"));
-    const escaped = shellQuote("/tmp/a b;touch /tmp/oneomi-pwned2");
-    spawnSync('/bin/sh', ['-c', `printf %s ${escaped} > /tmp/oneomi-shq-out`]);
-    const thru = existsSync('/tmp/oneomi-shq-out') && !existsSync('/tmp/oneomi-pwned2');
-    ok('shq 拼出的串经真实 shell 解析后不产生第二个命令',
-      thru, `out=${existsSync('/tmp/oneomi-shq-out')} pwned=${existsSync('/tmp/oneomi-pwned2')}`);
-    rmSync('/tmp/oneomi-shq-out', { force: true });
+    // Windows 没有 /bin/sh，派活走 cmd.exe，shq 不在那条路径上；只在 POSIX 上真跑 shell。
+    if (process.platform === "win32") {
+      skip('shq 拼出的串经真实 shell 解析后不产生第二个命令', 'Windows 没有 /bin/sh');
+    } else {
+      const work = mkdtempSync(join(tmpdir(), "oneomi-shq-"));
+      const out = join(work, "out");
+      const pwned = join(work, "pwned");
+      const escaped = shellQuote(`${work}/a b;touch ${pwned}`);
+      spawnSync('/bin/sh', ['-c', `printf %s ${escaped} > ${shellQuote(out)}`]);
+      ok('shq 拼出的串经真实 shell 解析后不产生第二个命令',
+        existsSync(out) && !existsSync(pwned), `out=${existsSync(out)} pwned=${existsSync(pwned)}`);
+      rmSync(work, { recursive: true, force: true });
+    }
   }
   ok('护栏注释写明硬拦截只有 claude 有', chat.includes('只有 claude 有**硬拦截**'));
   ok('派活有硬超时（不会永久卡住 watch）',

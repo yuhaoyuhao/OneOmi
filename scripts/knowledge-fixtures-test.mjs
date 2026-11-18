@@ -1,6 +1,6 @@
 // Phase 0 fixture contract checks. This validates the gold corpus and extraction
 // shape only; it does not claim that retrieval or an AI model has passed.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { spawnSync } from "node:child_process";
 import { ROOT, createChecks } from "./lib/harness.mjs";
@@ -168,9 +168,16 @@ if (!popplerReady) {
 
 // 🔴 这一条早先只对 `find` 的输出（也就是**文件路径**）做正则，
 //    夹具正文里写满 case-id 标记它照样绿。这里真的把每个文件读出来查。
-const materialFiles = run("find", [FIXTURE_ROOT, "-type", "f", "-not", "-path", "*/pdf/*"]);
-const materialPaths = materialFiles.status === 0 ? materialFiles.stdout.split("\n").map((line) => line.trim()).filter(Boolean) : [];
-ok("列出夹具正文文件", materialFiles.status === 0 && materialPaths.length > 0, materialFiles.text.trim());
+//    用 Node 自己遍历目录，不调用 `find`：Windows 的 find.exe 是另一个程序。
+const listFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+  const path = join(dir, entry.name);
+  if (entry.isDirectory()) return entry.name === "pdf" ? [] : listFiles(path);
+  return entry.isFile() ? [path] : [];
+});
+let materialPaths = [];
+let listError = "";
+try { materialPaths = listFiles(FIXTURE_ROOT); } catch (error) { listError = String(error?.message ?? error); }
+ok("列出夹具正文文件", materialPaths.length > 0, listError);
 {
   const marker = /case[_ -]?id|kv-\d{3}|fixture[_ -]?case/i;
   const offenders = [];
