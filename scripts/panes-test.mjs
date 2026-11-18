@@ -21,7 +21,6 @@ console.log("\n三栏布局\n");
 
 // ── 规则 ──
 ok("右栏三个标签：笔记、对话、工作室", JSON.stringify(layout.RIGHT_PANE_TABS.map((tab) => tab.label)) === JSON.stringify(["笔记", "对话", "工作室"]));
-ok("左栏两个标签：资料、目录", JSON.stringify(layout.LEFT_PANE_TABS.map((tab) => tab.label)) === JSON.stringify(["资料", "目录"]));
 ok("栏宽限制在范围内，非数字用默认值",
   layout.clampWidth(100, layout.RIGHT_WIDTH) === 320 && layout.clampWidth(9999, layout.RIGHT_WIDTH) === 760
   && layout.clampWidth("abc", layout.RIGHT_WIDTH) === 440 && layout.clampWidth(500.4, layout.RIGHT_WIDTH) === 500);
@@ -75,7 +74,7 @@ const rightProps = (overrides = {}) => ({
   badges: { chat: true },
   onTab: (tab) => calls.push(["tab", tab]),
   onOpen: (tab) => calls.push(["open", tab]),
-  onCollapse: () => calls.push(["collapse"]),
+  railFooter: React.createElement("button", { className: "test-ai", type: "button" }, "AI"),
   onWidthChange: (width) => calls.push(["width", width]),
   notes: React.createElement(Counter, { label: "notes" }),
   chat: React.createElement(Counter, { label: "chat" }),
@@ -93,7 +92,8 @@ ok("只显示当前标签的内容", !host.querySelector("#right-pane-panel-note
 ok("三块内容同时挂着", mounts === 3 && Boolean(host.querySelector(".slot-chat")));
 ok("右栏宽度用记住的值", pane().style.width === "440px");
 ok("对话标签显示在线圆点", Boolean(tabs[1].querySelector(".pane-badge")) && !tabs[2].querySelector(".pane-badge"));
-ok("打开时没有收起后的窄边", !host.querySelector(".right-rail"));
+ok("打开时没有收起后的窄边", !host.querySelector(".right-rail") && !host.querySelector(".test-ai"));
+ok("栏头只有标签，没有单独的收起按钮", host.querySelectorAll(".right-pane .pane-head button").length === 3);
 
 await act(async () => { tabs[2].click(); await wait(); });
 await act(async () => { root.render(React.createElement(panes.RightPane, rightProps({ tab: "studio" }))); await wait(); });
@@ -105,32 +105,16 @@ await act(async () => { separator.dispatchEvent(new KeyboardEvent("keydown", { k
 ok("分隔条用左键加宽", JSON.stringify(calls.at(-1)) === JSON.stringify(["width", 460]));
 ok("分隔条写明宽度范围", separator.getAttribute("aria-valuemin") === "320" && separator.getAttribute("aria-valuemax") === "760" && separator.getAttribute("aria-valuenow") === "440");
 
-await act(async () => { button("收起右栏").click(); await wait(); });
-ok("收起按钮交回收起", JSON.stringify(calls.at(-1)) === JSON.stringify(["collapse"]));
 await act(async () => { root.render(React.createElement(panes.RightPane, rightProps({ open: false, tab: "studio" }))); await wait(); });
 ok("收起后右栏隐藏，内容仍挂着", pane().hidden && mounts === 3 && Boolean(host.querySelector(".slot-studio")));
-const rail = [...host.querySelectorAll(".right-rail button")];
-ok("收起后留一条窄边，三个入口", rail.length === 3 && rail.map((node) => node.textContent).join("|") === "笔记|对话|工作室");
+const rail = [...host.querySelectorAll(".right-rail-tab")];
+ok("收起后留一条窄边，三个图标入口", rail.length === 3 && rail.every((node) => node.querySelector("svg") && node.textContent === ""));
+ok("图标入口有可读名称和悬停提示", rail.map((node) => node.getAttribute("aria-label")).join("|") === "展开右栏：笔记|展开右栏：对话|展开右栏：工作室"
+  && rail.map((node) => node.title).join("|") === "笔记|对话|工作室");
+ok("窄边上的圆点跟随标签", Boolean(rail[1].querySelector(".pane-badge")) && !rail[0].querySelector(".pane-badge"));
+ok("AI 按钮在窄边底部", Boolean(host.querySelector(".right-rail .right-rail-footer .test-ai")));
 await act(async () => { button("展开右栏：对话").click(); await wait(); });
 ok("点窄边上的入口展开到该标签", JSON.stringify(calls.at(-1)) === JSON.stringify(["open", "chat"]));
-
-// ── 左栏 ──
-calls.length = 0;
-await act(async () => {
-  root.render(React.createElement(panes.LeftPane, {
-    tab: "files",
-    onTab: (tab) => calls.push(["left", tab]),
-    onCollapse: () => calls.push(["left-collapse"]),
-    files: React.createElement("p", { className: "files-body" }, "文件树"),
-    outline: React.createElement("p", { className: "outline-body" }, "目录内容"),
-  }));
-  await wait();
-});
-const leftTabs = [...host.querySelectorAll(".left-pane [role='tab']")];
-ok("左栏标签：资料、目录", leftTabs.map((node) => node.textContent).join("|") === "资料|目录" && leftTabs[0].getAttribute("aria-selected") === "true");
-ok("左栏只显示资料，目录挂着但隐藏", !host.querySelector("#left-pane-panel-files").hidden && host.querySelector("#left-pane-panel-outline").hidden && Boolean(host.querySelector(".outline-body")));
-await act(async () => { leftTabs[1].click(); button("收起左栏").click(); await wait(); });
-ok("左栏切换与收起交回 App", JSON.stringify(calls) === JSON.stringify([["left", "outline"], ["left-collapse"]]));
 
 // ── 目录 ──
 const stage = document.createElement("div");

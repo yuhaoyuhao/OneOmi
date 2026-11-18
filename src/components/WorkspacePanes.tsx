@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  LEFT_PANE_TABS,
   RIGHT_PANE_TABS,
   RIGHT_WIDTH,
   clampWidth,
@@ -8,60 +7,39 @@ import {
   nudgeRightWidth,
   sameOutline,
   viewerHasOwnOutline,
-  type LeftPaneTab,
   type OutlineEntry,
   type RightPaneTab,
 } from "../lib/workspaceLayout";
 import "./panes.css";
 
 /**
- * 三栏布局（2.0 H5）的两侧栏。
+ * 三栏布局（2.0 H5）的右栏与左栏的「目录」。
  *
- * 左栏在「资料」与「目录」之间切换；右栏在「笔记」「对话」「工作室」之间切换。
+ * 右栏在「笔记」「对话」「工作室」之间切换。左栏的标签行在 Sidebar 里，这里只提供目录内容。
  * 切换标签和收起右栏都不卸载内容：对话进行到一半、阅读 AI 的结果、未保存的想法都留着。
+ * 收起与展开用标题栏的开关或快捷键；收起后右边留一条图标窄边。
  */
 
-export function LeftPane({ tab, onTab, onCollapse, files, outline }: {
-  tab: LeftPaneTab;
-  onTab: (tab: LeftPaneTab) => void;
-  onCollapse: () => void;
-  files: ReactNode;
-  outline: ReactNode;
-}) {
-  return (
-    <div className="left-pane">
-      <div className="pane-head">
-        <div className="pane-tabs" role="tablist" aria-label="左栏视图">
-          {LEFT_PANE_TABS.map((item) => (
-            <button
-              type="button"
-              key={item.id}
-              role="tab"
-              id={`left-pane-tab-${item.id}`}
-              aria-selected={tab === item.id}
-              aria-controls={`left-pane-panel-${item.id}`}
-              className={tab === item.id ? "is-active" : ""}
-              onClick={() => onTab(item.id)}
-            >{item.label}</button>
-          ))}
-        </div>
-        <button type="button" className="pane-collapse" aria-label="收起左栏" title="收起左栏" onClick={onCollapse}>‹</button>
-      </div>
-      <div className="pane-slot" role="tabpanel" id="left-pane-panel-files" aria-labelledby="left-pane-tab-files" hidden={tab !== "files"}>{files}</div>
-      <div className="pane-slot" role="tabpanel" id="left-pane-panel-outline" aria-labelledby="left-pane-tab-outline" hidden={tab !== "outline"}>{outline}</div>
-    </div>
-  );
+const RAIL_ICONS: Record<RightPaneTab, ReactNode> = {
+  notes: <><path d="M6 3h9l4 4v14H6Z" /><path d="M15 3v4h4M9 12h6M9 16h4" /></>,
+  chat: <path d="M4 5h16v11H10l-5 4v-4H4Z" />,
+  studio: <><path d="m11 4 1.7 4.8L17.5 10.5l-4.8 1.7L11 17l-1.7-4.8L4.5 10.5l4.8-1.7Z" /><path d="m18.5 15 .8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8Z" /></>,
+};
+
+function RailIcon({ tab }: { tab: RightPaneTab }) {
+  return <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{RAIL_ICONS[tab]}</svg>;
 }
 
-export function RightPane({ open, tab, width, badges, onTab, onOpen, onCollapse, onWidthChange, notes, chat, studio }: {
+export function RightPane({ open, tab, width, badges, railFooter, onTab, onOpen, onWidthChange, notes, chat, studio }: {
   open: boolean;
   tab: RightPaneTab;
   width: number;
   /** 标签上的小圆点：对话有 Agent 在线、工作室有内容。 */
   badges?: Partial<Record<RightPaneTab, boolean>>;
+  /** 窄边底部的内容：App 把「交给 AI」按钮放在这里。 */
+  railFooter?: ReactNode;
   onTab: (tab: RightPaneTab) => void;
   onOpen: (tab: RightPaneTab) => void;
-  onCollapse: () => void;
   onWidthChange: (width: number) => void;
   notes: ReactNode;
   chat: ReactNode;
@@ -75,10 +53,11 @@ export function RightPane({ open, tab, width, badges, onTab, onOpen, onCollapse,
       {!open && (
         <nav className="right-rail" aria-label="右栏（已收起）">
           {RIGHT_PANE_TABS.map((item) => (
-            <button type="button" key={item.id} title={`展开右栏：${item.label}`} aria-label={`展开右栏：${item.label}`} onClick={() => onOpen(item.id)}>
-              <span>{item.label}</span>{badges?.[item.id] && <i className="pane-badge" aria-hidden="true" />}
+            <button type="button" key={item.id} className="right-rail-tab" title={item.label} aria-label={`展开右栏：${item.label}`} onClick={() => onOpen(item.id)}>
+              <RailIcon tab={item.id} />{badges?.[item.id] && <i className="pane-badge" aria-hidden="true" />}
             </button>
           ))}
+          {railFooter && <div className="right-rail-footer">{railFooter}</div>}
         </nav>
       )}
       <aside className={`right-pane${resizing ? " is-resizing" : ""}`} aria-label="右栏" hidden={!open} style={{ width }}>
@@ -124,7 +103,6 @@ export function RightPane({ open, tab, width, badges, onTab, onOpen, onCollapse,
               >{item.label}{badges?.[item.id] && <i className="pane-badge" aria-hidden="true" />}</button>
             ))}
           </div>
-          <button type="button" className="pane-collapse" aria-label="收起右栏" title="收起右栏" onClick={onCollapse}>›</button>
         </div>
         {RIGHT_PANE_TABS.map((item) => (
           <div key={item.id} className="pane-slot" role="tabpanel" id={`right-pane-panel-${item.id}`} aria-labelledby={`right-pane-tab-${item.id}`} hidden={tab !== item.id}>

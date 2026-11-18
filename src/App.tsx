@@ -58,7 +58,7 @@ import { LeaveGuard } from "./lib/leaveGuard";
 import type { LeaveDecision } from "./lib/leaveGuard";
 import { knowledgeStart, knowledgeStop } from "./lib/knowledgeService";
 import { queueChatAttachment, type ChatAttachment } from "./lib/chatAttachments";
-import { DocumentOutline, LeftPane, PaneEmpty, RightPane } from "./components/WorkspacePanes";
+import { DocumentOutline, PaneEmpty, RightPane } from "./components/WorkspacePanes";
 import { RIGHT_WIDTH, clampWidth, isLeftPaneTab, isRightPaneTab, rightPaneFromLayout, type LeftPaneTab, type RightPaneTab } from "./lib/workspaceLayout";
 import {
   ArchiveViewer, XmindViewer, PsdViewer, BinaryViewer, UnsupportedByPath,
@@ -1317,24 +1317,21 @@ export default function App() {
       {notice && <div className={`app-notice${/失败|错误|无法|不可用|超时/.test(notice) ? " is-error" : ""}`} role="status"><span>{notice}</span><button className="tool-btn" aria-label="关闭提示" onClick={() => setNotice(null)}>×</button></div>}
 
       <div className={`body${rightOpen ? " has-right-pane" : ""}`}>
-        {showSidebar && <><LeftPane
-          tab={leftTab}
-          onTab={setLeftTab}
-          onCollapse={() => setShowSidebar(false)}
-          files={<Sidebar
-            sidebar={sidebar}
-            tags={tags}
-            current={probe?.path ?? dir?.path ?? null}
-            onSelectFile={(p) => void openPath(p)}
-            onResumeFile={(p) => void openPath(p, { resume: true })}
-            onSelectFolder={(f) => void selectFolderNode(f)}
-            onChanged={() => void reloadStore()}
-            onTagFile={setTagFor}
-            onHome={() => void goHome()}
-            onSearchGlobal={() => setShowCommandPalette(true)}
-            onPickFile={() => void pickFile()}
-            commitSidebar={commitSidebar}
-          />}
+        {showSidebar && <><Sidebar
+          sidebar={sidebar}
+          tags={tags}
+          current={probe?.path ?? dir?.path ?? null}
+          onSelectFile={(p) => void openPath(p)}
+          onResumeFile={(p) => void openPath(p, { resume: true })}
+          onSelectFolder={(f) => void selectFolderNode(f)}
+          onChanged={() => void reloadStore()}
+          onTagFile={setTagFor}
+          onHome={() => void goHome()}
+          onSearchGlobal={() => setShowCommandPalette(true)}
+          onPickFile={() => void pickFile()}
+          commitSidebar={commitSidebar}
+          outlineSelected={leftTab === "outline"}
+          onOutlineSelected={(selected) => setLeftTab(selected ? "outline" : "files")}
           outline={<DocumentOutline
             docKey={editor ? `editor:${editor.key}` : probe?.path ?? null}
             kind={editor ? "markdown" : probe?.kind ?? null}
@@ -1435,13 +1432,18 @@ export default function App() {
           badges={{ chat: agentOnline || docChatOpen, studio: studioBusy }}
           onTab={setRightTab}
           onOpen={showRight}
-          onCollapse={() => setRightOpen(false)}
           onWidthChange={setRightWidth}
+          railFooter={<button
+            className={`agent-fab${aiMenuOpen ? " is-menu-open" : ""}`}
+            aria-label="交给 AI"
+            aria-expanded={aiMenuOpen}
+            onClick={() => setAiMenuOpen(value => !value)}
+            title={agentOnline ? "交给 AI（Agent 已接入）" : "交给 AI"}
+          ><Icon name="ear" size={20} /><span className={`dot${busy ? " busy" : agentOnline ? " on" : ""}`} /></button>}
           notes={probe && !editor
             ? (notesActivated || showReaderNotes) && <ReaderNotes
                 key={probe.path}
                 path={probe.path}
-                onClose={() => setRightOpen(false)}
                 onManage={() => openCards("", probe.path)}
                 onOpenSource={async item => {
                   if (item.path !== probe.path) return openAnnotationSource(item);
@@ -1472,7 +1474,6 @@ export default function App() {
               agentOnline={agentOnline}
               busy={busy}
               onTagContext={() => {}}
-              onClose={() => setRightOpen(false)}
               requestedSession={chatRequest}
               onOpenSetup={() => setShowAgentSetup(true)}
               onNotify={(message) => { if (document.hidden) setNotice(message); }}
@@ -1523,20 +1524,6 @@ export default function App() {
           onDocChat={supportsWholeKnowledgeCheck && !editor ? openDocChat : undefined}
           onSetup={() => setShowAgentSetup(true)}
         />
-        <button
-          className={`agent-fab${showChat ? " active" : ""}${aiMenuOpen ? " is-menu-open" : ""}`}
-          aria-label="交给 AI"
-          aria-expanded={showChat || aiMenuOpen}
-          onClick={() => {
-            if (showChat) {
-              setRightOpen(false);
-              setAiMenuOpen(false);
-            } else {
-              setAiMenuOpen(value => !value);
-            }
-          }}
-          title={agentOnline ? "AI 已接入" : "交给 AI"}
-        ><Icon name="ear" size={25} /><span className={`dot${busy ? " busy" : agentOnline ? " on" : ""}`} /></button>
         {dropActive && <div className="drop-overlay"><Icon name="folder" size={42} /><strong>松开即可打开</strong><span>支持文件与文件夹，可一次拖入多个</span></div>}
       </div>
 

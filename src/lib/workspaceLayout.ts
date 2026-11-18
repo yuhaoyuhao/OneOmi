@@ -1,17 +1,13 @@
 /**
  * 三栏布局（2.0 H5）的纯规则：栏宽范围、标签取值、文档目录的提取。
  *
- * 左栏：资料（文件与标签）和目录。中间：正文。右栏：笔记、对话、工作室三个标签。
+ * 左栏：文件、标签和目录。中间：正文。右栏：笔记、对话、工作室三个标签。
  * 两侧都可以收起；宽度、标签、开合状态随工作现场保存。
  */
 
+/** 左栏是否停在「目录」。"files" 包括文件和标签两个视图，二者的切换由 Sidebar 自己记。 */
 export type LeftPaneTab = "files" | "outline";
 export type RightPaneTab = "notes" | "chat" | "studio";
-
-export const LEFT_PANE_TABS: { id: LeftPaneTab; label: string }[] = [
-  { id: "files", label: "资料" },
-  { id: "outline", label: "目录" },
-];
 
 export const RIGHT_PANE_TABS: { id: RightPaneTab; label: string }[] = [
   { id: "notes", label: "笔记" },

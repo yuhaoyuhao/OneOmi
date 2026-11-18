@@ -8,7 +8,8 @@ import "./reader-notes.css";
 
 interface Props {
   path: string;
-  onClose: () => void;
+  /** 不给就不显示关闭按钮：放在右栏里时，收起由右栏负责。 */
+  onClose?: () => void;
   onManage: (path?: string) => void;
   onOpenSource: (item: Annotation) => Promise<boolean>;
   onOpenReadingSource: (source: ReadingSource, options?: ReadingSourceOpenOptions) => Promise<boolean>;
@@ -100,7 +101,7 @@ export function ReaderNotes({ path, onClose, onManage, onOpenSource, onOpenReadi
 
   return <aside className="reader-notes" aria-label="当前文档笔记">
     <header><div><strong>文档笔记</strong><small title={path}>{path.split(/[\\/]/).pop()}</small></div>
-      <button className="tool-btn" aria-label="关闭文档笔记" onClick={() => void leave().then(ok => { if (ok) onClose(); })}>×</button></header>
+      {onClose && <button className="tool-btn" aria-label="关闭文档笔记" onClick={() => void leave().then(ok => { if (ok) onClose(); })}>×</button>}</header>
     <div className="reader-notes-filter"><input aria-label="搜索当前文档笔记" placeholder="搜索摘录、想法或修订" value={query} onChange={event => setQuery(event.target.value)} />
       <button className="tool-btn" onClick={() => void leave().then(ok => { if (ok) onManage(path); })}>管理全部笔记</button></div>
     {error && <p className="reader-notes-error" role="alert">{error}{error.startsWith("读取") && <button className="tool-btn" onClick={() => setRetry(value => value + 1)}>重试</button>}</p>}

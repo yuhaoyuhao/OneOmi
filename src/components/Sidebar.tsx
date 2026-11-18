@@ -45,6 +45,13 @@ interface Props {
    * 一条串行队列。缺省时 Sidebar 用自己的队列（单组件内仍然串行）。
    */
   commitSidebar?: (mutate: SidebarMutation) => void;
+  /**
+   * 三栏布局的「目录」视图：给了内容，标签行就多一个「目录」。
+   * 是否选中由 App 持有，因为它要随工作现场保存。
+   */
+  outline?: ReactNode;
+  outlineSelected?: boolean;
+  onOutlineSelected?: (selected: boolean) => void;
 }
 
 type SidebarMutation = (state: SidebarState) => SidebarState;
@@ -171,8 +178,14 @@ export function Sidebar({
   onPickFile,
   commitSidebar,
   onResumeFile,
+  outline,
+  outlineSelected = false,
+  onOutlineSelected,
 }: Props) {
   const [tab, setTab] = useState<"files" | "tags">("files");
+  const showOutline = outline !== undefined && outlineSelected;
+  const selectView = (next: "files" | "tags") => { setTab(next); onOutlineSelected?.(false); };
+  const moreRef = useRef<HTMLDetailsElement>(null);
   const [query, setQuery] = useState("");
   const [newFolder, setNewFolder] = useState<string | null>(null);
   const [confirmClearRecent, setConfirmClearRecent] = useState(false);
@@ -410,31 +423,44 @@ export function Sidebar({
   return (
     <aside className="sidebar omi-sidebar">
       <div className="omi-sidebar-header">
-        <div className="omi-sidebar-title">
-          <span className="omi-sidebar-mark">O</span>
-          <span>文件</span>
-        </div>
         <div className="omi-tab-switch" role="tablist" aria-label="侧栏视图">
           <button
             type="button"
-            className={tab === "files" ? "is-active" : ""}
+            className={!showOutline && tab === "files" ? "is-active" : ""}
             role="tab"
-            aria-selected={tab === "files"}
-            onClick={() => setTab("files")}
+            aria-selected={!showOutline && tab === "files"}
+            onClick={() => selectView("files")}
           >文件</button>
           <button
             type="button"
-            className={tab === "tags" ? "is-active" : ""}
+            className={!showOutline && tab === "tags" ? "is-active" : ""}
             role="tab"
-            aria-selected={tab === "tags"}
-            onClick={() => setTab("tags")}
+            aria-selected={!showOutline && tab === "tags"}
+            onClick={() => selectView("tags")}
           >标签</button>
+          {outline !== undefined && (
+            <button
+              type="button"
+              className={showOutline ? "is-active" : ""}
+              role="tab"
+              aria-selected={showOutline}
+              onClick={() => onOutlineSelected?.(true)}
+            >目录</button>
+          )}
         </div>
-        {tab === "files" && (
-          <button type="button" className={`omi-select-toggle${selectMode ? " is-on" : ""}`} onClick={() => { setSelectMode((value) => !value); setSelectedPaths(new Set()); }}>{selectMode ? "完成" : "多选"}</button>
-        )}
+        {!showOutline && tab === "files" && (selectMode
+          ? <button type="button" className="omi-select-toggle is-on" onClick={() => { setSelectMode(false); setSelectedPaths(new Set()); }}>完成</button>
+          : (
+            <details className="omi-sidebar-more" ref={moreRef}>
+              <summary aria-label="更多操作" title="更多操作">⋯</summary>
+              <div className="omi-sidebar-more-menu">
+                <button type="button" onClick={() => { setSelectMode(true); setSelectedPaths(new Set()); if (moreRef.current) moreRef.current.open = false; }}>多选</button>
+              </div>
+            </details>
+          ))}
       </div>
 
+      {showOutline ? <div className="omi-sidebar-outline">{outline}</div> : <>
       <div className="omi-search-wrap">
         <span className="omi-search-icon" aria-hidden="true">⌕</span>
         <input
@@ -613,6 +639,7 @@ export function Sidebar({
         </button>
         <span className="omi-sidebar-version">OneOmi</span>
       </div>
+      </>}
     </aside>
   );
 }

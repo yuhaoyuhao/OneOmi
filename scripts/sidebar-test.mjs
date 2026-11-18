@@ -247,7 +247,44 @@ try {
   assert.equal(sidebarWrites.length, 0, "cancelling group rename does not write");
   assert.match(text(), /知识/, "cancelling group rename restores the original name");
 
-  console.log("\nSidebar 行为测试通过（6/6）\n");
+  // 7. 栏头只有一排标签；「多选」在「更多」菜单里；给了目录内容才有「目录」标签。
+  const tabLabels = () => [...host.querySelectorAll(".omi-sidebar-header [role='tab']")].map((node) => node.textContent);
+  const tabByText = (label) => [...host.querySelectorAll(".omi-sidebar-header [role='tab']")].find((node) => node.textContent === label);
+  await mount({ ...baseProps, sidebar: sidebarState });
+  assert.deepEqual(tabLabels(), ["文件", "标签"], "没有目录内容时只有文件和标签");
+  assert.equal(host.querySelector(".omi-sidebar-title"), null, "栏头不再有单独的标题");
+  assert.equal(host.querySelector(".omi-select-toggle"), null, "多选不直接放在栏头");
+  const more = host.querySelector(".omi-sidebar-more");
+  assert.ok(more, "栏头有更多菜单");
+  await act(async () => more.querySelector(".omi-sidebar-more-menu button").click());
+  assert.equal(host.querySelector(".omi-select-toggle")?.textContent, "完成", "进入多选后栏头显示完成");
+  assert.match(text(), /勾选文件后操作/, "进入多选后显示批量操作栏");
+  await act(async () => host.querySelector(".omi-select-toggle").click());
+  assert.ok(host.querySelector(".omi-sidebar-more"), "点完成后回到更多菜单");
+
+  const outlineCalls = [];
+  const outlineProps = (selected) => ({
+    ...baseProps,
+    sidebar: sidebarState,
+    outline: React.createElement("p", { className: "test-outline" }, "目录内容"),
+    outlineSelected: selected,
+    onOutlineSelected: (value) => outlineCalls.push(value),
+  });
+  await mount(outlineProps(false));
+  assert.deepEqual(tabLabels(), ["文件", "标签", "目录"], "给了目录内容后多一个目录标签");
+  assert.equal(host.querySelector(".test-outline"), null, "没选中目录时不显示目录内容");
+  await act(async () => tabByText("目录").click());
+  assert.deepEqual(outlineCalls, [true], "点目录交回 App");
+  await mount(outlineProps(true));
+  assert.equal(tabByText("目录").getAttribute("aria-selected"), "true");
+  assert.equal(tabByText("文件").getAttribute("aria-selected"), "false", "选中目录时文件不再标为选中");
+  assert.ok(host.querySelector(".test-outline"), "选中目录时显示目录内容");
+  assert.equal(host.querySelector(".omi-search-wrap"), null, "目录视图不显示文件筛选框");
+  assert.equal(host.querySelector(".omi-sidebar-more"), null, "目录视图不显示多选入口");
+  await act(async () => tabByText("标签").click());
+  assert.deepEqual(outlineCalls, [true, false], "点标签离开目录");
+
+  console.log("\nSidebar 行为测试通过（7/7）\n");
 } finally {
   if (root) await act(async () => root.unmount());
   await vite.close();
