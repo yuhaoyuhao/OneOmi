@@ -33,6 +33,12 @@ export interface CommandPaletteProps {
   /** 和当前文档对话；没有可对话的文档时宿主不传。 */
   onOpenDocChat?: () => void;
   onOpenPresets?: () => void;
+  /** 今日复习（2.0 B4）。 */
+  onOpenReview?: () => void;
+  /** 工作室：摘要、测验与闪卡（2.0 C1）。 */
+  onOpenStudio?: () => void;
+  /** 当前文档的导图（2.0 B3）；当前文档没有章节结构可读时宿主不传。 */
+  onOpenMindmap?: () => void;
   /** ⌥↵ 或 ⌥ 点击：把文件、笔记、正文结果交给 Agent 对话作为附件。 */
   onAttachToChat?: (attachment: ChatAttachment) => void;
   onShowShortcuts: () => void;
@@ -98,6 +104,9 @@ export function CommandPalette({
   onOpenAgentSetup,
   onOpenModelSettings,
   onOpenLibraryQa,
+  onOpenReview,
+  onOpenStudio,
+  onOpenMindmap,
   onOpenDocChat,
   onOpenPresets,
   onAttachToChat,
@@ -191,6 +200,9 @@ export function CommandPalette({
     { id: "cmd-folder", kind: "command", title: "打开文件夹…", detail: "把整个目录放进工作台", keywords: "folder directory 文件夹 目录", action: () => { onClose(); onOpenFolder(); } },
     { id: "cmd-new", kind: "command", title: "新建 Markdown", detail: "记录一个想法", keywords: "new markdown 新建", action: () => { onClose(); onNew(); } },
     { id: "cmd-notes", kind: "command", title: "打开我的笔记", detail: "标注、卡片、理解检查与修订", keywords: "notes cards 笔记 卡片 标注", action: () => { onClose(); onOpenNotes(); } },
+    ...(onOpenReview ? [{ id: "cmd-review", kind: "command" as const, title: "今日复习", detail: "逐张遮挡回忆，记录保存在本机", keywords: "review flashcard recall 复习 闪卡 卡片 回忆", action: () => { onClose(); onOpenReview(); } }] : []),
+    ...(onOpenStudio ? [{ id: "cmd-studio", kind: "command" as const, title: "摘要、测验与闪卡", detail: "工作室：按范围生成，结果带出处", keywords: "studio summary quiz flashcard 工作室 摘要 测验 闪卡", action: () => { onClose(); onOpenStudio(); } }] : []),
+    ...(onOpenMindmap ? [{ id: "cmd-mindmap", kind: "command" as const, title: "当前文档的导图", detail: "按章节整理本篇摘录，可导出 XMind", keywords: "mindmap outline xmind 导图 思维导图 大纲 章节", action: () => { onClose(); onOpenMindmap(); } }] : []),
     { id: "cmd-knowledge", kind: "command", title: "打开本地知识库", keywords: "knowledge 知识库 索引", action: () => { onClose(); onOpenKnowledge(); } },
     { id: "cmd-agent", kind: "command", title: "与 Agent 对话", detail: "带着当前文件上下文提问", keywords: "agent ai chat 对话 ai", action: () => { onClose(); onOpenChat(); } },
     { id: "cmd-agent-setup", kind: "command", title: "设置 Agent 接入", detail: "检测并连接本机 Agent", keywords: "agent setup connect 接入 安装", action: () => { onClose(); onOpenAgentSetup(); } },
@@ -202,7 +214,7 @@ export function CommandPalette({
     { id: "cmd-focus", kind: "command", title: "切换专注阅读", detail: "收起侧栏、面板与浮动控件", keywords: "focus zen 专注", action: () => { onClose(); onToggleFocus(); } },
     { id: "cmd-settings", kind: "command", title: "外观与设置", keywords: "settings theme 设置 主题", action: () => { onClose(); onOpenSettings(); } },
     { id: "cmd-shortcuts", kind: "command", title: "查看全部快捷键", keywords: "shortcut keyboard 快捷键", action: () => { onClose(); onShowShortcuts(); } },
-  ], [onClose, onNew, onOpenAgentSetup, onOpenChat, onOpenFolder, onOpenKnowledge, onOpenLibraryQa, onOpenDocChat, onOpenModelSettings, onOpenNotes, onOpenPresets, onOpenSettings, onPickFile, onShowShortcuts, onToggleFocus, onToggleSidebar]);
+  ], [onClose, onNew, onOpenAgentSetup, onOpenChat, onOpenFolder, onOpenKnowledge, onOpenLibraryQa, onOpenDocChat, onOpenModelSettings, onOpenNotes, onOpenPresets, onOpenReview, onOpenStudio, onOpenMindmap, onOpenSettings, onPickFile, onShowShortcuts, onToggleFocus, onToggleSidebar]);
 
   const items = useMemo<ResultItem[]>(() => {
     const needle = normalize(query);

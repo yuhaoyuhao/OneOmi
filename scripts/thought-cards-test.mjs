@@ -96,6 +96,27 @@ const annotationsModule = {
     state.annotations.push(clone(entry.annotation));
     return clone(entry.annotation);
   },
+  retagAnnotations: async (ids, change) => {
+    state.retagCalls = [...(state.retagCalls ?? []), { ids: [...ids], change: clone(change) }];
+    const changed = [];
+    for (const item of state.annotations) {
+      if (!ids.includes(item.id)) continue;
+      const tags = (item.tags ?? []).filter((tag) => !(change.remove ?? []).includes(tag));
+      for (const tag of change.add ?? []) if (!tags.includes(tag)) tags.push(tag);
+      item.tags = tags;
+      changed.push(clone(item));
+    }
+    return changed;
+  },
+};
+const studyCardsModule = {
+  readStudyCards: async () => clone(state.studyCards ?? []),
+  subscribeStudy: () => () => {},
+  deleteStudyCard: async (id) => {
+    const before = (state.studyCards ?? []).length;
+    state.studyCards = (state.studyCards ?? []).filter((card) => card.id !== id);
+    return state.studyCards.length !== before;
+  },
 };
 const api = {
   saveTextFile: async (path, content, expectedOriginal, createNew) => {
@@ -106,6 +127,7 @@ const api = {
 };
 const dialog = {
   save: async () => state.dialogPath,
+  open: async () => state.folderPath ?? null,
   confirm: async (_message, options) => { state.confirmCalls.push(options ?? {}); return state.confirmResult; },
 };
 
@@ -160,6 +182,10 @@ const componentModule = loadTs("src/components/ThoughtCards.tsx", {
   "../lib/api": { api },
   "../lib/chatAttachments": loadTs("src/lib/chatAttachments.ts", {}, { resolve: () => ({}) }),
   "@tauri-apps/plugin-dialog": dialog,
+  "../lib/noteFilters": loadTs("src/lib/noteFilters.ts"),
+  "../lib/annotationExport": loadTs("src/lib/annotationExport.ts", { "./reviewSchedule": loadTs("src/lib/reviewSchedule.ts") }),
+  "../lib/studyCards": studyCardsModule,
+  "../lib/paths": loadTs("src/lib/paths.ts"),
 });
 const ThoughtCards = componentModule.ThoughtCards ?? componentModule.default;
 const host = document.getElementById("root");
@@ -461,6 +487,81 @@ await act(async () => {
 });
 await flush();
 ok("初始页签与文件筛选可直接打开当前文档全部笔记", [...host.querySelectorAll('[role="tab"]')].find((item) => item.getAttribute("aria-selected") === "true")?.textContent?.startsWith("所有标注") && text().includes("Alpha 原文") && text().includes("Underline 原文"));
+
+console.log("\n2.0 B1 筛选与标签、B11 导出格式\n");
+const alphaCard = state.annotations.find((item) => item.id === "c1");
+if (alphaCard) alphaCard.tags = ["灯塔"];
+await act(async () => { root.render(null); await tick(); });
+await act(async () => {
+  root.render(React.createElement(ThoughtCards, { onClose: () => {}, onOpenSource: async () => true, initialTab: "all", onStartReview: () => { state.reviewOpened = (state.reviewOpened ?? 0) + 1; } }));
+  await tick();
+});
+await flush();
+ok("标注显示标签", [...host.querySelectorAll(".omi-thought-tags button")].some((button) => button.textContent === "#灯塔"));
+await act(async () => { [...host.querySelectorAll(".omi-thought-tags button")].find((button) => button.textContent === "#灯塔")?.click(); await tick(); });
+await flush();
+ok("点标签只看这个标签", text().includes("Alpha 原文") && !text().includes("Beta 原文") && !text().includes("Underline 原文"));
+ok("按标签筛选时修订卡片不出现", !host.querySelector(".omi-check-revision-card"));
+await act(async () => { buttonWithText(host, "清除筛选")?.click(); await tick(); });
+await flush();
+const colorSelect = host.querySelector("select[aria-label='按颜色筛选']");
+await act(async () => {
+  const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLSelectElement.prototype, "value").set;
+  setter.call(colorSelect, "underline");
+  colorSelect.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+  await tick();
+});
+await flush();
+ok("按颜色筛选：只剩下划线", text().includes("Underline 原文") && !text().includes("Alpha 原文"));
+await act(async () => { buttonWithText(host, "清除筛选")?.click(); await tick(); });
+await flush();
+await act(async () => { buttonWithText(host, "多选")?.click(); await tick(); });
+await act(async () => { buttonWithText(host, "全选当前")?.click(); await tick(); });
+await setInput(host.querySelector("input[aria-label='批量标签']"), "复习 #重点");
+await act(async () => { buttonWithText(host, "加标签")?.click(); await tick(); });
+await flush();
+const retag = state.retagCalls?.at(-1);
+ok("批量加标签：一次调用，标签已拆分规整", retag && retag.change.add.join(",") === "复习,重点" && retag.ids.length === state.annotations.length && text().includes("加上标签"));
+await act(async () => { buttonWithText(host, "完成")?.click(); await tick(); });
+
+state.saveCalls = [];
+await act(async () => { buttonWithText(host, "更多格式")?.click(); await tick(); });
+ok("导出菜单列出四种格式", host.querySelectorAll(".omi-thought-export-menu button").length === 4);
+await act(async () => { buttonWithText(host.querySelector(".omi-thought-export-menu"), "Readwise CSV")?.click(); await tick(); });
+await flush();
+ok("Readwise CSV 带表头", state.saveCalls.at(-1)?.content.startsWith("Highlight,Title,Author,URL,Note,Location,Date\r\n") && state.saveCalls.at(-1)?.createNew === true);
+await act(async () => { buttonWithText(host, "更多格式")?.click(); await tick(); });
+await act(async () => { buttonWithText(host.querySelector(".omi-thought-export-menu"), "Anki 牌组")?.click(); await tick(); });
+await flush();
+const ankiExport = state.saveCalls.at(-1)?.content ?? "";
+// 前面的用例把 u1 转成了卡片、把 c1 转回了划线；按当前状态判断。
+const ankiCards = state.annotations.filter((item) => item.isCard);
+const ankiNonCards = state.annotations.filter((item) => !item.isCard);
+ok("Anki 只导出卡片", ankiExport.startsWith("#separator:tab") && ankiCards.length > 0 && ankiNonCards.length > 0
+  && ankiCards.every((item) => ankiExport.includes(item.quote)) && ankiNonCards.every((item) => !ankiExport.includes(item.quote)));
+state.folderPath = "/exports/vault";
+await act(async () => { buttonWithText(host, "更多格式")?.click(); await tick(); });
+await act(async () => { buttonWithText(host.querySelector(".omi-thought-export-menu"), "Obsidian 笔记")?.click(); await tick(); });
+await flush();
+const obsidianSaves = state.saveCalls.filter((call) => call.path.startsWith("/exports/vault/"));
+ok("Obsidian：每篇文档一个笔记，写进所选文件夹", obsidianSaves.length === new Set(state.annotations.map((item) => item.path)).size && obsidianSaves.some((call) => call.path === "/exports/vault/alpha.md" && call.content.startsWith("---\nsource: \"alpha.md\"")));
+await act(async () => { buttonWithText(host, "开始复习")?.click(); await tick(); });
+ok("开始复习按钮交给宿主", state.reviewOpened === 1);
+
+state.studyCards = [{ id: "s1", front: "灯塔怎么区分航道？", back: "闪光周期", origin: "flashcard", createdAt: 5, updatedAt: 5, source: { path: "/docs/alpha.md", quote: "闪光周期", start: 0, end: 4, prefix: "", suffix: "", heading: "" } }];
+await act(async () => { root.render(null); await tick(); });
+await act(async () => {
+  root.render(React.createElement(ThoughtCards, { onClose: () => {}, onOpenSource: async () => true, initialTab: "qa", onOpenCardSource: async (source) => { state.cardSource = source; return true; } }));
+  await tick();
+});
+await flush();
+ok("问答卡页签列出正反面", text().includes("灯塔怎么区分航道？") && text().includes("闪光周期") && text().includes("闪卡"));
+await act(async () => { buttonWithText(host.querySelector(".omi-qa-card"), "alpha.md")?.click(); await tick(); });
+ok("问答卡可以回到原文", state.cardSource?.quote === "闪光周期");
+state.confirmResult = true;
+await act(async () => { buttonWithText(host.querySelector(".omi-qa-card"), "删除")?.click(); await tick(); });
+await flush();
+ok("删除问答卡", state.studyCards.length === 0 && !text().includes("灯塔怎么区分航道？"));
 
 await act(async () => { root.unmount(); await tick(); });
 finish({ exit: true });

@@ -17,6 +17,8 @@ interface Props {
   onBusyChange: (busy: boolean) => void;
   /** 把一条笔记交给 Agent 对话作为附件。 */
   onAttachToChat?: (attachment: ChatAttachment | null) => void;
+  /** 打开本篇的文档导图（2.0 B3）；文档没有章节结构可读时不传。 */
+  onOpenMindmap?: () => void;
 }
 
 function backupKey(id: string) { return `oneomi.reader-note-draft.${id}`; }
@@ -27,7 +29,7 @@ function backup(id: string, value: string | null) {
   } catch { /* The unsaved draft remains in the editor and is guarded on exit. */ }
 }
 
-export function ReaderNotes({ path, onClose, onManage, onOpenSource, onOpenReadingSource, onDraftChange, onBusyChange, onAttachToChat }: Props) {
+export function ReaderNotes({ path, onClose, onManage, onOpenSource, onOpenReadingSource, onDraftChange, onBusyChange, onAttachToChat, onOpenMindmap }: Props) {
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [revisions, setRevisions] = useState<KnowledgeCheckRevision[]>([]);
   const [query, setQuery] = useState("");
@@ -103,6 +105,7 @@ export function ReaderNotes({ path, onClose, onManage, onOpenSource, onOpenReadi
     <header><div><strong>文档笔记</strong><small title={path}>{path.split(/[\\/]/).pop()}</small></div>
       {onClose && <button className="tool-btn" aria-label="关闭文档笔记" onClick={() => void leave().then(ok => { if (ok) onClose(); })}>×</button>}</header>
     <div className="reader-notes-filter"><input aria-label="搜索当前文档笔记" placeholder="搜索摘录、想法或修订" value={query} onChange={event => setQuery(event.target.value)} />
+      {onOpenMindmap && <button className="tool-btn" onClick={onOpenMindmap} title="按章节整理本篇摘录">导图</button>}
       <button className="tool-btn" onClick={() => void leave().then(ok => { if (ok) onManage(path); })}>管理全部笔记</button></div>
     {error && <p className="reader-notes-error" role="alert">{error}{error.startsWith("读取") && <button className="tool-btn" onClick={() => setRetry(value => value + 1)}>重试</button>}</p>}
     {status && <p className="reader-notes-status" role="status">{status}</p>}
@@ -110,7 +113,7 @@ export function ReaderNotes({ path, onClose, onManage, onOpenSource, onOpenReadi
       {loading ? <p role="status">正在读取笔记…</p> : items.length + savedRevisions.length === 0 && <p className="reader-notes-empty">{needle ? "没有匹配的笔记。" : "选中正文的一段话，添加标注或想法。保存后会显示在这里，可与原文对照阅读。"}</p>}
       {items.map(item => <article key={item.id} draggable={editing?.id !== item.id} title={editing?.id === item.id ? undefined : "可拖到 Agent 对话作为附件"}
         onDragStart={event => { const attachment = attachmentFromAnnotation(item); if (attachment) writeAttachmentDrag(event.dataTransfer, attachment); else event.preventDefault(); }}>
-        <button className="reader-notes-quote" disabled={busy} onClick={() => void onOpenSource(item)} title="定位原文">{item.pdf && <small>第 {item.pdf.page} 页</small>}<blockquote>{item.quote}</blockquote></button>
+        <button className="reader-notes-quote" disabled={busy} onClick={() => void onOpenSource(item)} title="定位原文">{item.pdf ? <small>第 {item.pdf.page} 页</small> : item.epub?.chapter ? <small>{item.epub.chapter}</small> : null}<blockquote>{item.quote}</blockquote></button>
         {editing?.id === item.id ? <div className="reader-notes-editor">
           <textarea aria-label="编辑文档笔记" value={draft} disabled={busy} onChange={event => { setDraft(event.target.value); backup(item.id, event.target.value); }} autoFocus />
           <div><button className="tb-btn primary" disabled={busy} onClick={() => void save()}>{busy ? "保存中…" : "保存笔记"}</button><button className="tool-btn" disabled={busy} onClick={() => void leave()}>取消</button></div>

@@ -17,10 +17,15 @@ import { VersionPanel } from "./components/VersionPanel";
 import TextEditor from "./components/TextEditor";
 import type { TextEditorHandle } from "./components/TextEditor";
 import { ThoughtCards } from "./components/ThoughtCards";
+import { ReviewSession } from "./components/ReviewSession";
+import { MindmapView } from "./components/MindmapView";
+import { HomeDashboard } from "./components/HomeDashboard";
+import { useReviewSummary } from "./lib/useReviewSummary";
 import { ReaderNotes } from "./components/ReaderNotes";
 import { ReadingAssistant } from "./components/ReadingAssistant";
 import { KnowledgeCheckPanel } from "./components/KnowledgeCheckPanel";
 import { LibraryQaPanel } from "./components/LibraryQaPanel";
+import { StudioPanel } from "./components/StudioPanel";
 import { DocChatPanel } from "./components/DocChatPanel";
 import { isDocChatLaunch } from "./lib/docChat";
 import { KnowledgeManager } from "./components/KnowledgeManager";
@@ -140,6 +145,10 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(readTheme);
   const [showSettings, setShowSettings] = useState(false);
   const [showCards, setShowCards] = useState(false);
+  const [showReview, setShowReview] = useState(false);
+  /** 文档导图（2.0 B3）打开的文档。 */
+  const [mindmapPath, setMindmapPath] = useState<string | null>(null);
+  const reviewSummary = useReviewSummary();
   const [notesQuery, setNotesQuery] = useState("");
   const [notesFileFilter, setNotesFileFilter] = useState("all");
   const [showKnowledge, setShowKnowledge] = useState(false);
@@ -154,14 +163,16 @@ export default function App() {
   const [readingAi, setReadingAi] = useState<{ key: number; launch: ReadingAiLaunch } | null>(null);
   // 全库问答与阅读 AI 共用右栏「工作室」，二者互斥；值是面板的 key。
   const [libraryQaKey, setLibraryQaKey] = useState<number | null>(null);
+  // 工作室（2.0 C1–C4）的摘要、测验与闪卡也在右栏「工作室」，与上面两者互斥。
+  const [studio, setStudio] = useState<{ key: number; artifactId?: string } | null>(null);
   const readingAiOpenRef = useRef(false);
   readingAiOpenRef.current = readingAi !== null;
   const docChatOpen = readingAi !== null && isDocChatLaunch(readingAi.launch);
-  const studioBusy = (readingAi !== null && !docChatOpen) || libraryQaKey !== null;
+  const studioBusy = (readingAi !== null && !docChatOpen) || libraryQaKey !== null || studio !== null;
   const [focusSource, setFocusSource] = useState<ReadingSource>();
   const [focusExpectedHash, setFocusExpectedHash] = useState<string>();
   const showCardsRef = useRef(false);
-  showCardsRef.current = showCards;
+  showCardsRef.current = showCards || showReview;
   const closedTabsRef = useRef<FileProbe[]>([]);
   const [focusAnnotationId, setFocusAnnotationId] = useState<string>();
   const [editor, setEditor] = useState<{ path: string | null; key: number } | null>(null);
@@ -293,6 +304,7 @@ export default function App() {
       setShowCards(false);
       setAiMenuOpen(false);
       setLibraryQaKey(null);
+      if (!isDocChatLaunch(launch)) setStudio(null);
       setReadingAi({ key: Date.now(), launch });
       if (isDocChatLaunch(launch)) {
         setChatTarget("doc");
@@ -310,7 +322,23 @@ export default function App() {
       setShowKnowledge(false);
       setAiMenuOpen(false);
       setReadingAi(null);
+      setStudio(null);
       setLibraryQaKey(Date.now());
+      showRight("studio");
+    })();
+  }, [dismissReadingAi, showRight]);
+
+  /** 工作室：生成摘要、测验与闪卡；给了产物 id 时直接打开那份产物。 */
+  const openStudio = useCallback((artifactId?: string) => {
+    void (async () => {
+      if (!await dismissReadingAi()) return;
+      setShowCards(false);
+      setShowKnowledge(false);
+      setShowReview(false);
+      setAiMenuOpen(false);
+      setReadingAi(null);
+      setLibraryQaKey(null);
+      setStudio({ key: Date.now(), ...(artifactId ? { artifactId } : {}) });
       showRight("studio");
     })();
   }, [dismissReadingAi, showRight]);
@@ -338,6 +366,13 @@ export default function App() {
       setShowCards(true);
     })();
   }, [dismissReadingAi]);
+
+  const openReview = useCallback(() => {
+    setShowCards(false);
+    setShowKnowledge(false);
+    setShowCommandPalette(false);
+    setShowReview(true);
+  }, []);
 
   const openChat = useCallback((sessionId?: string, attachment?: ChatAttachment) => {
     // Agent 对话在右栏「对话」标签里，与工作室的阅读 AI 并存，切过去不关掉它们。
@@ -754,6 +789,9 @@ export default function App() {
       if (annotation.pdf) {
         setPage(annotation.pdf.page);
         setFocusSource(sourceFromAnnotation(annotation));
+      } else if (annotation.epub) {
+        // EPUB 阅读器按这个新对象定位；同一条标注再点一次也会重新定位。
+        setFocusSource(sourceFromAnnotation(annotation));
       }
       setShowCards(false);
     }
@@ -1036,7 +1074,7 @@ export default function App() {
       // 模态层还开着时，文档级快捷键不能在背后生效：
       // 否则在知识库/接入向导/快捷键表上按 ⌘N、⌘W 会悄悄改掉身后的文档。
       const blockingModalOpen = showCardsRef.current || Array.from(document.querySelectorAll<HTMLElement>(
-        ".omi-thought-backdrop, .omi-knowledge-backdrop, .omi-lightbox, .agent-setup-mask, .shortcuts-mask, .command-mask",
+        ".omi-thought-backdrop, .omi-review-backdrop, .omi-knowledge-backdrop, .omi-lightbox, .agent-setup-mask, .shortcuts-mask, .command-mask",
       )).some((element) => element.getClientRects().length > 0);
       if (blockingModalOpen) return;
       if (key === "/") { event.preventDefault(); setShowShortcuts(true); return; }
@@ -1158,6 +1196,11 @@ export default function App() {
   const path = probe?.path ?? "";
   const pathExtension = path.split(".").pop()?.toLowerCase() ?? "";
   const supportsWholeKnowledgeCheck = Boolean(probe && (probe.kind === "pdf" || probe.kind === "markdown" || pathExtension === "txt" || pathExtension === "text"));
+  const studioDocumentPaths = tabs
+    .filter((tab) => { const extension = tab.path.split(".").pop()?.toLowerCase() ?? ""; return tab.kind === "pdf" || tab.kind === "markdown" || extension === "txt" || extension === "text"; })
+    .map((tab) => tab.path);
+  /** 文档导图只对能读出章节结构的文档开放，与「检查整篇理解」同一判定。 */
+  const openMindmap = supportsWholeKnowledgeCheck && !editor ? () => setMindmapPath(path) : undefined;
   /** 纯文本类文件才有字号/字体可言：PDF 是位图、图片与三维模型同理。
    *  入口和「编辑」用同一份判定，避免出现能编辑却调不了字号的分裂。 */
   const supportsReaderSettings = Boolean(probe && (["markdown", "code", "data", "csv", "html", "epub"] as ViewerKind[]).includes(probe.kind));
@@ -1200,7 +1243,7 @@ export default function App() {
       </div>
     );
     if (!probe && !dir) {
-      return <Home recent={sidebar.recent} onOpen={p => void openPath(p)} onResume={p => void openPath(p, { resume: true })} onPick={() => void pickFile()} onFolder={() => void openFolder()} onNew={() => void newDocument()}><Onboarding onOpenSample={openPath} onOpenAgentSetup={() => setShowAgentSetup(true)} /></Home>;
+      return <Home recent={sidebar.recent} onOpen={p => void openPath(p)} onResume={p => void openPath(p, { resume: true })} onPick={() => void pickFile()} onFolder={() => void openFolder()} onNew={() => void newDocument()} dashboard={<HomeDashboard review={reviewSummary} onReview={openReview} onOpenAnnotation={(annotation) => void openAnnotationSource(annotation)} onOpenNotes={() => openCards()} onOpenKnowledge={openKnowledge} onOpenArtifact={openStudio} />}><Onboarding onOpenSample={openPath} onOpenAgentSetup={() => setShowAgentSetup(true)} /></Home>;
     }
     if (dir) {
       return <FolderGrid dir={dir.path} entries={dir.entries} current={path} onOpen={(p) => void openPath(p)} />;
@@ -1230,7 +1273,10 @@ export default function App() {
           onSavingChange={onAnnotationSavingChange} registerZoom={(fn) => zoomRegRef.current.set(path, fn)} />;
       case "epub":
         return <EpubViewer path={path} page={page} onPageCount={setPageCount} onPageChange={requestPage}
-          reader={reader} fontStack={fontById(reader.settings.mdFontFamily).stack} theme={theme} />;
+          reader={reader} fontStack={fontById(reader.settings.mdFontFamily).stack} theme={theme}
+          focusAnnotationId={focusSource?.path === path && focusSource.annotationId ? focusSource.annotationId : focusAnnotationId}
+          focusToken={focusSource}
+          onAnnotationDraftChange={onAnnotationDraftChange} onAnnotationSavingChange={onAnnotationSavingChange} />;
       case "csv":
         return <PagedTableViewer path={path} />;
       case "markdown": case "html": case "data":
@@ -1284,9 +1330,12 @@ export default function App() {
         <button className="icon-button" aria-label="新建文件" title={`新建文件 (${shortcutLabel("⌘N")})`} onClick={() => void newDocument()}><Icon name="plus" /></button>
         <button className="icon-button" aria-label={showSidebar ? "收起侧栏" : "展开侧栏"} title={`显示 / 隐藏左栏 (${shortcutLabel("⌘B")})`} aria-pressed={showSidebar} onClick={() => setShowSidebar(s => !s)}><Icon name="sidebar" /></button>
         <nav className="app-nav" aria-label="工作台导航">
-          <button type="button" className="app-nav-item" onClick={() => void goHome()} aria-current={!showCards && !showKnowledge ? "page" : undefined}>文件</button>
+          <button type="button" className="app-nav-item" onClick={() => void goHome()} aria-current={!showCards && !showKnowledge && !showReview ? "page" : undefined}>文件</button>
           <button type="button" className={`app-nav-item${showKnowledge ? " is-active" : ""}`} onClick={openKnowledge} aria-current={showKnowledge ? "page" : undefined}>知识库</button>
           <button type="button" className={`app-nav-item${showCards ? " is-active" : ""}`} onClick={() => openCards()} aria-current={showCards ? "page" : undefined}>我的笔记</button>
+          <button type="button" className={`app-nav-item${showReview ? " is-active" : ""}`} onClick={openReview} aria-current={showReview ? "page" : undefined} title="今日复习">
+            复习{reviewSummary.due + reviewSummary.fresh > 0 && <span className="app-nav-count" aria-label={`今天 ${reviewSummary.due + reviewSummary.fresh} 张`}>{reviewSummary.due + reviewSummary.fresh}</span>}
+          </button>
         </nav>
         <span className="titlebar-file" title={editor?.path ?? probe?.path ?? dir?.path ?? ""}><Icon name={dir ? "folder" : "file"} size={15} />{probe ? probe.name : editor ? "未命名.md" : dir ? basename(dir.path) || dir.path : "Open Anything"}</span>
         <span className="tb-spacer" data-tauri-drag-region />
@@ -1312,7 +1361,21 @@ export default function App() {
           focusMode={focusMode}
         />
       )}
-      {showCards && <ThoughtCards initialQuery={notesQuery} initialTab={notesFileFilter === "all" && !notesQuery ? "cards" : "all"} initialFileFilter={notesFileFilter} onClose={() => setShowCards(false)} onOpenSource={openAnnotationSource} onOpenReadingSource={openReadingSource} onDraftChange={onCardDraftChange} onBusyChange={onCardBusyChange} onReadingAi={launchReadingAi} onAttachToChat={attachToChat} />}
+      {showCards && <ThoughtCards initialQuery={notesQuery} initialTab={notesFileFilter === "all" && !notesQuery ? "cards" : "all"} initialFileFilter={notesFileFilter} onClose={() => setShowCards(false)} onOpenSource={openAnnotationSource} onOpenReadingSource={openReadingSource} onDraftChange={onCardDraftChange} onBusyChange={onCardBusyChange} onReadingAi={launchReadingAi} onAttachToChat={attachToChat} onStartReview={openReview} onOpenCardSource={async (source) => {
+        const opened = await openReadingSource(source);
+        if (opened) setShowCards(false);
+        return opened;
+      }} />}
+      {showReview && <ReviewSession onClose={() => setShowReview(false)} onOpenSource={async (source) => {
+        const opened = await openReadingSource(source);
+        if (opened) setShowReview(false);
+        return opened;
+      }} />}
+      {mindmapPath && <MindmapView path={mindmapPath} onClose={() => setMindmapPath(null)} onOpenSource={async (annotation) => {
+        const opened = await openAnnotationSource(annotation);
+        if (opened) setMindmapPath(null);
+        return opened;
+      }} />}
       {showKnowledge && <KnowledgeManager onClose={() => setShowKnowledge(false)} />}
       {notice && <div className={`app-notice${/失败|错误|无法|不可用|超时/.test(notice) ? " is-error" : ""}`} role="status"><span>{notice}</span><button className="tool-btn" aria-label="关闭提示" onClick={() => setNotice(null)}>×</button></div>}
 
@@ -1456,6 +1519,7 @@ export default function App() {
                 onDraftChange={onReaderNoteDraftChange}
                 onBusyChange={onReaderNoteBusyChange}
                 onAttachToChat={attachToChat}
+                onOpenMindmap={openMindmap}
               />
             : <PaneEmpty title="笔记" text="打开一篇文档后，这里显示本篇的划线、标注和想法。">
                 <button type="button" className="tool-btn" onClick={() => openCards()}>打开我的笔记</button>
@@ -1489,6 +1553,18 @@ export default function App() {
             ? (readingAi.launch.mode === "check"
               ? <KnowledgeCheckPanel key={readingAi.key} launch={readingAi.launch} onClose={() => setReadingAi(null)} onOpenSource={openReadingSource} onDraftChange={onReadingDraftChange} onBusyChange={onReadingBusyChange} />
               : <ReadingAssistant key={readingAi.key} launch={readingAi.launch} onClose={() => setReadingAi(null)} onOpenSource={openReadingSource} onDraftChange={onReadingDraftChange} onBusyChange={onReadingBusyChange} onCheckRequested={launchReadingAi} onOpenModelSettings={() => setShowModelSettings(true)} onEditPresets={() => setShowPresets(true)} />)
+            : studio !== null
+            ? <StudioPanel
+                key={studio.key}
+                currentPath={supportsWholeKnowledgeCheck && !editor ? path : null}
+                openPaths={studioDocumentPaths}
+                artifactId={studio.artifactId}
+                onClose={() => setStudio(null)}
+                onOpenSource={openReadingSource}
+                onOpenModelSettings={() => setShowModelSettings(true)}
+                onOpenKnowledge={openKnowledge}
+                onBusyChange={onReadingBusyChange}
+              />
             : libraryQaKey !== null
             ? <LibraryQaPanel
                 key={libraryQaKey}
@@ -1498,8 +1574,10 @@ export default function App() {
                 onOpenKnowledge={openKnowledge}
                 onBusyChange={onReadingBusyChange}
               />
-            : <PaneEmpty title="工作室" text="跨资料提问、讲解选中的段落、检查对整篇的理解。回答都带出处，可以点回原文。选中正文后，也可以用工具条上的「问这段」和预设动作。">
+            : <PaneEmpty title="工作室" text="跨资料提问、生成摘要、测验和闪卡、检查对整篇的理解。结果都带出处，可以点回原文。选中正文后，也可以用工具条上的「问这段」和预设动作。">
                 <button type="button" className="tool-btn" onClick={openLibraryQa}>全库问答</button>
+                <button type="button" className="tool-btn" onClick={() => openStudio()}>摘要、测验与闪卡</button>
+                {openMindmap && <button type="button" className="tool-btn" onClick={openMindmap}>文档导图</button>}
                 {supportsWholeKnowledgeCheck && !editor && <button type="button" className="tool-btn" onClick={openDocChat}>和这篇文档对话</button>}
                 {supportsWholeKnowledgeCheck && <button type="button" className="tool-btn" onClick={() => launchReadingAi({ source: wholeDocumentSource(), mode: "check", scope: "document" })}>检查我对整篇的理解</button>}
               </PaneEmpty>}
@@ -1553,6 +1631,9 @@ export default function App() {
         onOpenLibraryQa={openLibraryQa}
         onOpenDocChat={supportsWholeKnowledgeCheck && !editor ? openDocChat : undefined}
         onOpenPresets={() => setShowPresets(true)}
+        onOpenReview={openReview}
+        onOpenStudio={() => openStudio()}
+        onOpenMindmap={openMindmap}
         onShowShortcuts={() => setShowShortcuts(true)}
         onToggleSidebar={() => setShowSidebar(value => !value)}
         onToggleFocus={toggleFocusMode}

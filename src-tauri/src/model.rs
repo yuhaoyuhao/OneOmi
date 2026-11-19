@@ -27,7 +27,7 @@ const MAX_PROFILES: usize = 20;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(240);
 const TEST_TIMEOUT: Duration = Duration::from_secs(45);
 const MAX_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
-const MAX_OUTPUT_TOKENS: u32 = 16_000;
+pub(crate) const MAX_OUTPUT_TOKENS: u32 = 16_000;
 const ANTHROPIC_VERSION: &str = "2026-10-21";
 const ANTHROPIC_DEFAULT_BASE: &str = "https://api.anthropic.com";
 /// 测试构建用内存存储代替钥匙串，所以只在非测试构建里使用。

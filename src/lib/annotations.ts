@@ -21,8 +21,45 @@ export interface Annotation {
   color: string;
   /** Optional physical PDF anchor; omitted for Markdown and legacy records. */
   pdf?: PdfAnchor;
+  /** 2.0 B8：EPUB 标注的章节与 CFI。start/end 是该章节正文里的 UTF-16 偏移。 */
+  epub?: EpubAnchor;
+  /** 2.0 B1：用户给标注加的标签。旧记录没有这个字段，等同于空数组。 */
+  tags?: string[];
   createdAt: number;
   updatedAt: number;
+}
+
+/**
+ * EPUB 里的位置。href 是 spine 里章节文件的路径；cfi 是 EPUB CFI 区间，
+ * 按应用渲染的章节 DOM 计算（净化时删掉的元素不计入）。
+ */
+export interface EpubAnchor {
+  href: string;
+  cfi: string;
+  /** 章节名，只用于显示。 */
+  chapter?: string;
+}
+
+export const MAX_ANNOTATION_TAGS = 20;
+const MAX_TAG_CHARS = 40;
+
+/** 标签规整：去掉首尾空白和开头的 #，合并空白，去重，丢掉空值。超出上限时报错。 */
+export function normalizeTags(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  for (const value of values) {
+    if (typeof value !== "string") throw new AnnotationStorageError("标签必须是文字");
+    const tag = value.trim().replace(/^#+/, "").replace(/\s+/g, " ").trim();
+    if (!tag) continue;
+    if (Array.from(tag).length > MAX_TAG_CHARS) throw new AnnotationStorageError(`标签「${tag.slice(0, 12)}…」超过 ${MAX_TAG_CHARS} 个字`);
+    if (tag.includes("\0")) throw new AnnotationStorageError("标签含有无效字符");
+    const key = tag.toLocaleLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    tags.push(tag);
+  }
+  if (tags.length > MAX_ANNOTATION_TAGS) throw new AnnotationStorageError(`一条标注最多 ${MAX_ANNOTATION_TAGS} 个标签`);
+  return tags;
 }
 
 export interface AnnotationDocument {
@@ -32,7 +69,7 @@ export interface AnnotationDocument {
 
 export type AnnotationPatch = Partial<Pick<
   Annotation,
-  "path" | "quote" | "start" | "end" | "prefix" | "suffix" | "note" | "isCard" | "color" | "pdf"
+  "path" | "quote" | "start" | "end" | "prefix" | "suffix" | "note" | "isCard" | "color" | "pdf" | "epub" | "tags"
 >>;
 
 export interface NewAnnotation {
@@ -46,6 +83,8 @@ export interface NewAnnotation {
   isCard?: boolean;
   color?: string;
   pdf?: PdfAnchor;
+  epub?: EpubAnchor;
+  tags?: string[];
 }
 
 export const ANNOTATIONS_FILE = "annotations.json";
@@ -104,7 +143,31 @@ const createError = (message: string): AnnotationStorageError => new AnnotationS
 const assertPdfAnchor: StorageValidators["assertPdfAnchor"] = createValidators(createError).assertPdfAnchor;
 
 function cloneAnnotation(annotation: Annotation): Annotation {
-  return { ...annotation, pdf: clonePdfAnchor(annotation.pdf) };
+  const copy: Annotation = { ...annotation, pdf: clonePdfAnchor(annotation.pdf) };
+  if (annotation.tags !== undefined) copy.tags = annotation.tags.slice();
+  if (annotation.epub !== undefined) copy.epub = { ...annotation.epub };
+  return copy;
+}
+
+const MAX_EPUB_HREF = 2_000;
+const MAX_EPUB_CFI = 4_000;
+const MAX_EPUB_CHAPTER = 400;
+
+/** EPUB 锚点：只允许 href、cfi、chapter 三个字段。 */
+export function assertEpubAnchor(value: unknown, label: string): asserts value is EpubAnchor {
+  if (!isRecord(value)) throw new AnnotationStorageError(`${label} 不是对象`);
+  for (const key of Object.keys(value)) {
+    if (key !== "href" && key !== "cfi" && key !== "chapter") throw new AnnotationStorageError(`${label}.${key} 不是支持的字段`);
+  }
+  if (typeof value.href !== "string" || !value.href || value.href.length > MAX_EPUB_HREF || value.href.includes("\0")) {
+    throw new AnnotationStorageError(`${label}.href 无效`);
+  }
+  if (typeof value.cfi !== "string" || value.cfi.length > MAX_EPUB_CFI || !/^epubcfi\(\/6\/\d+(?:\[(?:\^.|[^\]^])*\])?!\/(?:\^.|[^()^])*\)$/.test(value.cfi)) {
+    throw new AnnotationStorageError(`${label}.cfi 无效`);
+  }
+  if (value.chapter !== undefined && (typeof value.chapter !== "string" || value.chapter.length > MAX_EPUB_CHAPTER)) {
+    throw new AnnotationStorageError(`${label}.chapter 无效`);
+  }
 }
 
 function assertAnnotation(value: unknown, index: number): asserts value is Annotation {
@@ -132,6 +195,15 @@ function assertAnnotation(value: unknown, index: number): asserts value is Annot
     throw new AnnotationStorageError(`annotations[${index}] 缺少必要内容`);
   }
   if (value.pdf !== undefined) assertPdfAnchor(value.pdf, `annotations[${index}].pdf`);
+  if (value.epub !== undefined) assertEpubAnchor(value.epub, `annotations[${index}].epub`);
+  if (value.pdf !== undefined && value.epub !== undefined) throw new AnnotationStorageError(`annotations[${index}] 不能同时有 PDF 和 EPUB 位置`);
+  if (value.tags !== undefined) {
+    if (!Array.isArray(value.tags)) throw new AnnotationStorageError(`annotations[${index}].tags 类型错误`);
+    const tags = normalizeTags(value.tags as string[]);
+    if (tags.length !== value.tags.length || tags.some((tag, position) => tag !== (value.tags as string[])[position])) {
+      throw new AnnotationStorageError(`annotations[${index}].tags 含有空值、重复或未规整的标签`);
+    }
+  }
 }
 
 function parseDocument(parsed: unknown): AnnotationDocument {
@@ -213,15 +285,17 @@ function validateNewAnnotation(input: NewAnnotation): void {
     if (value !== undefined && typeof value !== "string") throw new AnnotationStorageError(`${name} 类型错误`);
   }
   if (input.pdf !== undefined) assertPdfAnchor(input.pdf, "pdf");
+  if (input.epub !== undefined) assertEpubAnchor(input.epub, "epub");
 }
 
 function validatePatch(patch: AnnotationPatch): void {
   const allowed = new Set([
-    "path", "quote", "start", "end", "prefix", "suffix", "note", "isCard", "color", "pdf",
+    "path", "quote", "start", "end", "prefix", "suffix", "note", "isCard", "color", "pdf", "epub", "tags",
   ]);
   for (const key of Object.keys(patch)) {
     if (!allowed.has(key)) throw new AnnotationStorageError(`不支持的标注字段：${key}`);
   }
+  if (patch.tags !== undefined && !Array.isArray(patch.tags)) throw new AnnotationStorageError("tags 类型错误");
   validateNewAnnotation({
     path: typeof patch.path === "string" ? patch.path : "/placeholder",
     quote: typeof patch.quote === "string" ? patch.quote : "placeholder",
@@ -232,6 +306,7 @@ function validatePatch(patch: AnnotationPatch): void {
     note: patch.note,
     color: patch.color,
     pdf: patch.pdf,
+    epub: patch.epub,
   });
   if (patch.isCard !== undefined && typeof patch.isCard !== "boolean") {
     throw new AnnotationStorageError("isCard 类型错误");
@@ -279,6 +354,9 @@ export function createAnnotation(input: NewAnnotation): Promise<Annotation> {
       createdAt: now,
       updatedAt: now,
     };
+    if (input.epub !== undefined) annotation.epub = { ...input.epub };
+    const tags = input.tags === undefined ? [] : normalizeTags(input.tags);
+    if (tags.length) annotation.tags = tags;
     assertCompleteAnnotation(annotation);
     await stored.write({ version: FORMAT_VERSION, annotations: [...document.annotations, annotation] });
     return cloneAnnotation(annotation);
@@ -304,6 +382,8 @@ export function updateAnnotation(id: string, patch: AnnotationPatch, expectedNot
       ...document.annotations[index],
       ...patch,
       ...(patch.pdf === undefined ? {} : { pdf: clonePdfAnchor(patch.pdf) }),
+      ...(patch.epub === undefined ? {} : { epub: { ...patch.epub } }),
+      ...(patch.tags === undefined ? {} : { tags: normalizeTags(patch.tags) }),
       updatedAt: Date.now(),
     };
     assertCompleteAnnotation(next);
@@ -311,6 +391,36 @@ export function updateAnnotation(id: string, patch: AnnotationPatch, expectedNot
     annotations[index] = next;
     await stored.write({ version: FORMAT_VERSION, annotations });
     return cloneAnnotation(next);
+  });
+}
+
+/**
+ * 批量加减标签（2.0 B1），一次写盘。不存在的 id 跳过。
+ * 返回实际改动的标注；没有任何变化时不写盘。
+ */
+export function retagAnnotations(ids: readonly string[], change: { add?: readonly string[]; remove?: readonly string[] }): Promise<Annotation[]> {
+  return queue(async () => {
+    const add = normalizeTags(change.add ?? []);
+    const remove = new Set(normalizeTags(change.remove ?? []).map((tag) => tag.toLocaleLowerCase()));
+    if (add.length === 0 && remove.size === 0) return [];
+    const wanted = new Set(ids);
+    const stored = await annotationStore.open();
+    const now = Date.now();
+    const changed: Annotation[] = [];
+    const annotations = stored.document.annotations.map((item) => {
+      if (!wanted.has(item.id)) return item;
+      const current = item.tags ?? [];
+      const nextTags = normalizeTags([...current.filter((tag) => !remove.has(tag.toLocaleLowerCase())), ...add]);
+      if (nextTags.length === current.length && nextTags.every((tag, index) => tag === current[index])) return item;
+      const next: Annotation = { ...item, updatedAt: now };
+      if (nextTags.length) next.tags = nextTags;
+      else delete next.tags;
+      changed.push(next);
+      return next;
+    });
+    if (changed.length === 0) return [];
+    await stored.write({ version: FORMAT_VERSION, annotations });
+    return changed.map(cloneAnnotation);
   });
 }
 

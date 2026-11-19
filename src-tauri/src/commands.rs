@@ -756,7 +756,7 @@ pub fn write_output(path: String, base64_data: String) -> Result<Value, String> 
     const ALLOWED: &[&str] = &[
         "pdf", "md", "txt", "html", "htm", "csv", "json", "jsonl",
         "png", "jpg", "jpeg", "webp", "svg",
-        "glb", "gltf", "bin", "xlsx", "docx", "pptx",
+        "glb", "gltf", "bin", "xlsx", "docx", "pptx", "xmind",
     ];
     paths::validate_external_output(&p, ALLOWED)?;
 

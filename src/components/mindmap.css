@@ -1,0 +1,102 @@
+/* 文档导图（2.0 B3）：根在左，章节和摘录向右展开；右侧是选中摘录的详情。 */
+.mm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-backdrop);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-24);
+  background: color-mix(in srgb, var(--bg-sunken) 62%, transparent);
+  backdrop-filter: blur(13px) saturate(.88);
+}
+
+.mm-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(1180px, 100%);
+  height: min(820px, 100%);
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-16);
+  box-shadow: var(--shadow-dialog);
+  overflow: hidden;
+}
+
+.mm-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-10); padding: var(--space-12) var(--space-16); border-bottom: 1px solid var(--border); }
+.mm-head strong { font-size: var(--fs-14); }
+.mm-file { max-width: 260px; overflow: hidden; color: var(--text-dim); font-size: var(--fs-12); text-overflow: ellipsis; white-space: nowrap; }
+.mm-stats { color: var(--text-faint); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+.mm-filter { display: inline-flex; align-items: center; gap: var(--space-5); margin-left: auto; color: var(--text-dim); font-size: var(--fs-12); cursor: pointer; }
+.mm-action, .mm-primary { padding: var(--space-5) var(--space-10); border: 1px solid var(--border); border-radius: var(--radius-6); background: var(--bg); color: var(--text); font-size: var(--fs-12); cursor: pointer; }
+.mm-action:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.mm-primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.mm-action:disabled, .mm-primary:disabled { opacity: .55; cursor: default; }
+.mm-close { width: 28px; height: 28px; border: 0; border-radius: var(--radius-6); background: transparent; color: var(--text-dim); font-size: var(--fs-18); cursor: pointer; }
+.mm-close:hover { background: var(--bg-hover); color: var(--text); }
+.mm-link { align-self: flex-start; padding: 0; border: 0; background: transparent; color: var(--accent); font-size: var(--fs-12); cursor: pointer; }
+
+.mm-error, .mm-warn, .mm-status { margin: var(--space-8) var(--space-16) 0; padding: var(--space-6) var(--space-10); border-radius: var(--radius-6); font-size: var(--fs-12); }
+.mm-error { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
+.mm-warn { background: color-mix(in srgb, var(--warning) 14%, transparent); color: var(--text); }
+.mm-status { background: var(--bg-sunken); color: var(--text-dim); }
+
+.mm-body { flex: 1; min-height: 0; display: flex; }
+.mm-canvas { flex: 1; min-width: 0; overflow: auto; padding: var(--space-24) var(--space-28); }
+.mm-empty { margin: var(--space-12) 0 0; color: var(--text-dim); font-size: var(--fs-13); }
+
+/* 横向树：父节点在左，子节点竖排在右，用细线连接。 */
+.mm-branch { display: flex; align-items: center; }
+.mm-children { position: relative; display: flex; flex-direction: column; margin: 0; padding: 0 0 0 var(--space-20); list-style: none; }
+.mm-children::before { content: ""; position: absolute; top: 50%; left: 0; width: var(--space-20); border-top: 1px solid var(--border-strong); }
+.mm-children > li { position: relative; padding: var(--space-3) 0 var(--space-3) var(--space-14); }
+.mm-children > li::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; border-left: 1px solid var(--border-strong); }
+.mm-children > li:first-child::before { top: 50%; }
+.mm-children > li:last-child::before { bottom: 50%; }
+.mm-children > li:only-child::before { display: none; }
+.mm-children > li::after { content: ""; position: absolute; top: 50%; left: 0; width: var(--space-14); border-top: 1px solid var(--border-strong); }
+
+.mm-root { flex-shrink: 0; max-width: 220px; padding: var(--space-10) var(--space-14); border-radius: var(--radius-10); background: var(--accent); color: var(--on-accent); font-size: var(--fs-15); font-weight: 600; line-height: 1.4; }
+
+.mm-chapter { flex-shrink: 0; display: flex; align-items: center; gap: var(--space-5); max-width: 260px; padding: var(--space-5) var(--space-10) var(--space-5) var(--space-5); border: 1px solid var(--border-strong); border-radius: var(--radius-8); background: var(--bg-raised); font-size: var(--fs-13); font-weight: 600; line-height: 1.4; }
+.mm-chapter.is-empty { border-style: dashed; color: var(--text-dim); font-weight: 400; }
+.mm-chapter.is-unplaced { border-style: dashed; background: var(--bg-sunken); }
+.mm-chapter.is-drop { border-color: var(--accent); background: var(--accent-soft); }
+.mm-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-count { flex-shrink: 0; min-width: 18px; padding: 0 var(--space-5); border-radius: var(--radius-round); background: var(--bg-sunken); color: var(--text-dim); font-size: var(--fs-11); font-weight: 400; text-align: center; font-variant-numeric: tabular-nums; }
+.mm-toggle, .mm-toggle-spacer { flex-shrink: 0; width: 18px; height: 18px; }
+.mm-toggle { padding: 0; border: 0; border-radius: var(--radius-5); background: transparent; color: var(--text-dim); font-size: var(--fs-11); cursor: pointer; }
+.mm-toggle:hover { background: var(--bg-hover); color: var(--text); }
+
+.mm-excerpt { display: grid; grid-template-columns: auto 1fr; column-gap: var(--space-6); row-gap: var(--space-3); width: 280px; padding: var(--space-6) var(--space-10); border: 1px solid var(--border); border-radius: var(--radius-8); background: var(--bg); color: var(--text); text-align: left; font: inherit; cursor: grab; }
+.mm-excerpt:hover { border-color: var(--border-strong); background: var(--bg-hover); }
+.mm-excerpt.is-selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.mm-excerpt.is-dragging { opacity: .45; }
+.mm-dot { flex-shrink: 0; width: 8px; height: 8px; margin-top: 6px; border-radius: var(--radius-round); background: var(--highlight); }
+.mm-dot.is-green { background: var(--mark-green); }
+.mm-dot.is-blue { background: var(--mark-blue); }
+.mm-dot.is-pink { background: var(--mark-pink); }
+.mm-dot.is-purple { background: var(--mark-purple); }
+.mm-dot.is-underline { background: transparent; border-bottom: 2px solid var(--highlight-underline); border-radius: 0; }
+.mm-dot.is-card { background: var(--accent); }
+.mm-quote { display: -webkit-box; overflow: hidden; font-family: var(--reading-font, Georgia, "Songti SC", serif); font-size: var(--fs-13); line-height: 1.55; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.mm-note { grid-column: 2; display: -webkit-box; overflow: hidden; color: var(--text-dim); font-size: var(--fs-12); line-height: 1.5; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.mm-meta { grid-column: 2; display: flex; flex-wrap: wrap; gap: var(--space-6); color: var(--text-faint); font-size: var(--fs-11); }
+.mm-card { color: var(--accent); }
+
+.mm-detail { flex: 0 0 300px; display: flex; flex-direction: column; gap: var(--space-12); overflow: auto; padding: var(--space-14) var(--space-16); border-left: 1px solid var(--border); background: var(--bg-raised); }
+.mm-detail header { display: flex; align-items: center; gap: var(--space-6); }
+.mm-detail header .mm-dot { margin-top: 0; }
+.mm-detail header .mm-close { margin-left: auto; }
+.mm-detail blockquote { margin: 0; padding-left: var(--space-10); border-left: 3px solid var(--border-strong); font-family: var(--reading-font, Georgia, "Songti SC", serif); font-size: var(--fs-14); line-height: 1.7; white-space: pre-wrap; }
+.mm-field { display: flex; flex-direction: column; gap: var(--space-4); color: var(--text-dim); font-size: var(--fs-12); }
+.mm-field textarea, .mm-field select { padding: var(--space-6) var(--space-8); border: 1px solid var(--border); border-radius: var(--radius-6); background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-13); }
+.mm-field textarea { resize: vertical; line-height: 1.6; }
+.mm-row { display: flex; gap: var(--space-8); }
+.mm-hint { margin: 0; color: var(--text-faint); font-size: var(--fs-12); line-height: 1.6; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .mm-dialog { animation: mm-in var(--dur-200) var(--ease-out); }
+}
+@keyframes mm-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }

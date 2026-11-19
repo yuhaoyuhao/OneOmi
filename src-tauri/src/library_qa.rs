@@ -322,13 +322,13 @@ fn validate_chat_task(task: &DocChatTask) -> Result<(), String> {
 
 /// 发给模型的一份材料：`id` 是回答里返回的证据 id，`text` 用来核对引文，
 /// `view` 是提示里展示给模型的样子（不含本机完整路径）。
-struct Material {
-    id: String,
-    text: String,
-    view: serde_json::Value,
+pub(crate) struct Material {
+    pub(crate) id: String,
+    pub(crate) text: String,
+    pub(crate) view: serde_json::Value,
 }
 
-fn evidence_materials(evidence: &[Evidence]) -> Vec<Material> {
+pub(crate) fn evidence_materials(evidence: &[Evidence]) -> Vec<Material> {
     evidence
         .iter()
         .map(|item| Material {
@@ -422,7 +422,7 @@ fn ask_materials(
 }
 
 /// 证据在提示里用短编号 E1…En，避免模型抄错长 id。
-fn short_id(index: usize) -> String {
+pub(crate) fn short_id(index: usize) -> String {
     format!("E{}", index + 1)
 }
 
@@ -471,7 +471,7 @@ Output only the JSON object required by the supplied schema. Follow these rules:
     )
 }
 
-fn validate_text(label: &str, value: &str) -> Result<(), String> {
+pub(crate) fn validate_text(label: &str, value: &str) -> Result<(), String> {
     if value.chars().count() > MAX_TEXT_CHARS {
         return Err(format!("模型返回的{label}过长"));
     }
@@ -483,6 +483,18 @@ fn validate_text(label: &str, value: &str) -> Result<(), String> {
 
 fn usable_quote(quote: &str) -> bool {
     quote.chars().count() >= MIN_QUOTE_CHARS && quote.chars().any(|character| character.is_alphanumeric())
+}
+
+/// 把模型给的「E2 + 引文」换成材料 id 与引文。编号不存在、引文太短或不是材料原文的子串时返回 None。
+pub(crate) fn resolve_citation(evidence: &str, quote: &str, materials: &[Material]) -> Option<AnswerCitation> {
+    let quote = quote.trim();
+    let item = evidence
+        .trim()
+        .strip_prefix(['E', 'e'])
+        .and_then(|number| number.parse::<usize>().ok())
+        .and_then(|number| number.checked_sub(1))
+        .and_then(|index| materials.get(index))?;
+    (usable_quote(quote) && item.text.contains(quote)).then(|| AnswerCitation { evidence_id: item.id.clone(), quote: quote.to_owned() })
 }
 
 fn validate_answer(
@@ -502,22 +514,13 @@ fn validate_answer(
         }
         let mut citations: Vec<AnswerCitation> = Vec::new();
         for citation in sentence.citations.into_iter().take(MAX_CITATIONS_PER_SENTENCE) {
-            let quote = citation.quote.trim().to_owned();
-            let target = citation
-                .evidence
-                .trim()
-                .strip_prefix(['E', 'e'])
-                .and_then(|number| number.parse::<usize>().ok())
-                .and_then(|number| number.checked_sub(1))
-                .and_then(|index| evidence.get(index));
-            match target {
-                Some(item) if usable_quote(&quote) && item.text.contains(&quote) => {
-                    let next = AnswerCitation { evidence_id: item.id.clone(), quote };
+            match resolve_citation(&citation.evidence, &citation.quote, evidence) {
+                Some(next) => {
                     if !citations.contains(&next) {
                         citations.push(next);
                     }
                 }
-                _ => rejected += 1,
+                None => rejected += 1,
             }
         }
         sentences.push(AnswerSentence { text, citations });

@@ -180,6 +180,9 @@
 .omi-knowledge-supplement p { margin: var(--space-5) 0; }
 .omi-knowledge-citation { display: block; max-width: 100%; margin-top: var(--space-6); padding: var(--space-7) var(--space-8); border: 1px solid var(--border); border-radius: var(--radius-6); background: var(--bg-raised); color: var(--accent); font: inherit; font-size: var(--fs-10); line-height: 1.5; text-align: left; white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
 .omi-knowledge-citation:hover { border-color: var(--accent); background: var(--accent-soft); }
+.omi-knowledge-to-card { margin-top: var(--space-6); padding: var(--space-3) var(--space-8); border: 1px dashed var(--border-strong); border-radius: var(--radius-6); background: transparent; color: var(--text-dim); font-size: var(--fs-10); cursor: pointer; }
+.omi-knowledge-to-card:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.omi-knowledge-to-card:disabled { border-style: solid; cursor: default; }
 .omi-knowledge-usage { color: var(--text-faint); font-size: var(--fs-10); }
 .omi-knowledge-revision { display: block; margin-top: var(--space-14); padding-top: var(--space-13); border-top: 1px solid var(--border); }
 .omi-knowledge-revision > span { display: block; color: var(--text-dim); font-size: var(--fs-11); font-weight: 650; }

@@ -11,6 +11,8 @@ import type { DataMigrationStatus, ModelSettings, ModelSettingsView, ModelTestRe
 import type { PdfOcrResult } from "./pdfTypes";
 import type { LibraryAnswer, LibraryAskTask, LibraryQaPacket, QuestionRetrievalRequest } from "./libraryQa";
 import type { DocChatTask, DocumentQuestionRequest } from "./docChat";
+import type { StudioPacket, StudioPrepareRequest, StudioResult } from "./studio";
+import type { DocumentOutline, OutlineRequest } from "./mindmap";
 import type {
   Document,
   DocumentSummary,
@@ -263,6 +265,18 @@ export const api = {
   /** 发送确认过的片段或选区；取消沿用 cancelReadingAi。 */
   docChatAsk: (task: DocChatTask) =>
     invoke<LibraryAnswer>("doc_chat_ask", { task }),
+
+  // ── 工作室：先本机准备材料并展示范围与用量，用户确认后才发送 ──
+  /** 只在本机抽样，不联网。文档范围调用前必须先等每篇提取完成。 */
+  studioPrepare: (requestId: string, input: StudioPrepareRequest) =>
+    invoke<StudioPacket>("studio_prepare", { requestId, input }),
+  /** 只发送第一步缓存的材料；取消沿用 cancelReadingAi。 */
+  studioGenerate: (requestId: string) =>
+    invoke<StudioResult>("studio_generate", { task: { requestId } }),
+
+  /** 文档导图：章节骨架与每条摘录所在的章节。只读本机索引；调用前必须先等这篇文档提取完成。 */
+  knowledgeOutline: (input: OutlineRequest) =>
+    invoke<DocumentOutline>("knowledge_outline", { input }),
 };
 
 type TagsMutation = (latest: TagsState) => TagsState | Promise<TagsState>;

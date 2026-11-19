@@ -8,8 +8,14 @@
 
 use crate::{embedding, paths, reading_ai};
 
+mod outline;
 mod question;
+mod studio;
+pub use outline::{DocumentOutline, OutlineSection};
+pub(crate) use outline::{document_outline, OUTLINE_MAX_SOURCES};
 pub use question::{DocumentQuestionRequest, QuestionRetrievalPacket, QuestionRetrievalRequest};
+pub use studio::{StudioCoverage, StudioSample};
+pub(crate) use studio::{sample_documents, sample_libraries, STUDIO_TOKEN_BUDGET};
 pub(crate) use question::{
     retrieve_for_document_question, retrieve_for_question, validate_document_question_request,
     validate_question_request, QUESTION_MAX_EVIDENCE,
@@ -1439,6 +1445,85 @@ mod tests {
         assert!(validate_document_question_request(&validation).is_err());
         let too_many = DocumentQuestionRequest { question: "问".into(), path: "/tmp/a.md".into(), max_evidence: QUESTION_MAX_EVIDENCE + 1 };
         assert!(validate_document_question_request(&too_many).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn studio_sample_covers_every_document_with_heading_labels() {
+        let root = temp_root("studio-sample");
+        let first_text = "潮汐灯塔在夜间用闪光周期区分航道。";
+        let second_text = "守塔人每周三检查一次透镜。";
+        write_file(&root.join("a.md"), first_text);
+        write_file(&root.join("b.md"), second_text);
+        write_file(&root.join("pending.md"), "还没有提取。");
+        let mut db = KnowledgeDb::open_in_memory().unwrap();
+        let library = db.add_library(root.to_str().unwrap(), "库", Vec::new()).unwrap();
+        for document in db.documents(Some(&library.id)).unwrap() {
+            if document.path.ends_with("a.md") {
+                upsert_one(&mut db, &document, first_text, "chapter-a");
+                db.conn
+                    .execute(
+                        "UPDATE sections SET heading = ?1, heading_path_json = ?2 WHERE document_id = ?3 AND id = ?4",
+                        params!["航标", json_string(&vec!["航标"]).unwrap(), document.id, "chapter-a"],
+                    )
+                    .unwrap();
+            } else if document.path.ends_with("b.md") {
+                upsert_one(&mut db, &document, second_text, "chapter-b");
+            }
+        }
+        let mut documents = db.selected_documents(&[library.id.clone()]).unwrap();
+        documents.sort_by(|a, b| a.path.cmp(&b.path));
+        let sample = db.studio_sample(&documents, 40, 12_000).unwrap();
+        assert_eq!(sample.evidence.len(), 2);
+        assert_eq!(sample.evidence[0].file_name, "a.md");
+        assert_eq!(sample.evidence[0].section.as_deref(), Some("航标"), "章节写标题，不写内部 id");
+        assert_eq!(sample.coverage.len(), 2);
+        assert!(sample.coverage.iter().all(|item| item.sampled_chunks == item.chunks));
+        assert!(sample.gaps.iter().any(|gap| matches!(gap, RetrievalGap::NoIndex { detail, .. } if detail.contains("1 篇"))), "{:?}", sample.gaps);
+        assert!(sample.estimated_tokens > 0 && sample.total_tokens > 0);
+        let tight = db.studio_sample(&documents, 1, 12_000).unwrap();
+        assert_eq!(tight.evidence.len(), 1);
+        assert!(tight.gaps.iter().any(|gap| matches!(gap, RetrievalGap::Budget { .. })));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn document_outline_lists_sections_and_places_excerpts() {
+        let root = temp_root("document-outline");
+        let text = "潮汐灯塔在夜间用闪光周期区分航道。";
+        let path = root.join("a.md");
+        write_file(&path, text);
+        let mut db = KnowledgeDb::open_in_memory().unwrap();
+        let library = db.add_library(root.to_str().unwrap(), "库", Vec::new()).unwrap();
+        let summary = db.documents(Some(&library.id)).unwrap().pop().unwrap();
+        upsert_one(&mut db, &summary, text, "chapter-a");
+        db.conn
+            .execute(
+                "UPDATE sections SET heading = ?1, heading_path_json = ?2 WHERE document_id = ?3 AND id = ?4",
+                params!["航标", json_string(&vec!["第一部分", "航标"]).unwrap(), summary.id, "chapter-a"],
+            )
+            .unwrap();
+        let document = db.current_document_for_path(path.to_str().unwrap()).unwrap().unwrap();
+        let quote = "闪光周期";
+        let start = utf16_len("潮汐灯塔在夜间用");
+        let source = |quote: &str, start: usize| ReadingSourceWire {
+            path: document.path.clone(),
+            quote: quote.into(),
+            start,
+            end: start + utf16_len(quote),
+            prefix: String::new(),
+            suffix: String::new(),
+            heading: String::new(),
+            annotation_id: Some("note-1".into()),
+            pdf: None,
+        };
+        let outline = db.document_outline(&document, &[source(quote, start), source("原文里没有", 0)]).unwrap();
+        assert_eq!(outline.file_name, "a.md");
+        assert_eq!(outline.document_hash, document.hash);
+        assert_eq!(outline.sections.len(), 1);
+        assert_eq!(outline.sections[0].heading, "航标");
+        assert_eq!(outline.sections[0].heading_path, vec!["第一部分".to_string(), "航标".to_string()]);
+        assert_eq!(outline.placements, vec![Some("chapter-a".to_string()), None]);
         fs::remove_dir_all(root).unwrap();
     }
 

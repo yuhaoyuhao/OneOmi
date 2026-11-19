@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["oneSentence", "paragraph", "chapters", "limitations"],
+  "properties": {
+    "oneSentence": { "$ref": "#/$defs/sentence" },
+    "paragraph": { "type": "array", "maxItems": 12, "items": { "$ref": "#/$defs/sentence" } },
+    "chapters": {
+      "type": "array",
+      "maxItems": 30,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "sentences"],
+        "properties": {
+          "title": { "type": "string", "maxLength": 200 },
+          "sentences": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/sentence" } }
+        }
+      }
+    },
+    "limitations": { "type": "array", "maxItems": 10, "items": { "type": "string", "maxLength": 1000 } }
+  },
+  "$defs": {
+    "sentence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "citations"],
+      "properties": {
+        "text": { "type": "string", "maxLength": 2000 },
+        "citations": { "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/citation" } }
+      }
+    },
+    "citation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["evidence", "quote"],
+      "properties": {
+        "evidence": { "type": "string", "maxLength": 16 },
+        "quote": { "type": "string", "maxLength": 1000 }
+      }
+    }
+  }
+}

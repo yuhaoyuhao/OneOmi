@@ -1,0 +1,84 @@
+/* 今日复习（2.0 B4、B5）：居中的单卡视图，正文用阅读字体。 */
+.omi-review-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-backdrop);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-28);
+  background: color-mix(in srgb, var(--bg-sunken) 62%, transparent);
+  backdrop-filter: blur(13px) saturate(.88);
+}
+
+.omi-review {
+  display: flex;
+  flex-direction: column;
+  width: min(680px, 100%);
+  max-height: min(720px, 100%);
+  min-height: 360px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-16);
+  box-shadow: var(--shadow-dialog);
+  overflow: hidden;
+}
+
+.omi-review-head { display: flex; align-items: center; gap: var(--space-10); padding: var(--space-14) var(--space-18); border-bottom: 1px solid var(--border); }
+.omi-review-head strong { font-size: var(--fs-14); }
+.omi-review-progress { color: var(--text-dim); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+.omi-review-close { margin-left: auto; width: 28px; height: 28px; border: 0; border-radius: var(--radius-6); background: transparent; color: var(--text-dim); font-size: var(--fs-18); cursor: pointer; }
+.omi-review-close:hover { background: var(--bg-hover); color: var(--text); }
+
+.omi-review-error { margin: var(--space-10) var(--space-18) 0; padding: var(--space-8) var(--space-10); border-radius: var(--radius-6); background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); font-size: var(--fs-12); }
+
+.omi-review-card { flex: 1; min-height: 0; overflow: auto; padding: var(--space-22) var(--space-28) var(--space-16); }
+.omi-review-meta { display: flex; flex-wrap: wrap; gap: var(--space-8); margin: 0 0 var(--space-16); color: var(--text-dim); font-size: var(--fs-12); }
+.omi-review-meta span + span::before { content: "·"; margin-right: var(--space-8); color: var(--text-faint); }
+.omi-review-new { color: var(--accent); }
+.omi-review-cue { margin: 0 0 var(--space-14); padding: var(--space-10) var(--space-12); border-radius: var(--radius-8); background: var(--bg-sunken); font-size: var(--fs-13); line-height: 1.7; white-space: pre-wrap; }
+.omi-review-cue small, .omi-review-back small { display: block; margin-bottom: var(--space-4); color: var(--text-dim); font-size: var(--fs-11); }
+.omi-review-context, .omi-review-front { margin: 0; font-family: var(--reading-font, Georgia, "Songti SC", serif); font-size: var(--fs-17); line-height: 1.8; }
+.omi-review-front { font-weight: 600; white-space: pre-wrap; }
+.omi-review-mask {
+  display: inline;
+  margin: 0 2px;
+  padding: 2px var(--space-10);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-6);
+  background: var(--bg-sunken);
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--fs-13);
+  cursor: pointer;
+}
+.omi-review-mask:hover { border-color: var(--accent); color: var(--accent); }
+.omi-review-mask.is-block { display: block; width: 100%; margin: var(--space-18) 0 0; padding: var(--space-18); }
+.omi-review-answer { padding: 1px 2px; border-radius: 3px; background: var(--highlight); color: inherit; }
+.omi-review-back { margin-top: var(--space-18); padding-top: var(--space-14); border-top: 1px dashed var(--border); }
+.omi-review-back p { margin: 0; font-size: var(--fs-15); line-height: 1.75; white-space: pre-wrap; }
+.omi-review-back blockquote { margin: var(--space-10) 0 0; padding-left: var(--space-10); border-left: 3px solid var(--border-strong); color: var(--text-dim); font-size: var(--fs-13); line-height: 1.7; }
+.omi-review-source { margin-top: var(--space-16); padding: 0; border: 0; background: transparent; color: var(--accent); font-size: var(--fs-12); cursor: pointer; }
+
+.omi-review-actions { display: flex; gap: var(--space-8); padding: var(--space-14) var(--space-18); border-top: 1px solid var(--border); background: var(--bg-raised); }
+.omi-review-primary { flex: 1; padding: var(--space-10) var(--space-14); border: 0; border-radius: var(--radius-8); background: var(--accent); color: var(--on-accent); font-size: var(--fs-14); font-weight: 600; cursor: pointer; }
+.omi-review-primary kbd, .omi-review-rate kbd { font-family: var(--sans); font-size: var(--fs-11); opacity: .75; }
+.omi-review-rate { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: var(--space-8) var(--space-10); border: 1px solid var(--border); border-radius: var(--radius-8); background: var(--bg); color: var(--text); cursor: pointer; }
+.omi-review-rate strong { font-size: var(--fs-14); }
+.omi-review-rate small { color: var(--text-dim); font-size: var(--fs-11); }
+.omi-review-rate:hover { border-color: var(--accent); }
+.omi-review-rate.is-again strong { color: var(--danger); }
+.omi-review-rate.is-good strong { color: var(--success); }
+.omi-review-rate:disabled { opacity: .6; cursor: progress; }
+
+.omi-review-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-10); padding: var(--space-28); text-align: center; }
+.omi-review-empty strong { font-size: var(--fs-16); }
+.omi-review-empty p { max-width: 460px; margin: 0; color: var(--text-dim); font-size: var(--fs-13); line-height: 1.7; }
+.omi-review-empty .omi-review-primary { flex: 0 0 auto; min-width: 140px; margin-top: var(--space-10); }
+.omi-review-note { font-size: var(--fs-12) !important; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .omi-review { animation: omi-review-in var(--dur-200) var(--ease-out); }
+}
+@keyframes omi-review-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }

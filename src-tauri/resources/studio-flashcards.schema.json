@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["cards", "limitations"],
+  "properties": {
+    "cards": {
+      "type": "array",
+      "maxItems": 30,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["front", "back", "citations"],
+        "properties": {
+          "front": { "type": "string", "maxLength": 1000 },
+          "back": { "type": "string", "maxLength": 2000 },
+          "citations": { "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/citation" } }
+        }
+      }
+    },
+    "limitations": { "type": "array", "maxItems": 10, "items": { "type": "string", "maxLength": 1000 } }
+  },
+  "$defs": {
+    "citation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["evidence", "quote"],
+      "properties": {
+        "evidence": { "type": "string", "maxLength": 16 },
+        "quote": { "type": "string", "maxLength": 1000 }
+      }
+    }
+  }
+}

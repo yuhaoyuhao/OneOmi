@@ -3,6 +3,7 @@ import type { CSSProperties, FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import createDOMPurify from "dompurify";
 import type { ReaderSettingsApi } from "../lib/readerSettings";
+import { EpubAnnotationLayer } from "./EpubAnnotationLayer";
 
 type EpubChapter = { id: string; title: string; href: string };
 type EpubTocNode = { title: string; href: string; children: EpubTocNode[] };
@@ -33,6 +34,12 @@ export interface EpubViewerProps {
   fontStack?: string;
   /** 跟随应用主题，避免暗色界面里出现一块纯白书页。 */
   theme?: "system" | "light" | "dark";
+  /** 2.0 B8：打开后定位到这条标注（必要时先切到它所在的章节）。 */
+  focusAnnotationId?: string;
+  /** 每次定位请求一个新对象，同一条标注可以重复定位。 */
+  focusToken?: object;
+  onAnnotationDraftChange?: (dirty: boolean) => void;
+  onAnnotationSavingChange?: (saving: boolean) => void;
 }
 
 const POSITION_PREFIX = "oneomi:epub-position:";
@@ -235,7 +242,10 @@ function TocBranch({
   );
 }
 
-export function EpubViewer({ path, page, onPageCount, onPageChange, reader, fontStack, theme = "system" }: EpubViewerProps) {
+export function EpubViewer({
+  path, page, onPageCount, onPageChange, reader, fontStack, theme = "system",
+  focusAnnotationId, focusToken, onAnnotationDraftChange, onAnnotationSavingChange,
+}: EpubViewerProps) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const generationRef = useRef(0);
   const chapterRequestRef = useRef(0);
@@ -274,11 +284,18 @@ export function EpubViewer({ path, page, onPageCount, onPageChange, reader, font
   const [searchIndex, setSearchIndex] = useState(0);
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
+  /** 已经收到初始化消息的 iframe 的 token；标注层据此判断能不能发高亮。 */
+  const [readyToken, setReadyToken] = useState<string | null>(null);
 
   const currentChapter = meta?.chapters[currentPage - 1] ?? null;
   const frameToken = useMemo(() => crypto.randomUUID(), [chapter]);
   const safeHtml = useMemo(() => (chapter ? sanitizeChapterHtml(chapter.html) : ""), [chapter]);
   const tocFlat = useMemo(() => flattenToc(meta?.toc ?? []), [meta?.toc]);
+  const chapterLabel = useMemo(() => {
+    if (!currentChapter) return "";
+    const node = tocFlat.find((item) => item.href && pathPart(item.href) === pathPart(currentChapter.href) && item.title.trim());
+    return node ? node.title.trim().slice(0, 200) : `第 ${currentPage} 章`;
+  }, [currentChapter, currentPage, tocFlat]);
 
   const activeFontFamily = reader ? (fontStack ?? DEFAULT_FONT) : fontFamily;
   const activeFontSize = reader ? reader.settings.mdFontSize : fontSize;
@@ -417,6 +434,7 @@ export function EpubViewer({ path, page, onPageCount, onPageChange, reader, font
       find,
     }, "*");
     if (find) pendingFindRef.current = null;
+    setReadyToken(frameToken);
   }, [activeFontFamily, activeFontSize, activeLineHeight, activeWidth, currentChapter, frameToken, palette, path]);
 
   useEffect(() => {
@@ -640,6 +658,21 @@ export function EpubViewer({ path, page, onPageCount, onPageChange, reader, font
             <strong style={{ color: "var(--text)" }}>{currentChapter.title || `第 ${currentPage} 章`}</strong>
             {chapter?.skipped ? <span className="hint"> · {chapter.skipped} 个资源未能内联</span> : null}
             {(chapter?.warnings ?? meta.warnings ?? []).map((warning, index) => <p key={index} role="status" style={{ margin: "5px 0 0" }}>{warning}</p>)}
+            <EpubAnnotationLayer
+              path={path}
+              chapterHref={currentChapter.href}
+              chapterLabel={chapterLabel}
+              spineIndex={currentPage - 1}
+              spineId={currentChapter.id}
+              frameRef={frameRef}
+              frameToken={frameToken}
+              frameReady={Boolean(chapter) && !chapterLoading && readyToken === frameToken}
+              focusAnnotationId={focusAnnotationId}
+              focusToken={focusToken}
+              onRequestChapter={chooseHref}
+              onDraftChange={onAnnotationDraftChange}
+              onSavingChange={onAnnotationSavingChange}
+            />
           </div>
           <div style={{ flex: 1, minHeight: 0, padding: "10px 12px 18px", overflow: "hidden", background: "var(--bg)" }}>
             {chapterLoading && <div className="center-msg"><span className="spin" />正在读取章节…</div>}

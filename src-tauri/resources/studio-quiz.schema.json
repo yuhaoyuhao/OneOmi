@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["questions", "limitations"],
+  "properties": {
+    "questions": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "question", "options", "answerIndex", "answer", "explanation", "citations"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["choice", "short"] },
+          "question": { "type": "string", "maxLength": 1000 },
+          "options": { "type": "array", "maxItems": 6, "items": { "type": "string", "maxLength": 500 } },
+          "answerIndex": { "type": "integer" },
+          "answer": { "type": "string", "maxLength": 1000 },
+          "explanation": { "type": "string", "maxLength": 2000 },
+          "citations": { "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/citation" } }
+        }
+      }
+    },
+    "limitations": { "type": "array", "maxItems": 10, "items": { "type": "string", "maxLength": 1000 } }
+  },
+  "$defs": {
+    "citation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["evidence", "quote"],
+      "properties": {
+        "evidence": { "type": "string", "maxLength": 16 },
+        "quote": { "type": "string", "maxLength": 1000 }
+      }
+    }
+  }
+}

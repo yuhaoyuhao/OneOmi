@@ -113,7 +113,12 @@ let invoke = async (command, args) => {
 
 const purifier = nativeRequire("dompurify");
 function compileViewer() {
-  return loadTs("src/viewers/EpubViewer.tsx", { "@tauri-apps/api/core": { invoke: (...args) => invoke(...args) }, dompurify: purifier });
+  // 标注层（2.0 B8）另有 epub-annotations-test 覆盖；这里只测阅读器本身。
+  return loadTs("src/viewers/EpubViewer.tsx", {
+    "@tauri-apps/api/core": { invoke: (...args) => invoke(...args) },
+    dompurify: purifier,
+    "./EpubAnnotationLayer": { EpubAnnotationLayer: () => null },
+  });
 }
 
 const viewerModule = compileViewer();

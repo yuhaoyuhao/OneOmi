@@ -224,6 +224,30 @@
 .omi-thought-batchbar-spacer { flex: 1; }
 .omi-thought-item-topline input[type="checkbox"] { flex: 0 0 auto; }
 
+/* ── 2.0 B1、B11：更多筛选、标签、导出格式 ── */
+.omi-thought-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-10); padding: 0 var(--space-30) var(--space-12); color: var(--text-faint); font-size: var(--fs-11); }
+.omi-thought-filters label { display: flex; align-items: center; gap: var(--space-6); }
+.omi-thought-filters select { max-width: 170px; padding: var(--space-5) var(--space-22) var(--space-5) var(--space-8); color: var(--text-dim); background: var(--bg-sunken); border: 1px solid var(--border); border-radius: var(--radius); outline: none; font-size: var(--fs-11); }
+.omi-thought-filters select:focus { border-color: var(--accent); }
+.omi-thought-filters button { padding: var(--space-4) var(--space-8); border: 0; border-radius: var(--radius-6); background: transparent; color: var(--accent); font-size: var(--fs-11); cursor: pointer; }
+.omi-thought-filters button:hover { background: var(--accent-soft); }
+.omi-thought-export-more { position: relative; }
+.omi-thought-export-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: var(--z-menu); display: flex; flex-direction: column; width: 290px; padding: var(--space-5); border: 1px solid var(--border-strong); border-radius: var(--radius-10); background: var(--bg-raised); box-shadow: var(--shadow-popover); }
+.omi-thought-export-menu button { display: flex; flex-direction: column; gap: 2px; padding: var(--space-8) var(--space-10); border: 0; border-radius: var(--radius-6); background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+.omi-thought-export-menu button:hover { background: var(--bg-hover); }
+.omi-thought-export-menu strong { font-size: var(--fs-12); font-weight: 600; }
+.omi-thought-export-menu small { color: var(--text-faint); font-size: var(--fs-10-5); line-height: 1.5; }
+.omi-thought-tags { display: flex; flex-wrap: wrap; gap: var(--space-4); margin: var(--space-6) 0 0; }
+.omi-thought-tags button { padding: 1px var(--space-6); border: 0; border-radius: var(--radius-round); background: var(--bg-sunken); color: var(--text-dim); font-size: var(--fs-10-5); cursor: pointer; }
+.omi-thought-tags button:hover { background: var(--accent-soft); color: var(--accent); }
+.omi-thought-tag-editor { display: flex; gap: var(--space-5); margin-top: var(--space-6); }
+.omi-thought-tag-editor input, .omi-thought-batch-tags { flex: 1; min-width: 0; padding: var(--space-4) var(--space-8); border: 1px solid var(--border); border-radius: var(--radius-6); background: var(--bg); color: var(--text); font-size: var(--fs-11); outline: none; }
+.omi-thought-tag-editor input:focus, .omi-thought-batch-tags:focus { border-color: var(--accent); }
+.omi-thought-batch-tags { flex: 0 1 180px; height: 25px; }
+.omi-thought-tag-editor button { padding: var(--space-4) var(--space-8); border: 0; border-radius: var(--radius-6); background: transparent; color: var(--text-dim); font-size: var(--fs-11); cursor: pointer; }
+.omi-thought-tag-editor button.primary { background: var(--accent); color: var(--on-accent); }
+.omi-thought-tag-editor button:disabled { opacity: .45; cursor: default; }
+
 @media (prefers-reduced-motion: reduce) {
   .omi-thought-dialog { animation: none; }
 }

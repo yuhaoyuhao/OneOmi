@@ -24,23 +24,45 @@ export function Icon({ name, size = 18 }: { name: "sidebar" | "plus" | "settings
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
 
-export function Home({ recent, onOpen, onResume, onPick, onFolder, onNew, children }: {
-  recent: string[]; onOpen: (path: string) => void; onResume?: (path: string) => void; onPick: () => void; onFolder: () => void; onNew: () => void; children?: ReactNode;
+/** 首页标题旁的日期，例如「11月18日 星期三」。 */
+export function homeDateLabel(now: Date): string {
+  return now.toLocaleDateString("zh-CN", { month: "long", day: "numeric", weekday: "long" });
+}
+
+/**
+ * 首页（2.0 F1）。读过文件以后是资料库首页：今日复习、知识库、继续阅读、最近标注、最近产物；
+ * 第一次打开时仍是欢迎页，看板放在入口按钮下面。
+ */
+export function Home({ recent, onOpen, onResume, onPick, onFolder, onNew, dashboard, children }: {
+  recent: string[]; onOpen: (path: string) => void; onResume?: (path: string) => void; onPick: () => void; onFolder: () => void; onNew: () => void; dashboard?: ReactNode; children?: ReactNode;
 }) {
+  const returning = recent.length > 0;
+  const actions = <div className={`welcome-actions${returning ? " is-row" : ""}`}>
+    <button onClick={onPick}><Icon name="file" size={returning ? 18 : 23} /><span>打开文件<small>文档、图片、代码与更多格式</small></span><kbd>{shortcutLabel("⌘ O")}</kbd></button>
+    <button onClick={onNew}><Icon name="plus" size={returning ? 18 : 23} /><span>写点什么<small>新建 Markdown，记录一个想法</small></span><kbd>{shortcutLabel("⌘ N")}</kbd></button>
+    <button onClick={onFolder}><Icon name="folder" size={returning ? 18 : 23} /><span>打开文件夹<small>把本地资料整理到工作台</small></span><Icon name="arrow" size={14} /></button>
+  </div>;
+  const continueReading = returning ? <div className="welcome-recent"><h2>继续阅读</h2>{recent.slice(0, 5).map(path => <button key={path} onClick={() => (onResume ?? onOpen)(path)} title={path}>
+    <span className="file-type">{extIcon(path.split(".").pop() ?? "")}</span><span>{basename(path) || path}<small>{dirname(path) === "." ? "" : dirname(path)}</small></span><Icon name="arrow" size={14} />
+  </button>)}</div> : <div className="welcome-empty"><strong>从第一份资料开始</strong><span>打开文件后，最近阅读和进度会出现在这里。也可以把文件直接拖进窗口。</span></div>;
+  if (returning) {
+    return <div className="welcome-scroll">{children}<section className="welcome is-home">
+      <header className="home-head"><h1>One<span>Omi</span></h1><p>{homeDateLabel(new Date())}</p></header>
+      {dashboard}
+      {continueReading}
+      {actions}
+      <footer>本地文件 · 离线阅读 · 按需连接 AI</footer>
+    </section></div>;
+  }
   return <div className="welcome-scroll">{children}<section className="welcome">
     <div className="welcome-kicker">OPEN ANYTHING · MAKE IT YOURS</div>
     <h1>Welcome to <span>OneOmi</span></h1>
     <p className="welcome-subtitle">你的文件，你的想法。都在这里。</p>
     <div className="welcome-rule" />
-    <div className="welcome-actions">
-      <button onClick={onPick}><Icon name="file" size={23} /><span>打开文件<small>文档、图片、代码与更多格式</small></span><kbd>{shortcutLabel("⌘ O")}</kbd></button>
-      <button onClick={onNew}><Icon name="plus" size={23} /><span>写点什么<small>新建 Markdown，记录一个想法</small></span><kbd>{shortcutLabel("⌘ N")}</kbd></button>
-      <button onClick={onFolder}><Icon name="folder" size={23} /><span>打开文件夹<small>把本地资料整理到工作台</small></span><Icon name="arrow" size={14} /></button>
-    </div>
+    {actions}
     <p className="drop-hint">也可以将文件或文件夹直接拖到窗口中</p>
-    {recent.length > 0 ? <div className="welcome-recent"><h2>继续阅读</h2>{recent.slice(0, 5).map(path => <button key={path} onClick={() => (onResume ?? onOpen)(path)} title={path}>
-      <span className="file-type">{extIcon(path.split(".").pop() ?? "")}</span><span>{basename(path) || path}<small>{dirname(path) === "." ? "" : dirname(path)}</small></span><Icon name="arrow" size={14} />
-    </button>)}</div> : <div className="welcome-empty"><strong>从第一份资料开始</strong><span>打开文件后，最近阅读和进度会出现在这里。也可以把文件直接拖进窗口。</span></div>}
+    {continueReading}
+    {dashboard}
     <footer>本地文件 · 离线阅读 · 按需连接 AI</footer>
   </section></div>;
 }
