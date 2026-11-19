@@ -4,6 +4,8 @@
 //    agent 只在副本里工作。任务结束后 App 对比副本与原目录，用户逐个文件
 //    或逐块接受，接受的改动才写回原位置。这条约定与 App 侧
 //    src-tauri/src/agent_task.rs 成对实现，改了这里必须同时改那边。
+//    目录名、版本号、目录上限、跳过名单、控制动作、任务 id 与控制文件名的规则
+//    写在 src-tauri/resources/agent-contract.json，两边的测试都读它。
 //
 //   ONEOMI_HOME/agent-tasks/<任务 id>/
 //     task.json          任务状态。只有 watch 写
@@ -11,7 +13,7 @@
 //     progress.json      步骤、当前动作、计划、已改文件。只有 watch 写
 //     work/<n>-<目录名>/  授权目录的副本
 //     scratch/           没有可写目录时 agent 的输出目录
-//     control-<uuid>.json  App 写的暂停、继续、取消请求。watch 读完即删
+//     control-<ms>-<pid>-<n>.json  App 写的暂停、继续、取消请求。watch 读完即删
 //     review.json        App 写的审阅结果
 //     closed.json        任务已结束审阅。App 写；没有改动时 watch 也写
 
@@ -38,8 +40,9 @@ const MAX_DETAIL = 400;
 /** 结束审阅超过这么久的任务在 watch 启动时删除。 */
 export const KEEP_CLOSED_MS = 30 * 24 * 60 * 60 * 1000;
 /** 版本库与依赖目录不复制，也不参与审阅。 */
-const SKIP_NAMES = new Set([".git", ".hg", ".svn", "node_modules", ".DS_Store"]);
-export const TASK_ID_RE = /^t-[a-z0-9]+-[a-f0-9]{8}$/;
+export const SKIP_NAMES = new Set([".git", ".hg", ".svn", "node_modules", ".DS_Store"]);
+/** `t-<base36 时间，最多 16 位>-<8 位十六进制>`，与应用的 check_task_id 一致。 */
+export const TASK_ID_RE = /^t-[a-z0-9]{1,16}-[a-f0-9]{8}$/;
 
 export const isSkippedName = (name) => SKIP_NAMES.has(name);
 
@@ -463,13 +466,15 @@ export function recordAgentLine(agent, line, progress) {
 
 // ── 控制 ──
 
-const CONTROL_ACTIONS = new Set(["pause", "resume", "cancel"]);
+export const CONTROL_ACTIONS = new Set(["pause", "resume", "cancel"]);
+/** App 写的控制请求文件名。 */
+export const CONTROL_FILE_RE = /^control-[A-Za-z0-9-]{1,64}\.json$/;
 
 /** 取走 App 写的控制请求，按写入时间排序。 */
 export function takeControls(id) {
   const dir = taskDir(id);
   let names = [];
-  try { names = readdirSync(dir).filter((name) => /^control-[A-Za-z0-9-]{1,64}\.json$/.test(name)); } catch { return []; }
+  try { names = readdirSync(dir).filter((name) => CONTROL_FILE_RE.test(name)); } catch { return []; }
   const actions = [];
   for (const name of names) {
     const file = join(dir, name);

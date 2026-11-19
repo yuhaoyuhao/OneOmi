@@ -1,4 +1,3 @@
-import { confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
 import { sanitizeMarkdownHtml } from "../lib/markdownSanitize";
 import { enhanceMarkdown, followFootnoteLink } from "../lib/markdownEnhance";
 import { bilingualSurfaceChanged, registerBilingualSurface } from "../lib/bilingual";
@@ -6,18 +5,17 @@ import { bilingualDom } from "../lib/bilingualDom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   createAnnotation,
-  deleteAnnotation,
   readAnnotations,
   subscribeAnnotations,
-  updateAnnotation,
   type Annotation,
 } from "../lib/annotations";
 import "./annotation.css";
 import { api } from "../lib/api";
 import type { ReadingAiLaunch, ReadingSource } from "../lib/readingAiTypes";
 import { useReadingPresets, type ReadingPreset } from "../lib/readingPresets";
-import { annotationStyleClass, type AnchorRect, type HighlightColor } from "../lib/selectionToolbar";
-import { HighlightColorPicker, SelectionToolbar } from "./SelectionToolbar";
+import { annotationStyleClass, type AnchorRect } from "../lib/selectionToolbar";
+import { SelectionToolbar } from "./SelectionToolbar";
+import { AnnotationComposer, errorText, useAnnotationEditor } from "./AnnotationEditor";
 import { LookupPopover } from "./LookupPopover";
 import { lookupContext, type LookupRequest } from "../lib/vocabulary";
 import { scrollMotion } from "../lib/motion";
@@ -59,8 +57,6 @@ type DraftSelection = {
   range?: Range;
 };
 
-type NewMode = "underline" | "note" | "card";
-
 /** 选区在视口里的位置；选区已从文档移除时返回 null。 */
 function rangeAnchor(range: Range | undefined): AnchorRect | null {
   if (!range) return null;
@@ -68,8 +64,8 @@ function rangeAnchor(range: Range | undefined): AnchorRect | null {
   if (!rect || (rect.width === 0 && rect.height === 0)) return null;
   return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
 }
-type ExistingPanel = {
-  id: string;
+/** 已有标注编辑框的位置。 */
+type ExistingPlace = {
   left: number;
   top: number;
   anchorLeft: number;
@@ -309,10 +305,6 @@ function overlappingAnnotation(
   return { same, partial };
 }
 
-function errorText(error: unknown): string {
-  return String((error as { message?: string })?.message ?? error);
-}
-
 export function AnnotatedMarkdown({
   path,
   html,
@@ -329,19 +321,13 @@ export function AnnotatedMarkdown({
 }: AnnotatedMarkdownProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
-  const [selection, setSelection] = useState<DraftSelection | null>(null);
   /** 2.0 D4：划词翻译弹层。 */
   const [lookup, setLookup] = useState<LookupRequest | null>(null);
   const { presets } = useReadingPresets();
   const pinnedPresets = useMemo(() => presets.filter((preset) => preset.pinned), [presets]);
-  const [newMode, setNewMode] = useState<NewMode | null>(null);
-  const [existing, setExisting] = useState<ExistingPanel | null>(null);
-  const [noteDraft, setNoteDraft] = useState("");
   const [loading, setLoading] = useState(true);
   const [actionError, setActionError] = useState<string | null>(null);
   const [focusNotice, setFocusNotice] = useState<string | null>(null);
-  const [confirmClose, setConfirmClose] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [focusHashState, setFocusHashState] = useState<"idle" | "checking" | "valid" | "mismatch">("idle");
   const readGenerationRef = useRef(0);
@@ -351,7 +337,6 @@ export function AnnotatedMarkdown({
   savingCallbackRef.current = onSavingChange;
 
   const safeHtml = useMemo(() => sanitizeMarkdownHtml(html), [html]);
-  const activeAnnotation = existing ? annotations.find((item) => item.id === existing.id) ?? null : null;
 
   const reload = useCallback(async () => {
     const generation = ++readGenerationRef.current;
@@ -399,9 +384,33 @@ export function AnnotatedMarkdown({
     return () => { dead = true; };
   }, [focusExpectedHash, focusSource, path]);
 
-  const draftDirty = newMode !== null
-    ? noteDraft.length > 0
-    : activeAnnotation !== null && noteDraft !== activeAnnotation.note;
+  const editor = useAnnotationEditor<DraftSelection, ExistingPlace>({
+    annotations,
+    refresh: reload,
+    reportError: setActionError,
+    onCardChange: () => onCardsChanged?.(),
+    onClosed: () => document.getSelection()?.removeAllRanges(),
+    create: async ({ selection, note, color, isCard }) => {
+      const currentContent = rootRef.current?.textContent ?? "";
+      const conflict = overlappingAnnotation(selection, currentContent, annotations);
+      if (conflict.same || conflict.partial) {
+        throw new Error("选区与已有标注部分重叠，请重新选择未标注的文字。");
+      }
+      await createAnnotation({
+        path,
+        quote: selection.quote,
+        start: selection.start,
+        end: selection.end,
+        prefix: selection.prefix,
+        suffix: selection.suffix,
+        note,
+        isCard,
+        color,
+      });
+    },
+  });
+  const { selection, newMode, existing, draftDirty, saving } = editor;
+  const activeAnnotation = editor.active;
 
   useEffect(() => {
     onDraftChange?.(draftDirty);
@@ -503,167 +512,24 @@ export function AnnotatedMarkdown({
       const next = makeSelection(root);
       if (!next || saving) return;
       if (draftDirty) {
-        setConfirmClose(true);
+        editor.setConfirmClose(true);
         return;
       }
       const content = root.textContent ?? "";
       const conflict = overlappingAnnotation(next, content, annotations);
       if (conflict.same) {
-        const position = composerPosition(next);
-        setSelection(null);
-        setNewMode(null);
-        setActionError(null);
-        setNoteDraft(conflict.same.note);
-        setExisting({
-          id: conflict.same.id,
-          ...position,
+        editor.open(conflict.same, {
+          ...composerPosition(next),
           anchorLeft: next.anchorLeft,
           anchorTop: next.anchorTop,
           anchorBottom: next.anchorBottom,
         });
         return;
       }
-      setExisting(null);
-      setNewMode(null);
-      setSelection(next);
+      editor.select(next);
       setActionError(conflict.partial ? "选区与已有标注部分重叠，请重新选择未标注的文字。" : null);
     }, 0);
-  }, [annotations, draftDirty, saving]);
-
-  const closePopovers = useCallback(() => {
-    setSelection(null);
-    setNewMode(null);
-    setExisting(null);
-    setActionError(null);
-    setConfirmClose(false);
-  }, []);
-
-  const requestClose = useCallback(() => {
-    if (saving) return;
-    if (draftDirty) {
-      setConfirmClose(true);
-      return;
-    }
-    closePopovers();
-  }, [closePopovers, draftDirty, saving]);
-
-  useEffect(() => {
-    if (!selection && !existing) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        requestClose();
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [existing, requestClose, selection]);
-
-  const saveNew = useCallback(async (mode: NewMode, note: string, color: HighlightColor = "yellow") => {
-    if (!selection || saving) return;
-    setSaving(true);
-    setActionError(null);
-    try {
-      const currentContent = rootRef.current?.textContent ?? "";
-      const conflict = overlappingAnnotation(selection, currentContent, annotations);
-      if (conflict.same || conflict.partial) {
-        throw new Error("选区与已有标注部分重叠，请重新选择未标注的文字。");
-      }
-      await createAnnotation({
-        path,
-        quote: selection.quote,
-        start: selection.start,
-        end: selection.end,
-        prefix: selection.prefix,
-        suffix: selection.suffix,
-        note,
-        isCard: mode === "card",
-        color: mode === "underline" ? "underline" : mode === "card" ? "card" : color,
-      });
-      await reload();
-      if (mode === "card") onCardsChanged?.();
-      closePopovers();
-      document.getSelection()?.removeAllRanges();
-    } catch (error) {
-      // Keep the composer and its draft visible for retry after a failed write.
-      setActionError(`保存标注失败：${errorText(error)}`);
-    } finally {
-      setSaving(false);
-    }
-  }, [annotations, closePopovers, onCardsChanged, path, reload, saving, selection]);
-
-  const saveExisting = useCallback(async () => {
-    if (!activeAnnotation || saving) return;
-    setSaving(true);
-    setActionError(null);
-    try {
-      await updateAnnotation(activeAnnotation.id, { note: noteDraft });
-      await reload();
-      if (activeAnnotation.isCard) onCardsChanged?.();
-      closePopovers();
-    } catch (error) {
-      setActionError(`保存标注失败：${errorText(error)}`);
-    } finally {
-      setSaving(false);
-    }
-  }, [activeAnnotation, closePopovers, noteDraft, onCardsChanged, reload, saving]);
-
-  const convertExisting = useCallback(async () => {
-    if (!activeAnnotation || saving) return;
-    setSaving(true);
-    setActionError(null);
-    try {
-      await updateAnnotation(activeAnnotation.id, { isCard: !activeAnnotation.isCard, note: noteDraft });
-      await reload();
-      onCardsChanged?.();
-      closePopovers();
-    } catch (error) {
-      setActionError(`转换思考卡片失败：${errorText(error)}`);
-    } finally {
-      setSaving(false);
-    }
-  }, [activeAnnotation, closePopovers, noteDraft, onCardsChanged, reload, saving]);
-
-  const recolorExisting = useCallback(async (color: HighlightColor) => {
-    if (!activeAnnotation || saving) return;
-    setSaving(true);
-    setActionError(null);
-    try {
-      await updateAnnotation(activeAnnotation.id, { color });
-      await reload();
-    } catch (error) {
-      setActionError(`修改颜色失败：${errorText(error)}`);
-    } finally {
-      setSaving(false);
-    }
-  }, [activeAnnotation, reload, saving]);
-
-  const removeExisting = useCallback(async () => {
-    if (!activeAnnotation || saving) return;
-    let confirmed = false;
-    try {
-      confirmed = await confirmDialog(
-        `确定删除这条${activeAnnotation.isCard ? "思考卡片" : "标注"}吗？原文件内容不会被删除。`,
-        { title: "删除标注", kind: "warning" },
-      );
-    } catch (error) {
-      setActionError(`删除失败：${errorText(error)}`);
-      return;
-    }
-    if (!confirmed) return;
-    setSaving(true);
-    setActionError(null);
-    try {
-      await deleteAnnotation(activeAnnotation.id);
-      await reload();
-      if (activeAnnotation.isCard) onCardsChanged?.();
-      closePopovers();
-    } catch (error) {
-      setActionError(`删除标注失败：${errorText(error)}`);
-    } finally {
-      setSaving(false);
-    }
-  }, [activeAnnotation, closePopovers, onCardsChanged, reload, saving]);
+  }, [annotations, draftDirty, editor, saving]);
 
   const handleHighlightClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     const browserSelection = document.getSelection();
@@ -679,22 +545,17 @@ export function AnnotatedMarkdown({
     if (target.closest("a")) event.preventDefault();
     if (saving || existing?.id === id) return;
     if (draftDirty) {
-      setConfirmClose(true);
+      editor.setConfirmClose(true);
       return;
     }
     const rect = target.getBoundingClientRect();
-    setSelection(null);
-    setNewMode(null);
-    setActionError(null);
-    setConfirmClose(false);
-    setNoteDraft(annotation.note);
     const anchor = {
       anchorLeft: Number.isFinite(rect.left) ? rect.left : 8,
       anchorTop: Number.isFinite(rect.top) ? rect.top : 8,
       anchorBottom: Number.isFinite(rect.bottom) && rect.bottom > 0 ? rect.bottom : 28,
     };
-    setExisting({ id, ...composerPosition(anchor), ...anchor });
-  }, [annotations, draftDirty, existing, saving]);
+    editor.open(annotation, { ...composerPosition(anchor), ...anchor });
+  }, [annotations, draftDirty, editor, existing, saving]);
 
   /** 偏移所在位置的标题路径，例如「阅读目标 / 适用边界」。 */
   const headingPathAt = (start: number): string => {
@@ -725,7 +586,7 @@ export function AnnotatedMarkdown({
       source, mode, understanding: activeAnnotation?.note ?? "",
       ...(preset && mode === "ask" ? { question: preset.prompt, autoSubmit: true } : {}),
     });
-    closePopovers();
+    editor.close();
   };
 
   return (
@@ -761,10 +622,10 @@ export function AnnotatedMarkdown({
           fallback={{ left: selection.left, top: selection.top }}
           disabled={saving}
           presets={pinnedPresets}
-          onHighlight={(color) => void saveNew("note", "", color)}
-          onUnderline={() => void saveNew("underline", "")}
-          onNote={() => { setNewMode("note"); setNoteDraft(""); }}
-          onCard={() => { setNewMode("card"); setNoteDraft(""); }}
+          onHighlight={(color) => void editor.saveNew("note", "", color)}
+          onUnderline={() => void editor.saveNew("underline")}
+          onNote={() => editor.startNote("note")}
+          onCard={() => editor.startNote("card")}
           onPreset={onReadingAi ? (preset) => askReadingAi("ask", preset) : undefined}
           onAsk={onReadingAi ? () => askReadingAi("ask") : undefined}
           onTranslate={() => {
@@ -775,71 +636,20 @@ export function AnnotatedMarkdown({
               source: { path, quote: selection.quote, start: selection.start, end: selection.end, prefix: selection.prefix, suffix: selection.suffix, heading: headingPathAt(selection.start) },
               anchor,
             });
-            closePopovers();
+            editor.close();
           }}
-          onClose={requestClose}
+          onClose={editor.requestClose}
         />
       )}
       {lookup && <LookupPopover request={lookup} onClose={() => setLookup(null)} />}
 
-      {selection && newMode && (
-        <div
-          className="omi-annotation-composer"
-          style={composerPosition(selection)}
-          role="dialog"
-          aria-label={newMode === "card" ? "保存思考卡片" : "保存标注"}
-          onMouseDown={(event) => event.stopPropagation()}
-        >
-          <div className="omi-annotation-composer-heading">
-            <div className="omi-annotation-composer-title">{newMode === "card" ? "思考卡片" : "添加标注"}</div>
-            <button className="omi-annotation-close" disabled={saving} onClick={requestClose} aria-label="关闭">×</button>
-          </div>
-          <div className="omi-annotation-quote">“{selection.quote}”</div>
-          <textarea
-            autoFocus
-            value={noteDraft}
-            onChange={(event) => setNoteDraft(event.target.value)}
-            disabled={saving}
-            placeholder={newMode === "card" ? "写下你的想法…" : "补充一点说明（可选）"}
-            aria-label={newMode === "card" ? "卡片里的想法" : "标注说明"}
-            rows={3}
-          />
-          <div className="omi-annotation-actions">
-            <button disabled={saving} onClick={closePopovers}>取消</button>
-            <button className="primary" disabled={saving} onClick={() => void saveNew(newMode, noteDraft)}>{saving ? "保存中…" : "保存"}</button>
-          </div>
-          {confirmClose && <div className="omi-annotation-confirm">草稿尚未保存，确定放弃吗？<div><button onClick={() => setConfirmClose(false)}>继续编辑</button><button className="danger" onClick={closePopovers}>放弃草稿</button></div></div>}
-        </div>
-      )}
-
-      {existing && activeAnnotation && (
-        <div
-          className="omi-annotation-composer omi-annotation-existing"
-          style={{ left: existing.left, top: existing.top }}
-          role="dialog"
-          aria-label="编辑标注"
-          onMouseDown={(event) => event.stopPropagation()}
-        >
-          <div className="omi-annotation-composer-heading">
-            <div className="omi-annotation-composer-title">{activeAnnotation.isCard ? "思考卡片" : "标注"}</div>
-            <button className="omi-annotation-close" disabled={saving} onClick={requestClose} aria-label="关闭">×</button>
-          </div>
-          <div className="omi-annotation-quote">“{activeAnnotation.quote}”</div>
-          {!activeAnnotation.isCard && <HighlightColorPicker current={activeAnnotation.color} disabled={saving} onPick={(color) => void recolorExisting(color)} />}
-          <textarea value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} disabled={saving} rows={3} placeholder="记录一点想法…" aria-label={activeAnnotation.isCard ? "卡片里的想法" : "标注说明"} />
-          <div className="omi-annotation-actions">
-            <button className="danger" disabled={saving} onClick={() => void removeExisting()}>删除</button>
-            <button disabled={saving} onClick={() => void convertExisting()}>{activeAnnotation.isCard ? "取消卡片" : "转为思考卡片"}</button>
-            <button className="primary" disabled={saving} onClick={() => void saveExisting()}>{saving ? "保存中…" : "保存"}</button>
-          </div>
-          {onReadingAi && <div className="omi-annotation-ai-actions">
-            <button className="tool-btn" disabled={saving || draftDirty} onClick={() => askReadingAi("ask")}>问这段 · 带出处</button>
-            <button className="tool-btn" disabled={saving || draftDirty} onClick={() => askReadingAi("check")}>检查我的理解</button>
-            {draftDirty && <small>先保存想法，再交给 AI 检查。</small>}
-          </div>}
-          {confirmClose && <div className="omi-annotation-confirm">草稿尚未保存，确定放弃吗？<div><button onClick={() => setConfirmClose(false)}>继续编辑</button><button className="danger" onClick={closePopovers}>放弃草稿</button></div></div>}
-        </div>
-      )}
+      <AnnotationComposer
+        editor={editor}
+        newStyle={selection ? composerPosition(selection) : undefined}
+        existingStyle={existing ? { left: existing.place.left, top: existing.place.top } : undefined}
+        ai={onReadingAi ? { ask: () => askReadingAi("ask"), check: () => askReadingAi("check") } : undefined}
+        aiButtonClassName="tool-btn"
+      />
     </div>
   );
 }

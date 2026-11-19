@@ -69,6 +69,22 @@ export function createChecks() {
  */
 let motionModule = null;
 const MOTION_SPECIFIER = /^\.\.?\/(?:lib\/)?motion$/;
+/**
+ * 三种阅读器共用的标注编辑流程（src/components/AnnotationEditor.tsx）默认给真身，
+ * 它的依赖沿用阅读器自己的替身：标注存储、确认框、选区工具条必须与阅读器是同一份。
+ */
+const ANNOTATION_EDITOR_SPECIFIER = /^(?:\.\/|\.\.\/components\/)AnnotationEditor$/;
+function annotationEditorFor(stubs) {
+  const pick = (...names) => names.map((name) => stubs[name]).find((value) => value !== undefined);
+  const own = {};
+  const dialog = pick("@tauri-apps/plugin-dialog");
+  const annotations = pick("../lib/annotations");
+  const toolbar = pick("./SelectionToolbar", "../components/SelectionToolbar");
+  if (dialog) own["@tauri-apps/plugin-dialog"] = dialog;
+  if (annotations) own["../lib/annotations"] = annotations;
+  if (toolbar) own["./SelectionToolbar"] = toolbar;
+  return loadTs("src/components/AnnotationEditor.tsx", own, { compilerOptions: { isolatedModules: true } });
+}
 
 export function loadTs(path, stubs = {}, options = {}) {
   const sourcePath = absolute(path);
@@ -84,11 +100,13 @@ export function loadTs(path, stubs = {}, options = {}) {
     },
     fileName: sourcePath,
   }).outputText;
+  let editorModule = null;
   const localRequire = (specifier) => {
     if (Object.hasOwn(stubs, specifier)) return stubs[specifier];
     if (specifier.endsWith(".css")) return {};
     const resolved = options.resolve?.(specifier);
     if (resolved === undefined && MOTION_SPECIFIER.test(specifier)) return (motionModule ??= loadTs("src/lib/motion.ts"));
+    if (resolved === undefined && ANNOTATION_EDITOR_SPECIFIER.test(specifier)) return (editorModule ??= annotationEditorFor(stubs));
     return resolved === undefined ? nativeRequire(specifier) : resolved;
   };
   const mod = { exports: {} };

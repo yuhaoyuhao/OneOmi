@@ -255,7 +255,8 @@ const fakeAnnotations = {
     for (const listener of state.observers) listener({ version: 1, annotations: state.annotations });
     return next;
   },
-  readAnnotations: async () => state.annotations,
+  // 与真实实现一致：每次返回新数组（真身返回克隆）。
+  readAnnotations: async () => state.annotations.map((item) => ({ ...item })),
   updateAnnotation: async (id, patch) => { const found = state.annotations.find((item) => item.id === id); if (!found) return null; Object.assign(found, patch); return found; },
   deleteAnnotation: async (id) => { state.annotations = state.annotations.filter((item) => item.id !== id); return true; },
   subscribeAnnotations: (listener) => { state.observers.add(listener); return () => state.observers.delete(listener); },

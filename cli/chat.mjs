@@ -323,7 +323,8 @@ export function claudeOriginalGuards(roots = []) {
  *     「往外发数据」这条红线因此在系统层生效。 */
 const CODEX_SANDBOX = "--sandbox workspace-write -c sandbox_workspace_write.network_access=false";
 
-/** 2.0 E5：没有进程级拦截、两条红线只靠提示词的 agent。与 src/lib/agentGuards.ts 一致。 */
+/** 2.0 E5：没有进程级拦截、两条红线只靠提示词的 agent。出处是 src-tauri/resources/agent-contract.json，
+ *  scripts/agent-contract-test.mjs 核对它与 AGENTS、前端 agentGuards.ts 一致。 */
 export const PROMPT_ONLY_AGENTS = new Set(["minimax", "hermes"]);
 
 export const AGENTS = {

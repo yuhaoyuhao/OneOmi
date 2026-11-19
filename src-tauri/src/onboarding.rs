@@ -77,7 +77,7 @@ pub(crate) fn resolve_cli(app: &tauri::AppHandle) -> Option<PathBuf> {
 
 pub(crate) fn setup_status(app: &tauri::AppHandle, agent_name: Option<String>) -> Result<Value, String> {
     let agent_name = agent_name.unwrap_or_else(|| "codex".into());
-    if !matches!(agent_name.as_str(), "claude" | "codex" | "minimax" | "hermes") {
+    if !crate::agent_host::AGENT_NAMES.contains(&agent_name.as_str()) {
         return Err("agentName 只支持 claude / codex / minimax / hermes".into());
     }
     let node = probe_version("node", &["--version"]);

@@ -22,7 +22,7 @@ use std::thread;
 #[cfg(unix)]
 use std::time::{Duration, Instant};
 
-/// 与 `cli/chat.mjs` 的 AGENTS 保持一致。
+/// 可接入的 agent。名单的唯一出处是 `resources/agent-contract.json`，测试核对。
 pub(crate) const AGENT_NAMES: [&str; 4] = ["claude", "codex", "minimax", "hermes"];
 const MAX_LOG_LINES: usize = 400;
 const RETURNED_LOG_LINES: usize = 200;
@@ -376,6 +376,13 @@ pub fn agent_host_status() -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_names_match_the_shared_contract() {
+        let contract: Value = serde_json::from_str(include_str!("../resources/agent-contract.json")).unwrap();
+        let names: Vec<&str> = contract["agents"]["all"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+        assert_eq!(names, AGENT_NAMES);
+    }
 
     #[test]
     fn clean_line_strips_colors_and_controls_but_keeps_indent() {

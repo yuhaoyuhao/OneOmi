@@ -1,16 +1,14 @@
 /** PDF viewer: canvas + selectable text + persistent page/hash anchored notes. */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, MouseEvent as ReactMouseEvent } from "react";
-import { confirm as confirmDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, RenderTask, TextContent } from "pdfjs-dist/types/src/display/api";
 import type { ReadingAiLaunch, ReadingSource } from "../lib/readingAiTypes";
 import { useReadingPresets, type ReadingPreset } from "../lib/readingPresets";
 import {
   createAnnotation,
-  deleteAnnotation,
   readAnnotations,
   subscribeAnnotations,
-  updateAnnotation,
   type Annotation,
 } from "../lib/annotations";
 import type { PdfAnchor, PdfOcrResult, PdfRect } from "../lib/pdfTypes";
@@ -22,10 +20,11 @@ import { fileNameOf, useReadingProgress } from "../lib/readingProgress";
 import { useReadingPalette } from "../lib/readerSettings";
 import { ImageLightbox } from "../components/ImageLightbox";
 import { PdfThumbnail } from "../components/PdfThumbnail";
-import { HighlightColorPicker, SelectionToolbar } from "../components/SelectionToolbar";
+import { SelectionToolbar } from "../components/SelectionToolbar";
+import { AnnotationComposer, useAnnotationEditor } from "../components/AnnotationEditor";
 import { LookupPopover } from "../components/LookupPopover";
 import { lookupContext, type LookupRequest } from "../lib/vocabulary";
-import { annotationStyleClass, type AnchorRect, type HighlightColor } from "../lib/selectionToolbar";
+import { annotationStyleClass, type AnchorRect } from "../lib/selectionToolbar";
 import { bilingualSurfaceChanged, registerBilingualSurface, useBilingualMode } from "../lib/bilingual";
 import { groupPdfParagraphs, lineFromRect, paragraphAt, pdfLinesFromItems, translatableTexts, type PdfParagraph } from "../lib/pdfParagraphs";
 import { PdfBilingualPane, type PdfParagraphPage } from "./PdfBilingualPane";
@@ -533,7 +532,6 @@ export function PdfViewer({
   const scrollKeyRef = useRef("");
   const annotationsRef = useRef<Annotation[]>([]);
   const selectionRef = useRef<SelectionState | null>(null);
-  const activeIdRef = useRef<string | null>(null);
   const ocrCacheRef = useRef(new Map<string, PdfOcrResult | null>());
   const ocrControllerRef = useRef<AbortController | null>(null);
   const ocrTaskRef = useRef<RenderTask | null>(null);
@@ -565,13 +563,8 @@ export function PdfViewer({
   const [renderVersion, setRenderVersion] = useState(0);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [annotationError, setAnnotationError] = useState<string | null>(null);
-  const [selection, setSelection] = useState<SelectionState | null>(null);
   const { presets } = useReadingPresets();
   const pinnedPresets = presets.filter((preset) => preset.pinned);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [noteDraft, setNoteDraft] = useState("");
-  const [newMode, setNewMode] = useState<"note" | "card" | null>(null);
-  const [saving, setSaving] = useState(false);
   const [lookup, setLookup] = useState<LookupRequest | null>(null);
   // 2.0 G1：分屏右边的副视图不写进度、不登记双语，也不响应工具栏命令。
   const secondary = useSecondaryViewer();
@@ -599,7 +592,6 @@ export function PdfViewer({
   const [ocrPreviewOpen, setOcrPreviewOpen] = useState(false);
   const [ocrSave, setOcrSave] = useState<{ busy: boolean; message: string | null; error: string | null }>({ busy: false, message: null, error: null });
   const [focusNotice, setFocusNotice] = useState<string | null>(null);
-  const [confirmClose, setConfirmClose] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
   const [passwordPrompt, setPasswordPrompt] = useState<PdfPasswordPrompt | null>(null);
   const [passwordValue, setPasswordValue] = useState("");
@@ -671,12 +663,47 @@ export function PdfViewer({
     persistentTimersRef.current.clear();
   }, []);
 
-  const activeAnnotation = activeId ? annotations.find((item) => item.id === activeId) ?? null : null;
+  // 标注编辑流程与 Markdown、EPUB 共用（components/AnnotationEditor.tsx）；这里只负责 PDF 的锚点。
+  const editor = useAnnotationEditor<SelectionState, null>({
+    annotations,
+    refresh: async () => setAnnotations(await readAnnotations(path)),
+    reportError: setAnnotationError,
+    onCardChange: (change) => { if (change === "created" || change === "made-card") onOpenCards?.(); },
+    onClosed: () => document.getSelection()?.removeAllRanges(),
+    create: async ({ selection: selected, note, color, isCard }) => {
+      const state = pageTextRef.current;
+      const documentState = docStateRef.current;
+      if (!state || !documentState) throw new Error("页面还没有加载完，请稍后再试。");
+      const same = annotationsRef.current.find((annotation) => annotationMatches(annotation, selected, documentState.hash));
+      if (same) return { edit: same, place: null };
+      if (annotationsRef.current.some((annotation) => annotationOverlaps(annotation, selected, documentState.hash))) {
+        throw new Error("选区与已有标注重叠，请重新选择未标注的文字。");
+      }
+      // 选区所在的页不一定是 currentPage（双页右页），要按它自己的
+      // /Rotate 加上用户旋转一起换算，不能只看 rotation state。
+      const anchorState = pagesRef.current.get(selected.page) ?? state;
+      const displayRotation = (anchorState?.pageProxy.rotate ?? 0) + rotation;
+      await createAnnotation({
+        path,
+        quote: selected.quote,
+        start: selected.start,
+        end: selected.end,
+        prefix: selected.prefix,
+        suffix: selected.suffix,
+        note,
+        isCard,
+        color,
+        // 🔴 存盘必须是文档原生坐标：选区是按当前显示方向量出来的，
+        //    页面转过 90°/180° 后直接存，下次以 0° 打开就会错位。
+        pdf: pdfAnchorFor(selected.page, documentState.hash, selected.textSource, displayRotation === 0 ? selected.rects : selected.rects.map((rect) => rectToDocumentSpace(rect, displayRotation))),
+      });
+    },
+  });
+  const { selection, newMode, draftDirty, saving, select, open: openAnnotation, close: closeComposer } = editor;
+  const activeAnnotation = editor.active;
   const activeAnchor = activeAnnotation ? annotationPdf(activeAnnotation) : undefined;
   const currentPage = Math.max(1, Math.min(page, pageCount || page));
-  const draftDirty = activeAnnotation ? noteDraft !== activeAnnotation.note : newMode !== null && noteDraft.length > 0;
   selectionRef.current = selection;
-  activeIdRef.current = activeId;
   annotationsRef.current = annotations;
   draftDirtyRef.current = draftDirty;
   savingRef.current = saving;
@@ -761,9 +788,8 @@ export function PdfViewer({
 
   // 旋转后旧的选区矩形属于另一个显示坐标系，继续保存会落错位置。
   useEffect(() => {
-    setSelection(null);
-    setNewMode(null);
-  }, [rotation]);
+    if (selectionRef.current) select(null);
+  }, [rotation, select]);
 
   // 换页/换布局时收起选区与未保存草稿。连续滚动不算换上下文 ——
   // 那里用户是在同一篇里移动，误清会以为内容丢了。
@@ -776,12 +802,8 @@ export function PdfViewer({
     if (isContinuousLayout(layout)) return;
     // Parent navigation has already confirmed the discard. A resize/zoom
     // keeps the same context and therefore deliberately leaves drafts alone.
-    setSelection(null);
-    setActiveId(null);
-    setNewMode(null);
-    setNoteDraft("");
-    setConfirmClose(false);
-  }, [docState?.generation, layout, page]);
+    select(null);
+  }, [docState?.generation, layout, page, select]);
   useEffect(() => { onDraftChange?.(draftDirty); }, [draftDirty, onDraftChange]);
   useEffect(() => { onSavingChange?.(saving || (ocrBusy && !ocrBatch?.running)); }, [ocrBatch?.running, ocrBusy, onSavingChange, saving]);
   useEffect(() => () => { cancelOcr(); onDraftChange?.(false); onSavingChange?.(false); }, [cancelOcr, onDraftChange, onSavingChange]);
@@ -818,11 +840,7 @@ export function PdfViewer({
     setOpenError(null);
     setAnnotationError(null);
     setAnnotations([]);
-    setSelection(null);
-    setActiveId(null);
-    setNewMode(null);
-    setNoteDraft("");
-    setConfirmClose(false);
+    select(null);
     setFocusNotice(null);
     setOcrError(null);
     // 整篇 OCR 的结果属于上一份文档，换文件时不能留下来被误保存。
@@ -1905,10 +1923,7 @@ export function PdfViewer({
             setAnnotationError("当前标注还有未保存草稿，请先保存或放弃。");
             return;
           }
-          setSelection(null);
-          setNewMode(null);
-          setActiveId(annotation.id);
-          setNoteDraft(annotation.note);
+          openAnnotation(annotation, null);
         });
         overlay.appendChild(mark);
       }
@@ -2022,10 +2037,7 @@ export function PdfViewer({
     const textSource = sourceForRange(targetState, start, end);
     const same = annotationsRef.current.find((annotation) => annotationMatches(annotation, { page: targetState.page, quote, start, end, prefix: "", suffix: "", rects, textSource, left: 0, top: 0 }, targetState.hash));
     if (same) {
-      setSelection(null);
-      setNewMode(null);
-      setActiveId(same.id);
-      setNoteDraft(same.note);
+      openAnnotation(same, null);
       return;
     }
     const bounds = range.getBoundingClientRect();
@@ -2042,11 +2054,8 @@ export function PdfViewer({
       top: Math.max(8, bounds.top - 42),
       range: range.cloneRange(),
     };
-    setSelection(next);
-    setActiveId(null);
-    setNewMode(null);
-    setNoteDraft("");
-  }, []);
+    select(next);
+  }, [openAnnotation, select]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -2228,33 +2237,6 @@ export function PdfViewer({
     });
   }, [page, pageCount, path, reading.record, secondary]);
 
-  const requestClose = useCallback(() => {
-    if (saving) return;
-    if (draftDirty) { setConfirmClose(true); return; }
-    setSelection(null);
-    setActiveId(null);
-    setNewMode(null);
-    setNoteDraft("");
-    setConfirmClose(false);
-    document.getSelection()?.removeAllRanges();
-  }, [draftDirty, saving]);
-
-  const clearComposer = useCallback(() => {
-    setSelection(null);
-    setActiveId(null);
-    setNewMode(null);
-    setNoteDraft("");
-    setConfirmClose(false);
-    document.getSelection()?.removeAllRanges();
-  }, []);
-
-  useEffect(() => {
-    if (!selection && !activeAnnotation) return;
-    const handler = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); requestClose(); } };
-    document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
-  }, [activeAnnotation, requestClose, selection]);
-
   const sourceFor = useCallback((anchor: { page: number; quote: string; start: number; end: number; prefix: string; suffix: string; rects: PdfRect[]; textSource: "text" | "ocr" }, annotationId?: string): ReadingSource => ({
     path,
     quote: anchor.quote,
@@ -2278,10 +2260,10 @@ export function PdfViewer({
       const rects = displayRotation === 0
         ? selection.rects
         : selection.rects.map((rect) => rectToDocumentSpace(rect, displayRotation));
-      onReadingAi({ source: sourceFor({ ...selection, rects }), mode, understanding: noteDraft, ...presetLaunch });
+      onReadingAi({ source: sourceFor({ ...selection, rects }), mode, understanding: editor.noteDraft, ...presetLaunch });
     } else return;
-    clearComposer();
-  }, [activeAnchor, activeAnnotation, clearComposer, noteDraft, onReadingAi, saving, selection, sourceFor]);
+    closeComposer();
+  }, [activeAnchor, activeAnnotation, closeComposer, editor.noteDraft, onReadingAi, rotation, saving, selection, sourceFor]);
 
   /** 2.0 D4：划词翻译。出处带 PDF 页码与位置，加入生词本后能回到原文。 */
   const translateSelection = useCallback(() => {
@@ -2298,8 +2280,8 @@ export function PdfViewer({
       ...(hash.length === 64 && rects.length > 0 ? { source: sourceFor({ ...selection, rects }) } : {}),
       anchor: rangeAnchor(selection.range) ?? { left, top, right: left, bottom: top },
     });
-    clearComposer();
-  }, [clearComposer, rotation, selection, sourceFor]);
+    closeComposer();
+  }, [closeComposer, rotation, selection, sourceFor]);
 
   /*
    * 2.0 D2：对照译文的页面范围。翻页版面里就是已画出的页；连续版面只取正在看的那一页
@@ -2386,123 +2368,9 @@ export function PdfViewer({
     }, 0);
   }, []);
 
-  const saveNew = useCallback(async (mode: "underline" | "note" | "card", note: string, color: HighlightColor = "yellow") => {
-    const selected = selectionRef.current;
-    const state = pageTextRef.current;
-    const documentState = docStateRef.current;
-    if (!selected || !state || !documentState || saving) return;
-    const same = annotationsRef.current.find((annotation) => annotationMatches(annotation, selected, documentState.hash));
-    if (same) { setActiveId(same.id); setNoteDraft(same.note); setNewMode(null); return; }
-    if (annotationsRef.current.some((annotation) => annotationOverlaps(annotation, selected, documentState.hash))) {
-      setAnnotationError("选区与已有标注重叠，请重新选择未标注的文字。");
-      return;
-    }
-    setSaving(true);
-    try {
-      // 选区所在的页不一定是 currentPage（双页右页），要按它自己的
-      // /Rotate 加上用户旋转一起换算，不能只看 rotation state。
-      const anchorState = pagesRef.current.get(selected.page) ?? pageTextRef.current;
-      const displayRotation = (anchorState?.pageProxy.rotate ?? 0) + rotation;
-      await createAnnotation({
-        path,
-        quote: selected.quote,
-        start: selected.start,
-        end: selected.end,
-        prefix: selected.prefix,
-        suffix: selected.suffix,
-        note,
-        isCard: mode === "card",
-        color: mode === "underline" ? "underline" : mode === "card" ? "card" : color,
-        // 🔴 存盘必须是文档原生坐标：选区是按当前显示方向量出来的，
-        //    页面转过 90°/180° 后直接存，下次以 0° 打开就会错位。
-        pdf: pdfAnchorFor(selected.page, documentState.hash, selected.textSource, displayRotation === 0 ? selected.rects : selected.rects.map((rect) => rectToDocumentSpace(rect, displayRotation))),
-      });
-      setAnnotations(await readAnnotations(path));
-      setAnnotationError(null);
-      setSelection(null);
-      setNewMode(null);
-      setNoteDraft("");
-      document.getSelection()?.removeAllRanges();
-      if (mode === "card") onOpenCards?.();
-    } catch (cause) {
-      setAnnotationError(`保存标注失败：${errorText(cause)}`);
-    } finally {
-      setSaving(false);
-    }
-  }, [later, onOpenCards, path, rotation, saving]);
-
-  const saveExisting = useCallback(async () => {
-    if (!activeAnnotation || saving) return;
-    setSaving(true);
-    try {
-      const updated = await updateAnnotation(activeAnnotation.id, { note: noteDraft });
-      if (updated) setAnnotations((current) => current.map((item) => item.id === updated.id ? updated : item));
-      clearComposer();
-    } catch (cause) {
-      setAnnotationError(`保存标注失败：${errorText(cause)}`);
-    } finally {
-      setSaving(false);
-    }
-  }, [activeAnnotation, clearComposer, noteDraft, saving]);
-
-  const toggleCard = useCallback(async () => {
-    if (!activeAnnotation || saving) return;
-    setSaving(true);
-    try {
-      const updated = await updateAnnotation(activeAnnotation.id, { note: noteDraft, isCard: !activeAnnotation.isCard });
-      if (updated) setAnnotations((current) => current.map((item) => item.id === updated.id ? updated : item));
-      clearComposer();
-      if (!activeAnnotation.isCard) onOpenCards?.();
-    } catch (cause) {
-      setAnnotationError(`转换思考卡片失败：${errorText(cause)}`);
-    } finally {
-      setSaving(false);
-    }
-  }, [activeAnnotation, clearComposer, noteDraft, onOpenCards, saving]);
-
-  const recolorExisting = useCallback(async (color: HighlightColor) => {
-    if (!activeAnnotation || saving) return;
-    setSaving(true);
-    try {
-      const updated = await updateAnnotation(activeAnnotation.id, { color });
-      if (updated) setAnnotations((current) => current.map((item) => item.id === updated.id ? updated : item));
-    } catch (cause) {
-      setAnnotationError(`修改颜色失败：${errorText(cause)}`);
-    } finally {
-      setSaving(false);
-    }
-  }, [activeAnnotation, saving]);
-
-  const removeExisting = useCallback(async () => {
-    if (!activeAnnotation || saving) return;
-    let confirmed = false;
-    try {
-      confirmed = await confirmDialog(
-        `确定删除这条${activeAnnotation.isCard ? "思考卡片" : "标注"}吗？原文件内容不会被删除。`,
-        { title: "删除标注", kind: "warning" },
-      );
-    } catch (cause) {
-      setAnnotationError(`删除标注失败：${errorText(cause)}`);
-      return;
-    }
-    if (!confirmed) return;
-    setSaving(true);
-    try {
-      await deleteAnnotation(activeAnnotation.id);
-      setAnnotations((current) => current.filter((item) => item.id !== activeAnnotation.id));
-      clearComposer();
-    } catch (cause) {
-      setAnnotationError(`删除标注失败：${errorText(cause)}`);
-    } finally {
-      setSaving(false);
-    }
-  }, [activeAnnotation, clearComposer, saving]);
-
   // 双页/连续布局里选区可能落在非 currentPage 的页上；用 currentPage
   // 过滤会让右页的选区与标注完全无法编辑。只要求选区/标注确实存在。
   const showSelectionComposer = !!selection && !activeAnnotation && !newMode;
-  const showNewComposer = !!selection && !!newMode;
-  const showExistingComposer = !!activeAnnotation;
   const showPasswordPrompt = passwordPrompt?.path === path && passwordPrompt.generation === generationRef.current;
   const composerLeft = selection ? Math.max(8, Math.min(selection.left, window.innerWidth - 360)) : 8;
   const composerTop = selection ? Math.max(8, Math.min(selection.top, window.innerHeight - 230)) : 76;
@@ -2773,37 +2641,24 @@ export function PdfViewer({
           fallback={{ left: composerLeft, top: composerTop }}
           disabled={saving}
           presets={pinnedPresets}
-          onHighlight={(color) => void saveNew("note", "", color)}
-          onUnderline={() => void saveNew("underline", "")}
-          onNote={() => setNewMode("note")}
-          onCard={() => setNewMode("card")}
+          onHighlight={(color) => void editor.saveNew("note", "", color)}
+          onUnderline={() => void editor.saveNew("underline")}
+          onNote={() => editor.startNote("note")}
+          onCard={() => editor.startNote("card")}
           onPreset={onReadingAi ? (preset) => askAi("ask", preset) : undefined}
           onAsk={onReadingAi ? () => askAi("ask") : undefined}
           onTranslate={translateSelection}
-          onClose={requestClose}
+          onClose={editor.requestClose}
         />
       )}
       {lookup && <LookupPopover request={lookup} onClose={() => setLookup(null)} />}
-      {showNewComposer && selection && newMode && (
-        <div className="omi-pdf-composer" style={{ left: composerLeft, top: composerTop }} role="dialog" aria-label={newMode === "card" ? "保存思考卡片" : "保存 PDF 标注"}>
-          <div className="omi-pdf-composer-heading"><strong>{newMode === "card" ? "思考卡片" : "添加标注"}</strong><button type="button" onClick={requestClose} aria-label="关闭">×</button></div>
-          <div className="omi-pdf-quote">“{selection.quote}”</div>
-          <textarea autoFocus rows={3} value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} placeholder={newMode === "card" ? "写下你的想法…" : "补充一点说明（可选）"} aria-label={newMode === "card" ? "卡片里的想法" : "标注说明"} />
-          <div className="omi-pdf-actions"><button type="button" onClick={requestClose}>取消</button><button type="button" className="primary" disabled={saving} onClick={() => void saveNew(newMode, noteDraft)}>{saving ? "保存中…" : "保存"}</button></div>
-          {confirmClose && <div className="omi-pdf-confirm">草稿尚未保存，确定放弃吗？<div><button type="button" onClick={() => setConfirmClose(false)}>继续编辑</button><button type="button" className="danger" onClick={() => { setConfirmClose(false); setSelection(null); setNewMode(null); setNoteDraft(""); }}>放弃草稿</button></div></div>}
-        </div>
-      )}
-      {showExistingComposer && activeAnnotation && (
-        <div className="omi-pdf-composer omi-pdf-existing" role="dialog" aria-label="编辑 PDF 标注">
-          <div className="omi-pdf-composer-heading"><strong>{activeAnnotation.isCard ? "思考卡片" : "标注"}</strong><button type="button" onClick={requestClose} aria-label="关闭">×</button></div>
-          <div className="omi-pdf-quote">“{activeAnnotation.quote}”</div>
-          {!activeAnnotation.isCard && <HighlightColorPicker current={activeAnnotation.color} disabled={saving} onPick={(color) => void recolorExisting(color)} />}
-          <textarea rows={3} value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} placeholder="记录一点想法…" aria-label={activeAnnotation.isCard ? "卡片里的想法" : "标注说明"} />
-          <div className="omi-pdf-actions"><button type="button" className="danger" disabled={saving} onClick={() => void removeExisting()}>删除</button><button type="button" disabled={saving} onClick={() => void toggleCard()}>{activeAnnotation.isCard ? "取消卡片" : "转为思考卡片"}</button><button type="button" className="primary" disabled={saving} onClick={() => void saveExisting()}>{saving ? "保存中…" : "保存"}</button></div>
-          {onReadingAi && <div className="omi-pdf-ai-actions"><button type="button" disabled={saving || draftDirty} onClick={() => askAi("ask")}>问这段 · 带出处</button><button type="button" disabled={saving || draftDirty} onClick={() => askAi("check")}>检查我的理解</button>{draftDirty && <small>先保存想法，再交给 AI 检查。</small>}</div>}
-          {confirmClose && <div className="omi-pdf-confirm">草稿尚未保存，确定放弃吗？<div><button type="button" onClick={() => setConfirmClose(false)}>继续编辑</button><button type="button" className="danger" onClick={() => { setConfirmClose(false); setActiveId(null); setNoteDraft(""); }}>放弃草稿</button></div></div>}
-        </div>
-      )}
+      <AnnotationComposer
+        editor={editor}
+        classPrefix="omi-pdf"
+        kindLabel=" PDF "
+        newStyle={{ left: composerLeft, top: composerTop }}
+        ai={onReadingAi ? { ask: () => askAi("ask"), check: () => askAi("check") } : undefined}
+      />
       {docState && pageTextRef.current?.page === currentPage && pageTextRef.current?.source === "ocr" && pageTextRef.current.text.length === 0 && (
         <div className="omi-pdf-scan-prompt omi-pdf-scan-prompt-floating"><strong>这是扫描页</strong><span>未识别到文字，可重试本页 OCR</span><button type="button" disabled={ocrBusy} onClick={() => void runOcr()}>{ocrBusy ? "识别中…" : "识别本页文字"}</button><button type="button" onClick={() => setOcrPanel(true)}>整篇 OCR</button></div>
       )}

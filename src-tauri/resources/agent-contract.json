@@ -1,0 +1,28 @@
+{
+  "_comment": "agent 会话与任务目录的数据规则。应用（Rust：agent.rs、agent_task.rs、agent_host.rs、onboarding.rs）、CLI（Node：cli/channel.mjs、cli/agentTask.mjs、cli/chat.mjs、cli/oneomi.mjs）与前端（src/lib/agentNames.ts、agentGuards.ts、chatSessions.ts）各有一份实现。三边的测试都以这份文件为准：改规则先改这里，没跟上的一边测试会变红。Rust 由各模块的单元测试读取，Node 与前端由 scripts/agent-contract-test.mjs 读取。",
+  "sessionIds": {
+    "maxLength": 96,
+    "valid": ["a", "s-1", "Abc.def_ghi-9", "1794577345491-81eba6bf"],
+    "invalid": ["", "a b", "a/b", "a\\b", "../x", "会话", "a\u0000", "a:b"]
+  },
+  "agents": {
+    "all": ["claude", "codex", "minimax", "hermes"],
+    "promptOnly": ["minimax", "hermes"]
+  },
+  "agentTasks": {
+    "dir": "agent-tasks",
+    "version": 1,
+    "maxWorkdirs": 5,
+    "skipNames": [".git", ".hg", ".svn", "node_modules", ".DS_Store"],
+    "controlActions": ["pause", "resume", "cancel"],
+    "taskIds": {
+      "valid": ["t-abc123-0123abcd", "t-mi4x2k3a-deadbeef", "t-0123456789abcdef-00000000"],
+      "invalid": ["", "t-", "t--0123abcd", "t-ABC-0123abcd", "t-abc-0123abc", "t-abc-0123abcde", "t-abc-0123abcg", "t-abc-0123ABCD", "../t-abc-0123abcd", "t-abc-0123abcd/x", "t-0123456789abcdefg-00000000"]
+    },
+    "controlFiles": {
+      "appWrites": { "ms": 1794577345491, "pid": 4242, "seq": 7, "name": "control-1794577345491-4242-7.json" },
+      "valid": ["control-1794577345491-4242-7.json", "control-a.json", "control-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.json"],
+      "invalid": ["control-.json", "control-a b.json", "control-../x.json", "control-a.txt", "control-a.json.tmp", "xcontrol-a.json", "control-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0.json"]
+    }
+  }
+}

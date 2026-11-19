@@ -11,7 +11,7 @@ export interface ChatSessionMeta {
   workdirs?: string[];
 }
 
-/** 一个会话最多授权的目录数，与 CLI 的 MAX_WORKDIRS 一致。 */
+/** 一个会话最多授权的目录数。出处是 src-tauri/resources/agent-contract.json，scripts/agent-contract-test.mjs 核对。 */
 export const MAX_SESSION_WORKDIRS = 5;
 
 const STORAGE_KEY = "oneomi.chat-session-meta.v1";

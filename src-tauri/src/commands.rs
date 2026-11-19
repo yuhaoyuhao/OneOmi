@@ -744,7 +744,7 @@ pub fn cad_quality_presets() -> Result<Value, String> {
 ///
 ///    🔴 残留边界二：白名单里的 html/htm/svg 是**可被浏览器直接执行的**
 ///    类型。但 cli 的 `convert --to html` 是有文档、有自测的正式功能
-///    （cli/selftest.mjs 直接断言它产出合法结构），从白名单里拿掉会
+///    （scripts/cli-selftest-test.mjs 直接断言它产出合法结构），从白名单里拿掉会
 ///    让这条命令当场不可用 —— 所以这里保留，转义由生成 HTML 的那一侧
 ///    负责（selftest 也在断言 javascript:/data: 链接被拒）。
 ///    要不要额外收口（例如只允许写进用户选定的目录），是需要单独决策的

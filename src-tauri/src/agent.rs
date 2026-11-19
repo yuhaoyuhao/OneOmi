@@ -428,8 +428,25 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
 mod tests {
     use super::*;
 
+    /// 会话 id 规则的唯一出处是 resources/agent-contract.json；Node 侧由
+    /// scripts/agent-contract-test.mjs 读同一份文件。
+    #[test]
+    fn session_ids_match_the_shared_contract() {
+        let contract: Value = serde_json::from_str(include_str!("../resources/agent-contract.json")).unwrap();
+        let spec = &contract["sessionIds"];
+        let max = spec["maxLength"].as_u64().unwrap() as usize;
+        assert!(check_session_id(&"a".repeat(max)).is_ok());
+        assert!(check_session_id(&"a".repeat(max + 1)).is_err());
+        for id in spec["valid"].as_array().unwrap() {
+            assert!(check_session_id(id.as_str().unwrap()).is_ok(), "契约里合法的会话 id 被拒绝：{id}");
+        }
+        for id in spec["invalid"].as_array().unwrap() {
+            assert!(check_session_id(id.as_str().unwrap()).is_err(), "契约里非法的会话 id 被接受：{id}");
+        }
+    }
+
     /// 文件名约定的唯一定义在 resources/agent-channel.json；Node 侧由
-    /// cli/selftest.mjs 对同一份文件做同样的核对。
+    /// scripts/cli-selftest-test.mjs 对同一份文件做同样的核对。
     #[test]
     fn channel_names_match_the_shared_spec() {
         let spec: Value = serde_json::from_str(include_str!("../resources/agent-channel.json")).unwrap();

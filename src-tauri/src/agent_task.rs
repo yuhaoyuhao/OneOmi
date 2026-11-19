@@ -1,6 +1,8 @@
 //! agent 任务的进度与改动审阅（2.0 E2、E3）。
 //!
 //! 🔴 与 CLI 侧 `cli/agentTask.mjs` 成对实现：目录结构、文件名、改动判定改了一边必须改另一边。
+//!    目录名、版本号、跳过名单、控制动作、任务 id 与控制文件名的规则写在
+//!    `resources/agent-contract.json`，两边的测试都读它。
 //!    agent 只在审阅副本（`agent-tasks/<id>/work/…`）里改文件；这里对比副本与原目录，
 //!    用户接受的改动才写回原位置。写回前把原文件备份到 `agent-tasks/<id>/backup/`。
 //!
@@ -111,6 +113,11 @@ pub fn agent_tasks(session: Option<String>) -> Result<Value, String> {
 
 static CONTROL_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// 控制请求的文件名。CLI 只取匹配 `control-[A-Za-z0-9-]{1,64}.json` 的文件。
+fn control_file_name(ms: i64, pid: u32, seq: u64) -> String {
+    format!("control-{ms}-{pid}-{seq}.json")
+}
+
 /// 暂停、继续或取消正在运行的任务。watch 每 400ms 取一次。
 #[tauri::command(async)]
 pub fn agent_task_control(id: String, action: String) -> Result<Value, String> {
@@ -124,7 +131,7 @@ pub fn agent_task_control(id: String, action: String) -> Result<Value, String> {
         return Err("任务已经结束".into());
     }
     let seq = CONTROL_SEQ.fetch_add(1, Ordering::Relaxed);
-    let name = format!("control-{}-{}-{seq}.json", crate::agent::now_ms(), std::process::id());
+    let name = control_file_name(crate::agent::now_ms(), std::process::id(), seq);
     let body = json!({ "action": action, "at": crate::agent::chrono_now() });
     crate::store::atomic_write(&dir.join(name), body.to_string().as_bytes())?;
     Ok(json!({ "ok": true }))
@@ -724,12 +731,36 @@ mod tests {
         Decision { root, rel: rel.into(), action: "accept".into(), content: None, expected: None, force: false }
     }
 
+    /// 规则的唯一出处是 resources/agent-contract.json；CLI 侧由
+    /// scripts/agent-contract-test.mjs 读同一份文件。
     #[test]
-    fn task_id_and_relative_paths_are_strict() {
-        assert!(check_task_id("t-abc123-0123abcd").is_ok());
-        for bad in ["", "t-", "t-ABC-0123abcd", "t-abc-0123abc", "../t-abc-0123abcd", "t-abc-0123abcg"] {
-            assert!(check_task_id(bad).is_err(), "{bad}");
+    fn task_rules_match_the_shared_contract() {
+        let contract: Value = serde_json::from_str(include_str!("../resources/agent-contract.json")).unwrap();
+        let spec = &contract["agentTasks"];
+        let strings = |value: &Value| -> Vec<String> {
+            value.as_array().unwrap().iter().map(|item| item.as_str().unwrap().to_string()).collect()
+        };
+        assert_eq!(spec["dir"].as_str(), Some(TASKS_DIR));
+        assert_eq!(spec["version"].as_u64(), Some(TASK_VERSION));
+        assert_eq!(strings(&spec["skipNames"]), SKIP_NAMES);
+        assert_eq!(strings(&spec["controlActions"]), CONTROL_ACTIONS);
+        for id in strings(&spec["taskIds"]["valid"]) {
+            assert!(check_task_id(&id).is_ok(), "契约里合法的任务 id 被拒绝：{id}");
         }
+        for id in strings(&spec["taskIds"]["invalid"]) {
+            assert!(check_task_id(&id).is_err(), "契约里非法的任务 id 被接受：{id}");
+        }
+        let writes = &spec["controlFiles"]["appWrites"];
+        let name = control_file_name(
+            writes["ms"].as_i64().unwrap(),
+            writes["pid"].as_u64().unwrap() as u32,
+            writes["seq"].as_u64().unwrap(),
+        );
+        assert_eq!(Some(name.as_str()), writes["name"].as_str());
+    }
+
+    #[test]
+    fn relative_paths_are_strict() {
         assert!(check_rel("a/b.md").is_ok());
         for bad in ["", "/etc/passwd", "../x", "a/../b", "a//b", "a\\b", ".git/HEAD", "a/./b"] {
             assert!(check_rel(bad).is_err(), "{bad}");
