@@ -1,6 +1,34 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type AgentSetupStatus } from "../lib/api";
-import { ONBOARDING_FILE, type OnboardingState, EMPTY_ONBOARDING, parseOnboarding } from "../lib/onboarding";
+import {
+  EMPTY_ONBOARDING,
+  FIRST_RUN_STEPS,
+  NO_SIGNALS,
+  ONBOARDING_FILE,
+  parseOnboarding,
+  practiceInstruction,
+  practiceStep,
+  type OnboardingState,
+  type PracticeSignals,
+} from "../lib/onboarding";
+
+/** 练习条每隔多久重读一次本机数据，判断这一步做到没有。 */
+const SIGNAL_POLL_MS = 2000;
+
+interface OnboardingProps {
+  onOpenSample: (path: string) => Promise<boolean>;
+  onOpenAgentSetup?: () => void;
+  /** 示例已打开：显示练习条，而不是首页上的引导卡。 */
+  practice?: boolean;
+  /** 示例文档的路径。练习条用它检测进展。 */
+  samplePath?: string;
+  /** 读本机数据判断进展；不传时只能手动点「下一步」。 */
+  loadSignals?: (path: string) => Promise<PracticeSignals>;
+  /** 「问一次」：打开对这篇文档的对话。 */
+  onAsk?: () => void;
+  /** 「复习一张」：打开复习。 */
+  onReview?: () => void;
+}
 
 
 function errorMessage(error: unknown): string {
@@ -18,8 +46,9 @@ function statusText(status: AgentSetupStatus | null, error: string | null): { la
   return { label: "Agent 已接入", detail: "已收到本机心跳。发送一条消息可以验证它是否能实际处理请求。" };
 }
 
-export function Onboarding({ onOpenSample, onOpenAgentSetup, practice = false }: { onOpenSample: (path: string) => Promise<boolean>; onOpenAgentSetup?: () => void; practice?: boolean }) {
+export function Onboarding({ onOpenSample, onOpenAgentSetup, practice = false, samplePath, loadSignals, onAsk, onReview }: OnboardingProps) {
   const [state, setState] = useState<OnboardingState>(EMPTY_ONBOARDING);
+  const [signals, setSignals] = useState<PracticeSignals>(NO_SIGNALS);
   const [open, setOpen] = useState(false);
   const [opening, setOpening] = useState(false);
   const [step, setStep] = useState(0);
@@ -100,15 +129,64 @@ export function Onboarding({ onOpenSample, onOpenAgentSetup, practice = false }:
   };
 
   const finish = (completed: boolean) => {
-    void saveState({ ...state, completed, skipped: !completed, lastStep: 4 }).then((saved) => { if (saved) setOpen(false); });
+    void saveState({ ...state, completed, skipped: !completed, lastStep: FIRST_RUN_STEPS.length }).then((saved) => { if (saved) setOpen(false); });
   };
+
+  // 练习条定时重读本机数据：划了线、问过、复习过，就自动进入下一步。
+  useEffect(() => {
+    if (!practice || !open || !samplePath || !loadSignals) return;
+    let alive = true;
+    const read = () => {
+      void loadSignals(samplePath).then((next) => {
+        if (!alive) return;
+        setSignals((current) => (
+          current.marked === next.marked && current.carded === next.carded && current.asked === next.asked && current.reviewed === next.reviewed ? current : next
+        ));
+      }).catch(() => {});
+    };
+    read();
+    const timer = window.setInterval(read, SIGNAL_POLL_MS);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [practice, open, samplePath, loadSignals]);
+
+  const current = practiceStep(step, signals);
+  // 检测到已经做到后面的步：把进度写下来，首页的引导卡显示同样的进度。
+  useEffect(() => {
+    if (!practice || !open || current <= step || fingerprint.current === null) return;
+    void saveState({ ...state, lastStep: current }).then((saved) => { if (saved) setStep(current); });
+    // saveState 与 state 每次渲染都是新的；只在步数前进时写。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [practice, open, current, step]);
 
   if (practice) {
     if (!open) return null;
-    const instructions = ["打开示例，先读一遍正文。", "选中正文的一句话，点击“标注”，写下想法并保存。", "点击“检查整篇”，用自己的话写下理解。", "AI 可选：先“准备证据”，核对后再“开始检查”；也可跳过。", "在检查结果里写下修订，保存为思考卡片；在卡片页导出。没有 AI 时，也可直接导出自己的标注卡片。"];
-    return <section className="onboarding-thread" aria-label="练习进度"><div><strong>新人练习 · {step + 1}/5</strong><span>{instructions[step]}</span>{notice && <p role="alert">{notice}</p>}</div>
-      {step < 4 && <button type="button" className="tool-btn" onClick={() => { const next = Math.min(4, step + 1); void saveState({ ...state, lastStep: next }).then((saved) => { if (saved) setStep(next); }); }}>下一步</button>}
-      <button type="button" className="tool-btn" onClick={() => finish(true)}>结束练习</button></section>;
+    const total = FIRST_RUN_STEPS.length;
+    const finished = current >= total;
+    const stepId = finished ? null : FIRST_RUN_STEPS[current].id;
+    const advance = () => {
+      const next = Math.min(total, current + 1);
+      void saveState({ ...state, lastStep: next }).then((saved) => { if (saved) setStep(next); });
+    };
+    return (
+      <section className="onboarding-thread onboarding-practice" aria-label="练习进度">
+        <div>
+          <strong>{finished ? "新人练习 · 完成" : `新人练习 · ${current + 1}/${total} · ${FIRST_RUN_STEPS[current].title}`}</strong>
+          <span aria-live="polite">{practiceInstruction(current, signals, Boolean(onAsk))}</span>
+          <ol className="onboarding-practice-steps" aria-label="练习步骤">
+            {FIRST_RUN_STEPS.map((item, index) => (
+              <li key={item.id} className={index < current ? "is-done" : index === current ? "is-current" : ""} aria-current={index === current ? "step" : undefined}>
+                {index < current && <><span aria-hidden="true">✓ </span><span className="sr-only">已完成：</span></>}{item.title}
+              </li>
+            ))}
+          </ol>
+          {notice && <p role="alert">{notice}</p>}
+        </div>
+        {stepId === "ask" && onAsk && <button type="button" className="tool-btn" onClick={onAsk}>问这篇文档</button>}
+        {stepId === "review" && onReview && <button type="button" className="tool-btn" onClick={onReview}>开始复习</button>}
+        {stepId && <button type="button" className="tool-btn" onClick={advance}>{stepId === "read" ? "读完了" : "跳过这一步"}</button>}
+        <button type="button" className="tool-btn" onClick={() => finish(true)}>{finished ? "完成练习" : "结束练习"}</button>
+      </section>
+    );
   }
 
   if (!open) {
@@ -116,7 +194,7 @@ export function Onboarding({ onOpenSample, onOpenAgentSetup, practice = false }:
       <section className="onboarding-thread" aria-label="新人引导">
         <div>
           <strong>第一次用 OneOmi？</strong>
-          <span>用一篇示例完成阅读、标注和保存。</span>
+          <span>用一篇示例走一遍：读一篇、划一句、问一次、复习一张。</span>
         </div>
         <button type="button" className="tool-btn" onClick={() => { if (state.completed || state.skipped) setStep(0); setOpen(true); }}>
           {state.completed || state.skipped ? "重新打开练习" : "开始练习"}
@@ -131,9 +209,9 @@ export function Onboarding({ onOpenSample, onOpenAgentSetup, practice = false }:
     <section className="onboarding-panel" aria-label="新人练习">
       <header>
         <div>
-          <p className="onboarding-kicker">FIRST RUN · 3 STEPS</p>
-          <h2>先完成一条真正的阅读路径</h2>
-          <p>练习会打开一篇可编辑的本地示例。阅读、标注和保存都能离线完成。</p>
+          <p className="onboarding-kicker">FIRST RUN · 4 STEPS</p>
+          <h2>用一篇示例走一遍：读、划、问、复习</h2>
+          <p>练习打开一篇存在本机的示例，不碰你的资料。阅读、划线和复习都能离线完成；提问需要模型，可以跳过。</p>
         </div>
         <button type="button" className="tool-btn" onClick={() => void saveState({ ...state, lastStep: step }).then((saved) => { if (saved) setOpen(false); })}>
           稍后继续
@@ -141,34 +219,21 @@ export function Onboarding({ onOpenSample, onOpenAgentSetup, practice = false }:
       </header>
 
       <ol className="onboarding-quick-steps" aria-label="快速开始">
-        {[
-          ["打开一篇示例", "不碰你的现有资料"],
-          ["留下第一条想法", "选中正文，划线或写笔记"],
-          ["确认你的理解", "先看证据，再决定是否用 AI"],
-        ].map(([title, detail], index) => {
-          const current = step < 2 ? 0 : step < 4 ? 1 : 2;
-          return (
-            <li key={title} className={current === index ? "is-current" : current > index ? "is-done" : ""}>
-              <span>{current > index ? "✓" : index + 1}</span>
-              <div><strong>{title}</strong><small>{detail}</small></div>
-            </li>
-          );
-        })}
+        {FIRST_RUN_STEPS.map((item, index) => (
+          <li key={item.id} className={step === index ? "is-current" : step > index ? "is-done" : ""} aria-current={step === index ? "step" : undefined}>
+            <span aria-hidden="true">{step > index ? "✓" : index + 1}</span>
+            <div><strong>{step > index && <span className="sr-only">已完成：</span>}{item.title}</strong><small>{item.detail}</small></div>
+          </li>
+        ))}
       </ol>
 
       <div className="onboarding-actions">
         <button type="button" className="onboarding-primary" onClick={() => void openSample()} disabled={opening}>
           {opening ? "正在准备示例…" : step === 0 ? "打开示例开始练习" : "打开示例继续"}
         </button>
-        {practice && <button type="button" className="tool-btn" onClick={() => setStep((value) => Math.min(4, value + 1))} disabled={step === 4}>
-          下一步
-        </button>}
         <button type="button" className="tool-btn" onClick={() => finish(false)}>
           跳过练习
         </button>
-        {practice && <button type="button" className="tool-btn onboarding-later" onClick={() => finish(true)}>
-          结束练习
-        </button>}
       </div>
 
       <details className="onboarding-advanced">

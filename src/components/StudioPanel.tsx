@@ -614,7 +614,7 @@ function ArtifactView({ artifact, saved, onOpenSource, onError }: ArtifactViewPr
                   </div>
                 ) : (
                   <div className="omi-studio-short">
-                    <textarea rows={2} placeholder="写下你的答案（只留在本机）" value={done?.text ?? drafts[String(index)] ?? ""} disabled={Boolean(done)}
+                    <textarea rows={2} placeholder="写下你的答案（只留在本机）" aria-label={`第 ${index + 1} 题的答案`} value={done?.text ?? drafts[String(index)] ?? ""} disabled={Boolean(done)}
                       onChange={(event) => setDrafts((current) => ({ ...current, [String(index)]: event.target.value }))} />
                     {!isRevealed && <button type="button" className="tool-btn" onClick={() => setRevealed((current) => new Set(current).add(index))}>看答案</button>}
                   </div>

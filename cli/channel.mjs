@@ -204,6 +204,9 @@ export function say(text, { opened = null, files = [], id = process.env.ONEOMI_S
   const msg = { role: "agent", at: nowIso(), text };
   if (opened) msg.opened = opened;
   if (produced.length > 0) msg.files = produced;
+  // 2.0 E3：watch 派活时带上任务 id。App 据此知道卡片里的文件在哪个任务的审阅副本里。
+  const task = process.env.ONEOMI_TASK_ID;
+  if (task && /^t-[a-z0-9]+-[a-f0-9]{8}$/.test(task)) msg.task = task;
   appendFileSync(agentFile(id), JSON.stringify(msg) + "\n");
   return { id, file: agentFile(id), msg };
 }

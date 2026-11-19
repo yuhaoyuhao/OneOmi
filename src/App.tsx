@@ -36,6 +36,9 @@ import { linkScrolling } from "./lib/splitScroll";
 import { CommandPalette } from "./components/CommandPalette";
 import { AgentSetupWizard } from "./components/AgentSetupWizard";
 import { ModelSettingsPanel } from "./components/ModelSettingsPanel";
+import { DataBackupPanel } from "./components/DataBackupPanel";
+import { UpdatePanel } from "./components/UpdatePanel";
+import { loadPracticeSignals } from "./lib/practiceSignals";
 import { ReadingPresetsPanel } from "./components/ReadingPresetsPanel";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { AiActionsMenu } from "./components/AiActionsMenu";
@@ -73,6 +76,8 @@ import type { LeaveDecision } from "./lib/leaveGuard";
 import { knowledgeStart, knowledgeStop } from "./lib/knowledgeService";
 import { queueChatAttachment, type ChatAttachment } from "./lib/chatAttachments";
 import { DocumentOutline, PaneEmpty, RightPane } from "./components/WorkspacePanes";
+import { DocInfoPanel } from "./components/DocInfoPanel";
+import { useEmbeddedPdfMeta } from "./lib/pdfEmbeddedMeta";
 import { RIGHT_WIDTH, clampWidth, isLeftPaneTab, isRightPaneTab, rightPaneFromLayout, type LeftPaneTab, type RightPaneTab } from "./lib/workspaceLayout";
 import {
   ArchiveViewer, XmindViewer, PsdViewer, BinaryViewer, UnsupportedByPath,
@@ -164,6 +169,8 @@ export default function App() {
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showAgentSetup, setShowAgentSetup] = useState(false);
   const [showModelSettings, setShowModelSettings] = useState(false);
+  const [showDataBackup, setShowDataBackup] = useState(false);
+  const [showUpdate, setShowUpdate] = useState(false);
   const [showPresets, setShowPresets] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [aiMenuOpen, setAiMenuOpen] = useState(false);
@@ -205,6 +212,8 @@ export default function App() {
   const newDocRef = useRef<() => void>(() => {});
   const editorHandleRef = useRef<TextEditorHandle | null>(null);
   const [agentOnline, setAgentOnline] = useState(false);
+  /** 心跳里的 agent 名（watch 用 --agent 的值），用来显示它的权限约束方式（2.0 E5）。 */
+  const [agentName, setAgentName] = useState<string | null>(null);
   const [tagFor, setTagFor] = useState<string | null>(null);
   const [verFor, setVerFor] = useState<string | null>(null);
   /** 阅读偏好由 App 持有：工具栏上的「Aa」外观入口与正文渲染共用同一份状态。
@@ -604,7 +613,11 @@ export default function App() {
     let dead = false;
     const tick = async () => {
       const r = await api.agentStatus().catch(() => null);
-      if (!dead && r) setAgentOnline(r.online);
+      if (!dead && r) {
+        setAgentOnline(r.online);
+        const name = r.online && typeof r.info?.name === "string" ? r.info.name : null;
+        setAgentName((previous) => previous === name ? previous : name);
+      }
     };
     tick();
     const h = setInterval(tick, 2000);
@@ -616,6 +629,10 @@ export default function App() {
     if (!isTauri()) return;
     void autoConnectAgent(api);
   }, []);
+
+  /* ── 2.0 F3：当前文档；打开 PDF 时自动读取它内嵌的标题、作者和年份 ── */
+  const currentDocPath = editor?.path ?? probe?.path ?? null;
+  useEmbeddedPdfMeta(currentDocPath, Boolean(currentDocPath && isPdfPath(currentDocPath)));
 
   /* ── 打开文件 ── */
 
@@ -1450,6 +1467,8 @@ export default function App() {
           onTheme={setTheme}
           onClose={closeSettings}
           onVersions={() => { setVerFor("sidebar.json"); setShowSettings(false); }}
+          onDataBackup={() => { setShowSettings(false); setShowDataBackup(true); }}
+          onCheckUpdate={() => { setShowSettings(false); setShowUpdate(true); }}
           onAgentSetup={() => { setShowSettings(false); setShowAgentSetup(true); }}
           onModelSettings={() => { setShowSettings(false); setShowModelSettings(true); }}
           onShortcuts={() => { setShowSettings(false); setShowShortcuts(true); }}
@@ -1493,6 +1512,17 @@ export default function App() {
           commitSidebar={commitSidebar}
           outlineSelected={leftTab === "outline"}
           onOutlineSelected={(selected) => setLeftTab(selected ? "outline" : "files")}
+          infoSelected={leftTab === "info"}
+          onInfoSelected={(selected) => setLeftTab(selected ? "info" : "files")}
+          info={<DocInfoPanel
+            path={currentDocPath}
+            active={leftTab === "info" && showSidebar}
+            progress={currentDocPath ? readingProgress.records.find((record) => record.path === currentDocPath) ?? null : null}
+            getRoot={() => viewerStageRef.current}
+            onOpenSource={openReadingSource}
+            onOpenFile={(target) => { void openPath(target); }}
+            onOpenKnowledge={openKnowledge}
+          />}
           outline={<DocumentOutline
             docKey={editor ? `editor:${editor.key}` : probe?.path ?? null}
             kind={editor ? "markdown" : probe?.kind ?? null}
@@ -1503,7 +1533,9 @@ export default function App() {
         /><ResizeHandle width={sidebarWidth} onChange={setSidebarWidth} /></>}
 
         <main className="main">
-          {probe?.name === "oneomi-tour.md" && <Onboarding key={`onboarding-${probe.path}`} practice onOpenSample={openPath} />}
+          {probe?.name === "oneomi-tour.md" && <Onboarding key={`onboarding-${probe.path}`} practice onOpenSample={openPath}
+            samplePath={probe.path} loadSignals={loadPracticeSignals}
+            onAsk={supportsWholeKnowledgeCheck && !editor ? openDocChat : undefined} onReview={openReview} />}
           {(probe || editor) && tabs.length > 0 && <div className="document-tabs" role="tablist" aria-label="打开的文件">
             {tabs.map(tab => (
               <div key={tab.path} className={`document-tab${probe?.path === tab.path ? " selected" : ""}`}>
@@ -1662,6 +1694,7 @@ export default function App() {
               current={editor?.path ?? probe?.path ?? null}
               page={page}
               agentOnline={agentOnline}
+              agentName={agentName}
               busy={busy}
               onTagContext={() => {}}
               requestedSession={chatRequest}
@@ -1757,6 +1790,8 @@ export default function App() {
         onOpenSettings={() => setShowSettings(true)}
         onOpenAgentSetup={() => setShowAgentSetup(true)}
         onOpenModelSettings={() => setShowModelSettings(true)}
+        onOpenDataBackup={() => setShowDataBackup(true)}
+        onCheckUpdate={() => setShowUpdate(true)}
         onOpenLibraryQa={openLibraryQa}
         onOpenDocChat={supportsWholeKnowledgeCheck && !editor ? openDocChat : undefined}
         onOpenPresets={() => setShowPresets(true)}
@@ -1770,6 +1805,8 @@ export default function App() {
 
       {showAgentSetup && <AgentSetupWizard onClose={() => setShowAgentSetup(false)} onConnected={() => setAgentOnline(true)} />}
       {showModelSettings && <ModelSettingsPanel onClose={() => setShowModelSettings(false)} />}
+      {showDataBackup && <DataBackupPanel onClose={() => setShowDataBackup(false)} />}
+      {showUpdate && <UpdatePanel onClose={() => setShowUpdate(false)} />}
       {showPresets && <ReadingPresetsPanel onClose={() => setShowPresets(false)} />}
       {showShortcuts && <ShortcutsDialog onClose={() => setShowShortcuts(false)} />}
 
@@ -1839,15 +1876,15 @@ function TagModal({
   }, [onClose]);
 
   return (
-    <div className="modal-mask" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h3>给文件打标签</h3>
+    <div className="modal-mask" role="presentation" onClick={onClose}>
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="tag-modal-title" onClick={(e) => e.stopPropagation()}>
+        <h3 id="tag-modal-title">给文件打标签</h3>
         <div className="modal-body">
           <div style={{ fontSize: 12, color: "var(--text-dim)", wordBreak: "break-all" }}>
             {path}
           </div>
           <div className="field">
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜已有标签" autoFocus />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜已有标签" aria-label="搜已有标签" autoFocus />
           </div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", maxHeight: 200, overflowY: "auto" }}>
             {list.map((t) => (
@@ -1864,6 +1901,7 @@ function TagModal({
               onChange={(e) => setNewTag(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && newTag.trim()) onPick(newTag.trim()); }}
               placeholder="回车确认"
+              aria-label="新建标签"
             />
           </div>
         </div>

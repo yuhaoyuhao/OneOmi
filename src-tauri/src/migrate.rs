@@ -196,6 +196,23 @@ fn is_lock_or_marker(name: &str) -> bool {
     name == DATA_VERSION_FILE || name == "oneomi-instance.lock" || name == BACKUP_DIR
 }
 
+/// 顶层文件名是否属于用户数据：JSON / JSONL，且不是通道、锁或版本标记。
+/// 迁移备份与数据导出（`data_backup`）共用这条规则。
+pub(crate) fn is_user_data_name(name: &str) -> bool {
+    (name.ends_with(".json") || name.ends_with(".jsonl"))
+        && !TRANSIENT_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+        && !is_lock_or_marker(name)
+}
+
+/// 恢复了旧数据版本的导出之后调用：版本号退回到备份的版本，
+/// 下次启动按正常流程先备份、再迁移。迁移必须可以重复执行，所以退回是安全的。
+pub(crate) fn rewind_version(dir: &Path, version: u32) -> Result<(), String> {
+    let path = dir.join(DATA_VERSION_FILE);
+    let mut file = read_version(&path)?.unwrap_or(VersionFile { version, history: Vec::new() });
+    file.version = version;
+    write_version(&path, &file)
+}
+
 /// 数据目录里除了实例锁之外还有任何东西，就视为 1.x 留下的数据。
 fn has_user_data(dir: &Path) -> bool {
     std::fs::read_dir(dir)
@@ -211,10 +228,8 @@ fn backup_candidates(dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mut out = Vec::new();
     for entry in std::fs::read_dir(dir).map_err(|error| format!("读取数据目录失败：{error}"))?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let is_data = name.ends_with(".json") || name.ends_with(".jsonl");
-        let transient = TRANSIENT_PREFIXES.iter().any(|prefix| name.starts_with(prefix));
         let is_file = entry.file_type().map(|kind| kind.is_file()).unwrap_or(false);
-        if is_data && !transient && is_file && !is_lock_or_marker(&name) {
+        if is_file && is_user_data_name(&name) {
             out.push(entry.path());
         }
     }

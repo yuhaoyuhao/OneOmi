@@ -52,6 +52,10 @@ interface Props {
   outline?: ReactNode;
   outlineSelected?: boolean;
   onOutlineSelected?: (selected: boolean) => void;
+  /** 2.0 F3/F4「信息」视图：给了内容，标签行就多一个「信息」。选中状态同样由 App 持有。 */
+  info?: ReactNode;
+  infoSelected?: boolean;
+  onInfoSelected?: (selected: boolean) => void;
 }
 
 type SidebarMutation = (state: SidebarState) => SidebarState;
@@ -181,10 +185,16 @@ export function Sidebar({
   outline,
   outlineSelected = false,
   onOutlineSelected,
+  info,
+  infoSelected = false,
+  onInfoSelected,
 }: Props) {
   const [tab, setTab] = useState<"files" | "tags">("files");
-  const showOutline = outline !== undefined && outlineSelected;
-  const selectView = (next: "files" | "tags") => { setTab(next); onOutlineSelected?.(false); };
+  const showInfo = info !== undefined && infoSelected;
+  const showOutline = outline !== undefined && outlineSelected && !showInfo;
+  /** 「文件」「标签」之外的视图：选中其一时文件区不显示。 */
+  const showExtra = showOutline || showInfo;
+  const selectView = (next: "files" | "tags") => { setTab(next); onOutlineSelected?.(false); onInfoSelected?.(false); };
   const moreRef = useRef<HTMLDetailsElement>(null);
   const [query, setQuery] = useState("");
   const [newFolder, setNewFolder] = useState<string | null>(null);
@@ -426,16 +436,16 @@ export function Sidebar({
         <div className="omi-tab-switch" role="tablist" aria-label="侧栏视图">
           <button
             type="button"
-            className={!showOutline && tab === "files" ? "is-active" : ""}
+            className={!showExtra && tab === "files" ? "is-active" : ""}
             role="tab"
-            aria-selected={!showOutline && tab === "files"}
+            aria-selected={!showExtra && tab === "files"}
             onClick={() => selectView("files")}
           >文件</button>
           <button
             type="button"
-            className={!showOutline && tab === "tags" ? "is-active" : ""}
+            className={!showExtra && tab === "tags" ? "is-active" : ""}
             role="tab"
-            aria-selected={!showOutline && tab === "tags"}
+            aria-selected={!showExtra && tab === "tags"}
             onClick={() => selectView("tags")}
           >标签</button>
           {outline !== undefined && (
@@ -444,11 +454,20 @@ export function Sidebar({
               className={showOutline ? "is-active" : ""}
               role="tab"
               aria-selected={showOutline}
-              onClick={() => onOutlineSelected?.(true)}
+              onClick={() => { onInfoSelected?.(false); onOutlineSelected?.(true); }}
             >目录</button>
           )}
+          {info !== undefined && (
+            <button
+              type="button"
+              className={showInfo ? "is-active" : ""}
+              role="tab"
+              aria-selected={showInfo}
+              onClick={() => { onOutlineSelected?.(false); onInfoSelected?.(true); }}
+            >信息</button>
+          )}
         </div>
-        {!showOutline && tab === "files" && (selectMode
+        {!showExtra && tab === "files" && (selectMode
           ? <button type="button" className="omi-select-toggle is-on" onClick={() => { setSelectMode(false); setSelectedPaths(new Set()); }}>完成</button>
           : (
             <details className="omi-sidebar-more" ref={moreRef}>
@@ -460,7 +479,7 @@ export function Sidebar({
           ))}
       </div>
 
-      {showOutline ? <div className="omi-sidebar-outline">{outline}</div> : <>
+      {showInfo ? <div className="omi-sidebar-outline omi-sidebar-info">{info}</div> : showOutline ? <div className="omi-sidebar-outline">{outline}</div> : <>
       <div className="omi-search-wrap">
         <span className="omi-search-icon" aria-hidden="true">⌕</span>
         <input
@@ -560,7 +579,7 @@ export function Sidebar({
 
             <SidebarSection title="置顶" count={visiblePinned.length}>
               {visiblePinned.length === 0 ? (
-                <EmptyRow text={search ? "没有匹配的置顶文件" : "置顶的文件会显示在这里"} />
+                <EmptyRow text={search ? "没有匹配的置顶文件" : "在文件行上点 ☆ 置顶，常用文件会显示在这里"} />
               ) : visiblePinned.slice(0, 60).map((path) => (
                 <FileRow
                   key={`pinned:${path}`}
@@ -605,6 +624,7 @@ export function Sidebar({
                     autoFocus
                     value={newFolder}
                     placeholder="输入分组名"
+                    aria-label="新分组名称"
                     onChange={(event) => setNewFolder(event.target.value)}
                     onKeyDown={(event) => {
                       if (event.key === "Enter") addFolder();
@@ -717,6 +737,21 @@ function FileRow({
     <div
       className={`omi-file-row${current === path ? " is-active" : ""}${dragging ? " is-dragging" : ""}${indented ? " is-indented" : ""}${selected ? " is-selected" : ""}`}
       onClick={() => selectMode ? onToggleSelected?.(path) : onSelect(path)}
+      // 键盘也能打开文件（2.0 H13）：回车或空格打开，菜单键或 Shift+F10 打标签。
+      // 多选模式下行内的复选框负责键盘操作，行本身不进 Tab 顺序。
+      role={selectMode ? undefined : "link"}
+      tabIndex={selectMode ? undefined : 0}
+      aria-current={current === path ? "page" : undefined}
+      onKeyDown={(event) => {
+        if (selectMode || event.target !== event.currentTarget) return;
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onSelect(path);
+        } else if (onTag && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
+          event.preventDefault();
+          onTag(path);
+        }
+      }}
       onContextMenu={(event) => {
         event.preventDefault();
         onTag?.(path);
@@ -1006,7 +1041,7 @@ function TagPanel({
   return (
     <>
       {visibleGroups.length === 0 && visibleUntagged.length === 0 && (
-        <EmptyRow text={search ? "没有匹配的标签或文件" : "右键文件可添加标签"} />
+        <EmptyRow text={search ? "没有匹配的标签或文件" : "右键文件（键盘：选中后按 Shift+F10）添加标签"} />
       )}
       {visibleGroups.map(([tag, paths]) => {
         const visiblePaths = paths.filter(hit).slice(0, 80);

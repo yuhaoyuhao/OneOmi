@@ -63,9 +63,13 @@ export function createChecks() {
  * stubs：模块说明符 → 替身。说明符按源文件里 import 的原样书写。
  * 没有替身的说明符走 options.resolve（返回 undefined 表示不处理），
  * 最后回落到真实的 node_modules。样式文件（*.css）一律得到空对象。
+ * `src/lib/motion.ts`（没有依赖的减少动态效果判断）默认给真身，各测试不必逐个登记。
  *
  * options.transform 在转译前改写源码，只用于被测模块依赖构建期注入的场合。
  */
+let motionModule = null;
+const MOTION_SPECIFIER = /^\.\.?\/(?:lib\/)?motion$/;
+
 export function loadTs(path, stubs = {}, options = {}) {
   const sourcePath = absolute(path);
   let source = readFileSync(sourcePath, "utf8");
@@ -84,6 +88,7 @@ export function loadTs(path, stubs = {}, options = {}) {
     if (Object.hasOwn(stubs, specifier)) return stubs[specifier];
     if (specifier.endsWith(".css")) return {};
     const resolved = options.resolve?.(specifier);
+    if (resolved === undefined && MOTION_SPECIFIER.test(specifier)) return (motionModule ??= loadTs("src/lib/motion.ts"));
     return resolved === undefined ? nativeRequire(specifier) : resolved;
   };
   const mod = { exports: {} };

@@ -5,21 +5,28 @@
  */
 
 import DOMPurify from "dompurify";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { AGENT_LABELS, AGENT_NAMES } from "../lib/agentNames";
 import { marked } from "marked";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { isWindows, shortcutLabel } from "../lib/platform";
 import {
+  addWorkdir,
   autoTitleSession,
   mergeChatSessionMeta,
   readChatDraft,
+  sessionWorkdirs,
   updateChatSessionMeta,
   writeChatDraft,
   type ChatSessionMeta,
 } from "../lib/chatSessions";
+import { openTask, type AgentTask, type TaskControl } from "../lib/agentTasks";
 import { sessionTrash, type DeletedSession } from "../lib/sessionTrash";
 import type { ChatMessage } from "../lib/types";
+import { AgentGuardBadge } from "./AgentGuardBadge";
+import { AgentReview } from "./AgentReview";
+import { AgentTaskCard } from "./AgentTaskCard";
 import { ArtifactCards, artifactPaths } from "./ArtifactCards";
 import {
   addAttachment,
@@ -37,6 +44,8 @@ interface Props {
   current: string | null;
   page: number;
   agentOnline: boolean;
+  /** 在线 agent 的名字（心跳里的 name）。用来显示权限约束方式（2.0 E5）。 */
+  agentName?: string | null;
   busy: boolean;
   onTagContext: (ctx: any) => void;
   onClose?: () => void;
@@ -124,6 +133,7 @@ export function ChatPanel({
   current,
   page,
   agentOnline,
+  agentName = null,
   busy,
   onTagContext,
   onClose,
@@ -175,6 +185,12 @@ export function ChatPanel({
   const [showTrash, setShowTrash] = useState(false);
   const [restoringSession, setRestoringSession] = useState<string | null>(null);
   const [resizing, setResizing] = useState(false);
+  /** 2.0 E2/E3：当前会话的 agent 任务（新的在前）。 */
+  const [tasks, setTasks] = useState<AgentTask[]>([]);
+  const [taskPending, setTaskPending] = useState<TaskControl | null>(null);
+  const [taskError, setTaskError] = useState<string | null>(null);
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  const [workdirError, setWorkdirError] = useState<string | null>(null);
 
   const panelRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -218,9 +234,42 @@ export function ChatPanel({
     return sessionMeta.find((item) => item.id === id)?.title || shortSession(id);
   }, [sessionMeta]);
 
-  const patchSessionMeta = useCallback((id: string, patch: Partial<Pick<ChatSessionMeta, "title" | "pinned" | "updatedAt" | "manualTitle">>) => {
+  const patchSessionMeta = useCallback((id: string, patch: Partial<Pick<ChatSessionMeta, "title" | "pinned" | "updatedAt" | "manualTitle" | "workdirs">>) => {
     setSessionMeta(updateChatSessionMeta(id, patch));
   }, []);
+
+  const refreshTasks = useCallback(async (id: string | null) => {
+    if (!id || !SESSION_ID_RE.test(id)) { setTasks([]); return; }
+    try {
+      const result = await api.agentTasks(id);
+      if (!deadRef.current && sidRef.current === id) setTasks(result.tasks);
+    } catch {
+      // 旧版宿主没有任务命令：不显示任务卡，对话照常可用。
+    }
+  }, []);
+
+  useEffect(() => {
+    setTasks([]);
+    setTaskError(null);
+    setReviewing(null);
+    if (!visible || !sid) return;
+    void refreshTasks(sid);
+    const timer = window.setInterval(() => { void refreshTasks(sid); }, 1500);
+    return () => window.clearInterval(timer);
+  }, [refreshTasks, sid, visible]);
+
+  const controlTask = useCallback(async (id: string, action: TaskControl) => {
+    setTaskPending(action);
+    setTaskError(null);
+    try {
+      await api.agentTaskControl(id, action);
+      // watch 每 0.4 秒取一次控制文件；稍等再刷新，状态才会变。
+      window.setTimeout(() => { void refreshTasks(sidRef.current); setTaskPending(null); }, 900);
+    } catch (error) {
+      setTaskError(`${{ pause: "暂停", resume: "继续", cancel: "取消" }[action]}失败：${errorMessage(error)}`);
+      setTaskPending(null);
+    }
+  }, [refreshTasks]);
 
   const refreshDeletedSessions = useCallback(async () => {
     try {
@@ -530,12 +579,15 @@ export function ChatPanel({
       styles.fontFamily = computed.fontFamily.slice(0, 90);
     }
     const submittedAttachments = attachmentsRef.current;
+    // 2.0 E6：每条消息都带上会话授权的目录，watch 只把这些目录交给 agent。
+    const grant = sessionWorkdirs(sessionMeta.find((item) => item.id === targetSid), current);
     const ctx = {
       ...(contextFields.file && current ? { path: current } : {}),
       ...(contextFields.file && current && contextFields.page && page > 0 ? { page } : {}),
       ...(selection ? { selection } : {}),
       ...(contextFields.file && Object.keys(styles).length ? { styles } : {}),
       ...(submittedAttachments.length ? { attachments: submittedAttachments } : {}),
+      workdirs: grant.dirs,
       at: new Date().toISOString(),
     };
     onTagContext(ctx);
@@ -555,7 +607,12 @@ export function ChatPanel({
       setSessions((items) => [result.id, ...items.filter((id) => id !== result.id)]);
       setSessionMeta(autoTitleSession(result.id, submittedDraft));
       // updatedAt 必须写进本地存储；只改 React state 会在下一次轮询合并时丢失。
-      setSessionMeta(updateChatSessionMeta(result.id, { updatedAt: Date.now() }));
+      // 默认目录在第一次交给 agent 时固定下来：之后换文件不会悄悄改变授权范围，
+      // 审阅写回时也按这份记录核对。
+      setSessionMeta(updateChatSessionMeta(result.id, {
+        updatedAt: Date.now(),
+        ...(grant.isDefault && grant.dirs.length ? { workdirs: grant.dirs } : {}),
+      }));
       if (agentOnline) setAwaitingAgent(true);
       // 请求返回前用户可能已切到别的会话；只在仍停留在发起会话时更新当前面板。
       if (sidRef.current === targetSid) {
@@ -580,7 +637,31 @@ export function ChatPanel({
       if (!deadRef.current) setSending(false);
       if (!agentOnline) setSendStartedAt(null);
     }
-  }, [agentOnline, contextFields, current, draft, msgs, onTagContext, page, sending, updateSid]);
+  }, [agentOnline, contextFields, current, draft, msgs, onTagContext, page, sending, sessionMeta, updateSid]);
+
+  /** 改会话授权的目录。还没有会话时先建一个草稿会话，目录记在它名下。 */
+  const changeWorkdirs = useCallback((next: string[]) => {
+    let target = sidRef.current;
+    if (!target || !SESSION_ID_RE.test(target)) {
+      target = makeSessionId();
+      draftSessionRef.current = true;
+      updateSid(target);
+    }
+    setWorkdirError(null);
+    patchSessionMeta(target, { workdirs: next });
+  }, [patchSessionMeta, updateSid]);
+
+  const pickWorkdir = useCallback(async (dirs: string[]) => {
+    try {
+      const picked = await openDialog({ directory: true, multiple: false, title: "选择 agent 可以读写的目录" });
+      if (typeof picked !== "string") return;
+      const result = addWorkdir(dirs, picked);
+      if (result.error) { setWorkdirError(result.error); return; }
+      changeWorkdirs(result.dirs);
+    } catch (error) {
+      setWorkdirError(`选择目录失败：${errorMessage(error)}`);
+    }
+  }, [changeWorkdirs]);
 
   const dragHasAttachment = (event: React.DragEvent) => dragMayHaveAttachment(Array.from(event.dataTransfer.types ?? []));
   const onComposerDragOver = (event: React.DragEvent<HTMLDivElement>) => {
@@ -687,6 +768,9 @@ export function ChatPanel({
     const needle = sessionQuery.trim().toLocaleLowerCase();
     return !needle || sessionTitle(id).toLocaleLowerCase().includes(needle) || id.toLocaleLowerCase().includes(needle);
   });
+  const grant = sessionWorkdirs(sid ? sessionMeta.find((item) => item.id === sid) : undefined, current);
+  const activeTask = openTask(tasks);
+  const reviewTask = reviewing ? tasks.find((task) => task.id === reviewing) ?? null : null;
   const statusLabel = busy ? "正在操作" : awaitingAgent ? "等待回复" : agentOnline ? "已接入" : "未接入";
   const elapsed = sendStartedAt ? Math.max(0, Math.floor((activityNow - sendStartedAt) / 1000)) : 0;
   const activity = resizing ? null : busy
@@ -739,6 +823,7 @@ export function ChatPanel({
           <strong title={sid ? sessionTitle(sid) : "Agent"}>{sid ? sessionTitle(sid) : "Agent"}</strong>
           <span className="chat-status" role="status" aria-live="polite">{statusLabel}</span>
         </div>
+        {agentOnline && agentName && <AgentGuardBadge agent={agentName} compact />}
         {onClose && (
           <button className="chat-icon-btn" type="button" onClick={onClose} aria-label="关闭 Agent 面板">×</button>
         )}
@@ -775,7 +860,7 @@ export function ChatPanel({
             <button type="button" onClick={() => setSessionMenu(false)} aria-label="关闭会话管理">×</button>
           </div>
           <div className="chat-session-manager-list">
-            {filteredSessions.length === 0 ? <div className="chat-session-manager-empty">还没有可管理的会话。</div> : filteredSessions.map((id) => {
+            {filteredSessions.length === 0 ? <div className="chat-session-manager-empty">还没有可管理的会话。在下方输入框发出第一条消息后，会话会出现在这里。</div> : filteredSessions.map((id) => {
               const meta = sessionMeta.find((item) => item.id === id);
               return (
                 <div key={id} className={`chat-session-row${id === sid ? " is-current" : ""}`}>
@@ -835,6 +920,17 @@ export function ChatPanel({
         </div>
       )}
       {replyNotice && <div className="chat-reply-notice" role="status">{replyNotice}</div>}
+      {activeTask && (
+        <AgentTaskCard
+          task={activeTask}
+          canPause={!isWindows()}
+          pending={taskPending}
+          error={taskError}
+          onControl={(action) => void controlTask(activeTask.id, action)}
+          onReview={() => setReviewing(activeTask.id)}
+          guard={<AgentGuardBadge agent={activeTask.agent} compact />}
+        />
+      )}
 
       <div className="chat-log" ref={logRef}>
         {!agentOnline && (
@@ -930,6 +1026,25 @@ export function ChatPanel({
           </section>
         )}
         {attachNotice && <div className="chat-attach-notice" role="status">{attachNotice}</div>}
+        <div className="chat-workdirs" role="group" aria-label="Agent 可以读写的目录">
+          <span className="chat-workdirs-label">可读写目录</span>
+          {grant.dirs.length === 0 && (
+            <span className="chat-workdirs-none">未授权 · agent 只能在任务输出目录里写文件</span>
+          )}
+          {grant.dirs.map((dir) => (
+            <span key={dir} className="chat-workdir-chip" title={dir}>
+              <span>{fileName(dir)}</span>
+              {grant.isDefault && <small>当前文件所在目录</small>}
+              <button
+                type="button"
+                onClick={() => changeWorkdirs(grant.dirs.filter((item) => item !== dir))}
+                aria-label={`取消授权目录 ${dir}`}
+              >×</button>
+            </span>
+          ))}
+          <button type="button" className="chat-context-add" onClick={() => void pickWorkdir(grant.dirs)}>＋ 目录</button>
+          {workdirError && <span className="chat-workdirs-error" role="alert">{workdirError}</span>}
+        </div>
         {savedDraftNotice && (
           <div className="chat-draft-notice">
             <span>发现上次未发送的草稿</span>
@@ -979,7 +1094,7 @@ export function ChatPanel({
             ref={textareaRef}
             value={draft}
             rows={2}
-            placeholder={`说点什么…（${isWindows() ? shortcutLabel("⌘↵") : "⌘↵ / Ctrl↵"} 发送）`}
+            placeholder={`${activeTask ? "追加说明，交给当前任务" : "说点什么"}…（${isWindows() ? shortcutLabel("⌘↵") : "⌘↵ / Ctrl↵"} 发送）`}
             aria-label="发送给 Agent 的消息"
             aria-keyshortcuts="Control+Enter Meta+Enter"
             onPointerDown={captureSelection}
@@ -993,6 +1108,19 @@ export function ChatPanel({
           </button>
         </div>
       </div>
+      {reviewTask && (
+        <AgentReview
+          task={reviewTask}
+          authorized={grant.dirs}
+          onClose={() => setReviewing(null)}
+          onFinished={(message) => {
+            setReviewing(null);
+            setReplyNotice(message);
+            window.setTimeout(() => setReplyNotice((value) => value === message ? null : value), 5200);
+            void refreshTasks(sidRef.current);
+          }}
+        />
+      )}
     </aside>
   );
 }

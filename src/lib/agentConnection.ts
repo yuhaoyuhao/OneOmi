@@ -3,6 +3,7 @@
 // 偏好只存在本机 localStorage：选了哪个 Agent、启动 OneOmi 时是否自动连接。
 // 读写失败（隐私模式、存储被禁）时按默认值处理，不影响手动连接。
 
+import { readGuardAck } from "./agentGuards";
 import { AGENT_NAMES, type AgentName } from "./agentNames";
 import type { AgentHostStatus } from "./api";
 
@@ -41,12 +42,15 @@ interface HostApi {
  * 启动时按偏好自动连接。已有 Agent 在线（包括终端方式）或 App 已经在管理 watch 时不做事。
  * 失败不抛出：用户仍可以在接入向导里手动连接，并在日志里看原因。
  */
-export async function autoConnectAgent(host: HostApi): Promise<"disabled" | "skipped" | "started" | "failed"> {
+export async function autoConnectAgent(host: HostApi): Promise<"disabled" | "skipped" | "needs-ack" | "started" | "failed"> {
   if (!readAutoConnect()) return "disabled";
+  const agent = readAgentChoice();
+  // 2.0 E5：只受提示词约束的 agent 没有确认过就不自动连接，等用户在接入向导里确认。
+  if (!readGuardAck(agent)) return "needs-ack";
   try {
     const current = await host.agentHostStatus();
     if (current.online || current.hosted) return "skipped";
-    await host.agentHostStart(readAgentChoice());
+    await host.agentHostStart(agent);
     return "started";
   } catch {
     return "failed";

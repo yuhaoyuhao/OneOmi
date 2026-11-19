@@ -30,6 +30,7 @@ import { bilingualSurfaceChanged, registerBilingualSurface, useBilingualMode } f
 import { groupPdfParagraphs, lineFromRect, paragraphAt, pdfLinesFromItems, translatableTexts, type PdfParagraph } from "../lib/pdfParagraphs";
 import { PdfBilingualPane, type PdfParagraphPage } from "./PdfBilingualPane";
 import { useSecondaryViewer } from "../lib/viewerRole";
+import { scrollMotion } from "../lib/motion";
 import "./pdf.css";
 
 /* 缩放范围与步长。范围 50%–400% 是用户明确选定的；菜单命令与页面右下角的
@@ -1712,12 +1713,12 @@ export function PdfViewer({
     const host = hostRef.current;
     if (isContinuousLayout(layout)) {
       host?.querySelector<HTMLElement>(`.omi-pdf-page-slot[data-page='${next}']`)
-        ?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+        ?.scrollIntoView?.({ block: "start", behavior: scrollMotion() });
     } else {
       // 单页/双页布局下由 paint 负责重画，这里只需要等它落地后再滚。
       later(() => {
         host?.querySelector<HTMLElement>(`.omi-pdf-page-slot[data-page='${next}']`)
-          ?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+          ?.scrollIntoView?.({ block: "center", behavior: scrollMotion() });
       }, 120);
     }
   }, [layout, later, onPageChange]);
@@ -1763,7 +1764,7 @@ export function PdfViewer({
     if (!pageState) return;
     const range = rangeForOffsets(pageState.textLayer, searchFlash.start, searchFlash.end);
     if (!range) return;
-    range.startContainer.parentElement?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    range.startContainer.parentElement?.scrollIntoView?.({ block: "center", behavior: scrollMotion() });
     const pageRect = pageState.root.getBoundingClientRect();
     const layer = document.createElement("div");
     layer.className = "omi-pdf-search-mark";
@@ -1916,7 +1917,7 @@ export function PdfViewer({
     if (focusAnnotationId) {
       const target = [...overlay.querySelectorAll<HTMLElement>("[data-annotation-id]")].find((item) => item.dataset.annotationId === focusAnnotationId);
       if (target) {
-        target.scrollIntoView?.({ block: "center", behavior: "smooth" });
+        target.scrollIntoView?.({ block: "center", behavior: scrollMotion() });
         target.classList.add("omi-pdf-annotation-focus");
         later(() => target.classList.remove("omi-pdf-annotation-focus"), 1300, true);
       }
@@ -1972,7 +1973,7 @@ export function PdfViewer({
     const current = document.getSelection();
     current?.removeAllRanges();
     current?.addRange(range);
-    range.startContainer.parentElement?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    range.startContainer.parentElement?.scrollIntoView?.({ block: "center", behavior: scrollMotion() });
     setFocusNotice("已定位 AI 引用出处。");
   }, [focusExpectedHash, focusSource, path]);
 
@@ -2381,7 +2382,7 @@ export function PdfViewer({
     // 等高亮画好后把它滚进视野（放大阅读时段落可能在视口外）。
     window.setTimeout(() => {
       const target = [...(hostRef.current?.querySelectorAll<HTMLElement>(".omi-pdf-para-hl") ?? [])][0];
-      target?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+      target?.scrollIntoView?.({ block: "center", behavior: scrollMotion() });
     }, 0);
   }, []);
 
@@ -2785,19 +2786,19 @@ export function PdfViewer({
       {lookup && <LookupPopover request={lookup} onClose={() => setLookup(null)} />}
       {showNewComposer && selection && newMode && (
         <div className="omi-pdf-composer" style={{ left: composerLeft, top: composerTop }} role="dialog" aria-label={newMode === "card" ? "保存思考卡片" : "保存 PDF 标注"}>
-          <div className="omi-pdf-composer-heading"><strong>{newMode === "card" ? "思考卡片" : "添加标注"}</strong><button type="button" onClick={requestClose}>×</button></div>
+          <div className="omi-pdf-composer-heading"><strong>{newMode === "card" ? "思考卡片" : "添加标注"}</strong><button type="button" onClick={requestClose} aria-label="关闭">×</button></div>
           <div className="omi-pdf-quote">“{selection.quote}”</div>
-          <textarea autoFocus rows={3} value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} placeholder={newMode === "card" ? "写下你的想法…" : "补充一点说明（可选）"} />
+          <textarea autoFocus rows={3} value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} placeholder={newMode === "card" ? "写下你的想法…" : "补充一点说明（可选）"} aria-label={newMode === "card" ? "卡片里的想法" : "标注说明"} />
           <div className="omi-pdf-actions"><button type="button" onClick={requestClose}>取消</button><button type="button" className="primary" disabled={saving} onClick={() => void saveNew(newMode, noteDraft)}>{saving ? "保存中…" : "保存"}</button></div>
           {confirmClose && <div className="omi-pdf-confirm">草稿尚未保存，确定放弃吗？<div><button type="button" onClick={() => setConfirmClose(false)}>继续编辑</button><button type="button" className="danger" onClick={() => { setConfirmClose(false); setSelection(null); setNewMode(null); setNoteDraft(""); }}>放弃草稿</button></div></div>}
         </div>
       )}
       {showExistingComposer && activeAnnotation && (
         <div className="omi-pdf-composer omi-pdf-existing" role="dialog" aria-label="编辑 PDF 标注">
-          <div className="omi-pdf-composer-heading"><strong>{activeAnnotation.isCard ? "思考卡片" : "标注"}</strong><button type="button" onClick={requestClose}>×</button></div>
+          <div className="omi-pdf-composer-heading"><strong>{activeAnnotation.isCard ? "思考卡片" : "标注"}</strong><button type="button" onClick={requestClose} aria-label="关闭">×</button></div>
           <div className="omi-pdf-quote">“{activeAnnotation.quote}”</div>
           {!activeAnnotation.isCard && <HighlightColorPicker current={activeAnnotation.color} disabled={saving} onPick={(color) => void recolorExisting(color)} />}
-          <textarea rows={3} value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} placeholder="记录一点想法…" />
+          <textarea rows={3} value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} placeholder="记录一点想法…" aria-label={activeAnnotation.isCard ? "卡片里的想法" : "标注说明"} />
           <div className="omi-pdf-actions"><button type="button" className="danger" disabled={saving} onClick={() => void removeExisting()}>删除</button><button type="button" disabled={saving} onClick={() => void toggleCard()}>{activeAnnotation.isCard ? "取消卡片" : "转为思考卡片"}</button><button type="button" className="primary" disabled={saving} onClick={() => void saveExisting()}>{saving ? "保存中…" : "保存"}</button></div>
           {onReadingAi && <div className="omi-pdf-ai-actions"><button type="button" disabled={saving || draftDirty} onClick={() => askAi("ask")}>问这段 · 带出处</button><button type="button" disabled={saving || draftDirty} onClick={() => askAi("check")}>检查我的理解</button>{draftDirty && <small>先保存想法，再交给 AI 检查。</small>}</div>}
           {confirmClose && <div className="omi-pdf-confirm">草稿尚未保存，确定放弃吗？<div><button type="button" onClick={() => setConfirmClose(false)}>继续编辑</button><button type="button" className="danger" onClick={() => { setConfirmClose(false); setActiveId(null); setNoteDraft(""); }}>放弃草稿</button></div></div>}

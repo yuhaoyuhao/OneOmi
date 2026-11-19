@@ -4,7 +4,15 @@ export interface ChatSessionMeta {
   pinned: boolean;
   updatedAt: number;
   manualTitle: boolean;
+  /**
+   * 2.0 E6：agent 可以读写的目录。没有设置（undefined）时用当前文件所在目录；
+   * 设置为空数组表示不授权任何目录，agent 只在任务的输出目录里写文件。
+   */
+  workdirs?: string[];
 }
+
+/** 一个会话最多授权的目录数，与 CLI 的 MAX_WORKDIRS 一致。 */
+export const MAX_SESSION_WORKDIRS = 5;
 
 const STORAGE_KEY = "oneomi.chat-session-meta.v1";
 
@@ -26,12 +34,16 @@ function readAll(): ChatSessionMeta[] {
       if (!item || typeof item !== "object") return [];
       const entry = item as Partial<ChatSessionMeta>;
       if (typeof entry.id !== "string" || !entry.id) return [];
+      const workdirs = Array.isArray(entry.workdirs)
+        ? entry.workdirs.filter((dir): dir is string => typeof dir === "string" && dir.length > 0).slice(0, MAX_SESSION_WORKDIRS)
+        : undefined;
       return [{
         id: entry.id,
         title: typeof entry.title === "string" ? entry.title : "",
         pinned: entry.pinned === true,
         updatedAt: Number.isFinite(entry.updatedAt) ? Number(entry.updatedAt) : 0,
         manualTitle: entry.manualTitle === true,
+        ...(workdirs ? { workdirs } : {}),
       }];
     });
   } catch {
@@ -72,7 +84,7 @@ export function mergeChatSessionMeta(ids: string[]): ChatSessionMeta[] {
 
 export function updateChatSessionMeta(
   id: string,
-  patch: Partial<Pick<ChatSessionMeta, "title" | "pinned" | "updatedAt" | "manualTitle">>,
+  patch: Partial<Pick<ChatSessionMeta, "title" | "pinned" | "updatedAt" | "manualTitle" | "workdirs">>,
 ): ChatSessionMeta[] {
   const items = readAll();
   const at = items.findIndex((item) => item.id === id);
@@ -88,6 +100,35 @@ export function updateChatSessionMeta(
   else items[at] = next;
   writeAll(items);
   return readChatSessionMeta();
+}
+
+/**
+ * 2.0 E6：会话实际授权的目录。没有设置时是当前文件所在目录（isDefault 为 true）；
+ * 没有打开文件时为空。
+ */
+export function sessionWorkdirs(meta: Pick<ChatSessionMeta, "workdirs"> | undefined, currentFile: string | null): { dirs: string[]; isDefault: boolean } {
+  if (meta?.workdirs) return { dirs: meta.workdirs, isDefault: false };
+  if (!currentFile) return { dirs: [], isDefault: true };
+  const index = Math.max(currentFile.lastIndexOf("/"), currentFile.lastIndexOf("\\"));
+  // 「/a.md」的父目录是根目录：根目录不能授权，按没有目录处理。
+  const dir = index > 0 ? currentFile.slice(0, index) : "";
+  return { dirs: dir && !/^[A-Za-z]:$/.test(dir) ? [dir] : [], isDefault: true };
+}
+
+/** 加一个目录：去重，已被上层目录覆盖的不加，加入的目录覆盖的子目录去掉，最多 5 个。 */
+export function addWorkdir(dirs: string[], dir: string): { dirs: string[]; error: string | null } {
+  const norm = (path: string) => path.replace(/[\\/]+$/, "");
+  const inside = (child: string, parent: string) => {
+    const c = norm(child);
+    const p = norm(parent);
+    return c === p || c.startsWith(`${p}/`) || c.startsWith(`${p}\\`);
+  };
+  const target = norm(dir);
+  if (!target) return { dirs, error: "目录路径为空" };
+  if (dirs.some((existing) => inside(target, existing))) return { dirs, error: "这个目录已经在授权范围里" };
+  const next = [...dirs.filter((existing) => !inside(existing, target)), target];
+  if (next.length > MAX_SESSION_WORKDIRS) return { dirs, error: `最多授权 ${MAX_SESSION_WORKDIRS} 个目录` };
+  return { dirs: next, error: null };
 }
 
 export function readChatDraft(id: string): string {

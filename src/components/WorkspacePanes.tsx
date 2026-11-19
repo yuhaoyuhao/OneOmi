@@ -10,6 +10,7 @@ import {
   type OutlineEntry,
   type RightPaneTab,
 } from "../lib/workspaceLayout";
+import { scrollMotion } from "../lib/motion";
 import "./panes.css";
 
 /**
@@ -189,14 +190,14 @@ export function DocumentOutline({ docKey, kind, active, getRoot, onOpenViewerOut
                     title={entry.text}
                     onClick={() => {
                       setCurrent(entry.index);
-                      elementsRef.current[entry.index]?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+                      elementsRef.current[entry.index]?.scrollIntoView?.({ block: "start", behavior: scrollMotion() });
                     }}
                   >{entry.text}</button>
                 </li>
               ))}
             </ol>
           </nav>
-        : <p className="doc-outline-empty">{ownOutline ? "这类文档的目录在阅读器里。" : "这篇文档没有标题，无法生成目录。"}</p>}
+        : <p className="doc-outline-empty">{ownOutline ? "这类文档的目录在阅读器里。" : "这篇文档没有标题，无法生成目录。Markdown 里以 # 开头的行会成为标题。"}</p>}
       {ownOutline && <button type="button" className="tool-btn doc-outline-viewer" onClick={onOpenViewerOutline}>打开阅读器的目录</button>}
     </div>
   );

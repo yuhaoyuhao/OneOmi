@@ -5,8 +5,11 @@
  * 两侧都可以收起；宽度、标签、开合状态随工作现场保存。
  */
 
-/** 左栏是否停在「目录」。"files" 包括文件和标签两个视图，二者的切换由 Sidebar 自己记。 */
-export type LeftPaneTab = "files" | "outline";
+/**
+ * 左栏停在哪个视图。"files" 包括文件和标签两个视图，二者的切换由 Sidebar 自己记。
+ * "info" 是当前文档的元数据与相关内容（2.0 F3/F4）。
+ */
+export type LeftPaneTab = "files" | "outline" | "info";
 export type RightPaneTab = "notes" | "chat" | "studio";
 
 export const RIGHT_PANE_TABS: { id: RightPaneTab; label: string }[] = [
@@ -25,7 +28,7 @@ export function clampWidth(value: unknown, range: { min: number; max: number; fa
 }
 
 export function isLeftPaneTab(value: unknown): value is LeftPaneTab {
-  return value === "files" || value === "outline";
+  return value === "files" || value === "outline" || value === "info";
 }
 
 export function isRightPaneTab(value: unknown): value is RightPaneTab {

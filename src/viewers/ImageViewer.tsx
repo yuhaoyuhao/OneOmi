@@ -68,12 +68,12 @@ export function ImageViewer({ path, onZoomRegister }: Props) {
     <>
       <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
         <button className="tool-btn" onClick={() => { setFit(true); setZoom(1); }}>适应</button>
-        <button className="tool-btn" onClick={() => { setFit(false); setZoom(1); }}>1:1</button>
-        <button className="tool-btn" onClick={() => setZoom((z) => Math.max(0.05, z / 1.25))}>−</button>
+        <button className="tool-btn" onClick={() => { setFit(false); setZoom(1); }} aria-label="实际大小" title="实际大小">1:1</button>
+        <button className="tool-btn" onClick={() => setZoom((z) => Math.max(0.05, z / 1.25))} aria-label="缩小" title="缩小">−</button>
         <span style={{ fontSize: 11, color: "var(--text-faint)", minWidth: 42, textAlign: "center" }}>
           {Math.round(zoom * 100)}%
         </span>
-        <button className="tool-btn" onClick={() => setZoom((z) => Math.min(20, z * 1.25))}>+</button>
+        <button className="tool-btn" onClick={() => setZoom((z) => Math.min(20, z * 1.25))} aria-label="放大" title="放大">+</button>
       </div>
       <div className="viewer-wrap">
         <div className="img-stage">

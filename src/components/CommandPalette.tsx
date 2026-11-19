@@ -29,6 +29,8 @@ export interface CommandPaletteProps {
   onOpenSettings: () => void;
   onOpenAgentSetup: () => void;
   onOpenModelSettings?: () => void;
+  onOpenDataBackup?: () => void;
+  onCheckUpdate?: () => void;
   onOpenLibraryQa?: () => void;
   /** 和当前文档对话；没有可对话的文档时宿主不传。 */
   onOpenDocChat?: () => void;
@@ -103,6 +105,8 @@ export function CommandPalette({
   onOpenSettings,
   onOpenAgentSetup,
   onOpenModelSettings,
+  onOpenDataBackup,
+  onCheckUpdate,
   onOpenLibraryQa,
   onOpenReview,
   onOpenStudio,
@@ -210,11 +214,13 @@ export function CommandPalette({
     ...(onOpenDocChat ? [{ id: "cmd-doc-chat", kind: "command" as const, title: "文档对话", detail: "和当前文档连续对话，回答带出处", keywords: "document chat ask question 文档 对话 提问 问这篇", action: () => { onClose(); onOpenDocChat(); } }] : []),
     ...(onOpenPresets ? [{ id: "cmd-presets", kind: "command" as const, title: "编辑预设动作", detail: "解释、总结、翻译等一键提问", keywords: "preset prompt action 预设 动作 提示词 解释 翻译 总结", action: () => { onClose(); onOpenPresets(); } }] : []),
     ...(onOpenModelSettings ? [{ id: "cmd-model-settings", kind: "command" as const, title: "模型设置", detail: "Codex、API key 或本机模型", keywords: "model api key ollama lm studio claude openai 模型 密钥", action: () => { onClose(); onOpenModelSettings(); } }] : []),
+    ...(onOpenDataBackup ? [{ id: "cmd-data-backup", kind: "command" as const, title: "导出与恢复数据", detail: "标注、卡片、复习记录与会话", keywords: "backup export restore 备份 导出 恢复 迁移", action: () => { onClose(); onOpenDataBackup(); } }] : []),
+    ...(onCheckUpdate ? [{ id: "cmd-check-update", kind: "command" as const, title: "检查更新", detail: "只请求版本清单，校验签名后再安装", keywords: "update upgrade version 更新 升级 版本", action: () => { onClose(); onCheckUpdate(); } }] : []),
     { id: "cmd-sidebar", kind: "command", title: "显示或隐藏侧栏", keywords: "sidebar layout 侧栏", action: () => { onClose(); onToggleSidebar(); } },
     { id: "cmd-focus", kind: "command", title: "切换专注阅读", detail: "收起侧栏、面板与浮动控件", keywords: "focus zen 专注", action: () => { onClose(); onToggleFocus(); } },
     { id: "cmd-settings", kind: "command", title: "外观与设置", keywords: "settings theme 设置 主题", action: () => { onClose(); onOpenSettings(); } },
     { id: "cmd-shortcuts", kind: "command", title: "查看全部快捷键", keywords: "shortcut keyboard 快捷键", action: () => { onClose(); onShowShortcuts(); } },
-  ], [onClose, onNew, onOpenAgentSetup, onOpenChat, onOpenFolder, onOpenKnowledge, onOpenLibraryQa, onOpenDocChat, onOpenModelSettings, onOpenNotes, onOpenPresets, onOpenReview, onOpenStudio, onOpenMindmap, onOpenSettings, onPickFile, onShowShortcuts, onToggleFocus, onToggleSidebar]);
+  ], [onClose, onNew, onOpenAgentSetup, onOpenChat, onOpenFolder, onOpenKnowledge, onOpenLibraryQa, onOpenDocChat, onOpenModelSettings, onOpenDataBackup, onCheckUpdate, onOpenNotes, onOpenPresets, onOpenReview, onOpenStudio, onOpenMindmap, onOpenSettings, onPickFile, onShowShortcuts, onToggleFocus, onToggleSidebar]);
 
   const items = useMemo<ResultItem[]>(() => {
     const needle = normalize(query);

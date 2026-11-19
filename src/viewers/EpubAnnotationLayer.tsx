@@ -307,7 +307,7 @@ export function EpubAnnotationLayer({
           </div>
           <div className="omi-annotation-quote">“{selection.quote}”</div>
           <textarea autoFocus value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} disabled={saving} rows={3}
-            placeholder={newMode === "card" ? "写下你的想法…" : "补充一点说明（可选）"} />
+            placeholder={newMode === "card" ? "写下你的想法…" : "补充一点说明（可选）"} aria-label={newMode === "card" ? "卡片里的想法" : "标注说明"} />
           {error && <div className="omi-annotation-error" role="alert">{error}</div>}
           <div className="omi-annotation-actions">
             <button disabled={saving} onClick={closePopovers}>取消</button>
@@ -325,7 +325,7 @@ export function EpubAnnotationLayer({
           </div>
           <div className="omi-annotation-quote">“{activeAnnotation.quote}”</div>
           {!activeAnnotation.isCard && <HighlightColorPicker current={activeAnnotation.color} disabled={saving} onPick={(color) => void updateExisting({ color }, false)} />}
-          <textarea value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} disabled={saving} rows={3} placeholder="记录一点想法…" />
+          <textarea value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} disabled={saving} rows={3} placeholder="记录一点想法…" aria-label={activeAnnotation.isCard ? "卡片里的想法" : "标注说明"} />
           {error && <div className="omi-annotation-error" role="alert">{error}</div>}
           <div className="omi-annotation-actions">
             <button className="danger" disabled={saving} onClick={() => void removeExisting()}>删除</button>

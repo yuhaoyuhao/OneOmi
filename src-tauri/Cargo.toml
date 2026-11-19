@@ -34,7 +34,9 @@ tokenizers = { version = "=0.21.4", default-features = false, features = ["fancy
 quick-xml = "0.42"
 sha1 = "0.10.6"
 ureq = "3"
-keyring = { version = "3", features = ["apple-native", "windows-native"] }
+# 更新包的 Ed25519 验签（2.0 I5）。ureq 的 rustls 已经依赖同一版本，不增加新的下载。
+ring = "0.17"
+keyring ={ version = "3", features = ["apple-native", "windows-native"] }
 
 # Windows 上用 Job Object 终止整棵子进程树，并查询进程是否存活。
 [target.'cfg(windows)'.dependencies]

@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { AGENT_LABELS, AGENT_NAMES, type AgentName } from "../lib/agentNames";
 import { api, type AgentHostStatus, type AgentSetupStatus } from "../lib/api";
 import { logTime, readAgentChoice, readAutoConnect, writeAgentChoice, writeAutoConnect } from "../lib/agentConnection";
+import { guardOf, needsGuardAck, readGuardAck, writeGuardAck } from "../lib/agentGuards";
 import { useFocusTrap } from "../lib/useFocusTrap";
+import { AgentGuardBadge } from "./AgentGuardBadge";
 import "./agent-setup.css";
 
 interface Props {
@@ -12,7 +14,7 @@ interface Props {
 
 const AGENT_NOTES: Record<AgentName, string> = {
   codex: "推荐。阅读 AI 与右侧工作台都使用本机 Codex CLI。",
-  claude: "支持进程级权限拦截，适合需要长期工作的任务。",
+  claude: "删除与外发命令在工具层被禁用，适合需要长期工作的任务。",
   minimax: "通过 mcode 无头模式接入，需要本机已安装并登录。",
   hermes: "通过命令行接入，操作权限由该 Agent 自己管理。",
 };
@@ -38,6 +40,8 @@ export function AgentSetupWizard({ onClose, onConnected }: Props) {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastChecked, setLastChecked] = useState<number | null>(null);
+  /** 2.0 E5：只受提示词约束的 agent 连接前要确认一次。 */
+  const [ackPending, setAckPending] = useState(false);
   // 快速切换 Agent 时，较早发出的检测可能更晚返回；只采纳最后一次请求。
   const checkSeqRef = useRef(0);
   const onConnectedRef = useRef(onConnected);
@@ -67,6 +71,7 @@ export function AgentSetupWizard({ onClose, onConnected }: Props) {
 
   useEffect(() => {
     setStatus(null);
+    setAckPending(false);
     writeAgentChoice(agent);
     void check(agent);
   }, [agent]);
@@ -110,7 +115,10 @@ export function AgentSetupWizard({ onClose, onConnected }: Props) {
     }
   };
 
-  const connect = async () => {
+  const connect = async (acknowledged = false) => {
+    if (acknowledged) writeGuardAck(agent, true);
+    else if (!readGuardAck(agent)) { setAckPending(true); return; }
+    setAckPending(false);
     setConnecting(true);
     setError(null);
     try {
@@ -199,6 +207,7 @@ export function AgentSetupWizard({ onClose, onConnected }: Props) {
                 >
                   <span className="agent-setup-radio" aria-hidden="true" />
                   <strong>{AGENT_LABELS[name]}</strong>
+                  <AgentGuardBadge agent={name} compact />
                   <small>{AGENT_NOTES[name]}</small>
                 </button>
               ))}
@@ -228,17 +237,41 @@ export function AgentSetupWizard({ onClose, onConnected }: Props) {
 
             {error && <div className="agent-setup-error" role="alert">{error}</div>}
 
+            <p className="agent-guard-summary" data-testid="agent-guard-summary">
+              <AgentGuardBadge agent={agent} /> {guardOf(agent).summary}
+            </p>
+            {ackPending && (
+              <div className="agent-guard-confirm" role="alertdialog" aria-labelledby="agent-guard-confirm-title" aria-describedby="agent-guard-confirm-body">
+                <strong id="agent-guard-confirm-title">{AGENT_LABELS[agent]} 只受提示词约束</strong>
+                <div id="agent-guard-confirm-body">
+                  <p>OneOmi 不能在进程层面拦截它。下面两条只写在给它的提示词里，模型可以不遵守：</p>
+                  <ul>
+                    <li>不删除文件</li>
+                    <li>不把你的数据发到外部</li>
+                  </ul>
+                  <p>它改的文件仍先放进审阅副本，但它能直接读写本机其他位置。需要这两条硬性生效时，改用 Codex 或 Claude Code。</p>
+                </div>
+                <div className="agent-guard-confirm-actions">
+                  <button type="button" className="agent-setup-primary" onClick={() => void connect(true)}>我了解，继续连接</button>
+                  <button type="button" className="agent-setup-secondary" onClick={() => setAckPending(false)}>取消</button>
+                </div>
+              </div>
+            )}
+
             <div className="agent-setup-connect-row">
               {managed ? (
                 <button type="button" className="agent-setup-secondary" disabled={stopping} onClick={() => void disconnect()}>{stopping ? "正在断开…" : "断开"}</button>
               ) : (
-                <button type="button" className="agent-setup-primary" disabled={!canConnect} onClick={() => void connect()}>{connecting ? "正在连接…" : external ? "已通过终端连接" : `连接 ${AGENT_LABELS[agent]}`}</button>
+                <button type="button" className="agent-setup-primary" disabled={!canConnect || ackPending} onClick={() => void connect()}>{connecting ? "正在连接…" : external ? "已通过终端连接" : `连接 ${AGENT_LABELS[agent]}`}</button>
               )}
               <label className="agent-setup-auto">
                 <input type="checkbox" checked={autoConnect} onChange={(event) => toggleAutoConnect(event.target.checked)} />
                 启动 OneOmi 时自动连接
               </label>
             </div>
+            {autoConnect && needsGuardAck(agent) && !readGuardAck(agent) && (
+              <p className="agent-guard-summary">{AGENT_LABELS[agent]} 要先手动连接并确认一次，之后才会自动连接。</p>
+            )}
 
             <details className="agent-setup-log" open={logOpen} onToggle={(event) => setLogOpen((event.currentTarget as HTMLDetailsElement).open)}>
               <summary>连接日志{logLines.length ? ` · ${logLines.length} 行` : ""}</summary>

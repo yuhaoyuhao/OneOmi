@@ -22,12 +22,15 @@
   --bg-active: rgba(0, 0, 0, 0.08);
   --border: rgba(0, 0, 0, 0.1);
   --border-strong: rgba(0, 0, 0, 0.18);
+  /* 文字色与三种底色（--bg、--bg-sunken、--bg-raised）的对比度都不低于 4.5:1（2.0 H13，
+     scripts/a11y-test.mjs 检查三套主题）。改这些值之前先跑那个测试。 */
   --text: #373a34;
-  --text-dim: #6b6e65;
-  --text-faint: #8a8d84;
-  --accent: #557743;
+  --text-dim: #5a5d55;
+  --text-faint: #686b62;
+  --accent: #4d6d3c;
   --accent-soft: rgba(85, 119, 67, 0.1);
-  --danger: #d64545;
+  --danger: #c53030;
+  --on-accent: #fff;
 
   /* ── 阴影（--shadow 随主题变化） ── */
   --shadow: 0 4px 20px rgba(42, 45, 36, 0.08);
@@ -49,7 +52,6 @@
     "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
 
   /* ── 颜色 · 通用（不随主题变化的基础色） ── */
-  --on-accent: #fff;
   --black: #000;
   --success: #34c759;
   --warning: #ff9f0a;
@@ -79,7 +81,7 @@
   --mark-purple: #a387d6;
 
   /* ── 颜色 · 警示与类别（告警文字、边框与类别标识） ── */
-  --warn: #b76a22;
+  --warn: #9a5a1c;
   --warn-border: #b77a3f;
   --warn-icon: #9d642c;
   --warn-dot: #bb7d36;
@@ -258,6 +260,10 @@
     --text-faint: #919889;
     --accent: #a1be8f;
     --accent-soft: rgba(161, 190, 143, 0.14);
+    /* 浅绿色按钮上用深色字：白字只有 2:1。 */
+    --on-accent: #1b1d1a;
+    --danger: #ff6b6b;
+    --warn: #e0a35c;
     --shadow: 0 10px 34px rgba(0, 0, 0, 0.55);
   }
 
@@ -286,6 +292,9 @@
   --text-faint: #919889;
   --accent: #a1be8f;
   --accent-soft: rgba(161, 190, 143, 0.14);
+  --on-accent: #1b1d1a;
+  --danger: #ff6b6b;
+  --warn: #e0a35c;
   --shadow: 0 8px 28px rgba(0, 0, 0, 0.3);
 }
 
@@ -849,6 +858,10 @@ table.grid tr:hover td { background: var(--bg-hover); }
 .onboarding-thread > .tool-btn { flex-shrink: 0; white-space: nowrap; }
 .onboarding-thread strong { font-size: var(--fs-13); }
 .onboarding-thread span { color: var(--text-dim); font-size: var(--fs-12); }
+.onboarding-practice-steps { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-14); margin: var(--space-4) 0 0; padding: 0; list-style: none; color: var(--text-faint); font-size: var(--fs-11); }
+.onboarding-practice-steps li.is-current { color: var(--accent); font-weight: 600; }
+.onboarding-practice-steps li.is-done { color: var(--text-dim); }
+.onboarding-practice-steps li span { color: inherit; font-size: inherit; }
 .onboarding-panel {
   max-width: 760px; margin: var(--space-28) auto; padding: var(--space-24);
   border: 1px solid var(--border); border-radius: var(--radius-12); background: var(--bg-raised);
@@ -860,7 +873,7 @@ table.grid tr:hover td { background: var(--bg-hover); }
 .onboarding-panel header p:last-child { margin: 0; color: var(--text-dim); font-size: var(--fs-12-5); line-height: 1.65; }
 .onboarding-quick-steps {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--space-8);
   margin: var(--space-20) 0;
   padding: 0;
@@ -915,3 +928,27 @@ table.grid tr:hover td { background: var(--bg-hover); }
 .onboarding-reading-ai-status strong { display: block; color: var(--text); font-size: var(--fs-11); }
 .onboarding-reading-ai-status span { display: block; margin-top: var(--space-4); color: var(--text-faint); font-size: var(--fs-10-5); line-height: 1.5; }
 .onboarding-reading-ai-status.is-ready { border-color: color-mix(in srgb, var(--accent) 30%, var(--border)); background: var(--accent-soft); }
+
+/* 系统打开「减少动态效果」时关掉过渡与动画（2.0 H13）。加载转圈停在静止状态，仍然表示进行中。
+   JS 里的平滑滚动不受这里控制，改用 src/lib/motion.ts 的 scrollMotion()。 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* 只给读屏软件读的文字：看不见，但不能用 display:none（那样读屏也读不到）。 */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}

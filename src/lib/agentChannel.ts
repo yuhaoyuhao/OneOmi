@@ -13,6 +13,7 @@
 import { useCallback, useLayoutEffect, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { agentToken } from "./agentHost";
+import { scrollMotion } from "./motion";
 import type { ControlSnapshot, ViewerKind } from "../lib/types";
 
 export interface ControlInfo {
@@ -186,7 +187,7 @@ export function useAgentChannel(ctx: UiContext, agentOnline: boolean) {
         }
         case "scroll": {
           const wrap = document.querySelector(".viewer-wrap") as HTMLElement | null;
-          if (wrap) wrap.scrollBy({ top: req.amount ?? 320, behavior: "smooth" });
+          if (wrap) wrap.scrollBy({ top: req.amount ?? 320, behavior: scrollMotion() });
           await reply({});
           break;
         }

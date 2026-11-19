@@ -1,6 +1,7 @@
 // 阅读器挂载 Markdown 后，在公式和 Mermaid 宿主的 shadow root 里画出结果（2.0 G2）。
 // 宿主的 light DOM 保留源码，textContent 因此不变；见 markdownExtensions.ts。
 import { texOfMathSource } from "./markdownExtensions";
+import { scrollMotion } from "./motion";
 
 export interface KatexLike {
   renderToString(tex: string, options: Record<string, unknown>): string;
@@ -130,7 +131,7 @@ export function followFootnoteLink(root: HTMLElement, target: Element | null): b
   const id = (anchor.getAttribute("href") ?? "").slice(1);
   const destination = /^omi-fn(?:ref)?-\d+$/.test(id) ? root.querySelector<HTMLElement>(`[id="${id}"]`) : null;
   if (!destination) return true;
-  destination.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  destination.scrollIntoView?.({ block: "center", behavior: scrollMotion() });
   destination.classList.add("omi-footnote-flash");
   window.setTimeout(() => destination.classList.remove("omi-footnote-flash"), 1300);
   return true;

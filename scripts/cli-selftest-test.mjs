@@ -959,7 +959,15 @@ console.log("\n通道协议自检\n");
   const chat = readFileSync(join(HERE, 'chat.mjs'), 'utf8');
   ok('🔴 codex 不再用 dangerously-bypass-approvals-and-sandbox',
     !chat.includes('dangerously-bypass-approvals-and-sandbox'));
-  ok('codex 走受限沙箱', chat.includes('CODEX_SANDBOX = "--sandbox workspace-write"'));
+  {
+    const { AGENTS } = await import("../cli/chat.mjs");
+    const command = AGENTS.codex({ dir: "/tmp/副本", addDirs: ["/tmp/另一个副本"] });
+    ok('codex 走受限沙箱', command.includes("--sandbox workspace-write"), command);
+    // 2.0 E5：沙箱里的命令不能联网，用户的 config.toml 打开了也覆盖掉。
+    ok('codex 沙箱显式关闭联网', command.includes("-c sandbox_workspace_write.network_access=false"), command);
+    // 2.0 E6：可写的只有审阅副本与 OneOmi 数据目录，不再给整个用户目录。
+    ok('codex 的工作目录与附加目录是审阅副本', command.includes("-C '/tmp/副本'") && command.includes("--add-dir '/tmp/另一个副本'"), command);
+  }
   // MiniMax Code：prompt 只能靠 --input - 从 stdin 读；headless 下
   // --permission smart 会拒掉写操作，接进来等于只能看，必须给 full。
   {

@@ -1,0 +1,34 @@
+/* 2.0 E5：agent 权限约束方式徽标与连接前确认。 */
+
+.agent-guard {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-5);
+  font-size: var(--fs-9-5);
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.agent-guard.is-compact { padding: 0 var(--space-4); font-size: var(--fs-9); }
+.agent-guard.is-sandbox { border-color: color-mix(in srgb, var(--ok-edge) 45%, var(--border)); color: color-mix(in srgb, var(--ok-edge) 75%, var(--text)); }
+.agent-guard.is-tool { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); color: color-mix(in srgb, var(--accent) 75%, var(--text)); }
+.agent-guard.is-prompt { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--warn); }
+
+.agent-guard-confirm {
+  margin-top: var(--space-8);
+  padding: var(--space-10) var(--space-12);
+  border: 1px solid color-mix(in srgb, var(--warn) 50%, var(--border));
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--warn) 8%, var(--bg-raised));
+  font-size: var(--fs-11);
+  line-height: 1.55;
+}
+.agent-guard-confirm strong { display: block; margin-bottom: var(--space-4); color: var(--warn); }
+.agent-guard-confirm p { margin: 0 0 var(--space-4); }
+.agent-guard-confirm ul { margin: 0 0 var(--space-8); padding-left: var(--space-16); }
+.agent-guard-confirm-actions { display: flex; flex-wrap: wrap; gap: var(--space-6); }
+.agent-guard-summary { margin: var(--space-6) 0 0; color: var(--text-faint); font-size: var(--fs-10-5); line-height: 1.5; }

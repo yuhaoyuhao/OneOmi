@@ -20,6 +20,7 @@ import { annotationStyleClass, type AnchorRect, type HighlightColor } from "../l
 import { HighlightColorPicker, SelectionToolbar } from "./SelectionToolbar";
 import { LookupPopover } from "./LookupPopover";
 import { lookupContext, type LookupRequest } from "../lib/vocabulary";
+import { scrollMotion } from "../lib/motion";
 
 export interface AnnotatedMarkdownProps {
   path: string;
@@ -444,7 +445,7 @@ export function AnnotatedMarkdown({
         }
         if (startSet && located.end <= end) {
           range.setEnd(node, located.end - offset);
-          range.startContainer.parentElement?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+          range.startContainer.parentElement?.scrollIntoView?.({ block: "center", behavior: scrollMotion() });
           const selected = document.getSelection();
           selected?.removeAllRanges();
           selected?.addRange(range);
@@ -467,7 +468,7 @@ export function AnnotatedMarkdown({
       return;
     }
     setFocusNotice(null);
-    target.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    target.scrollIntoView?.({ block: "center", behavior: scrollMotion() });
     target.classList.add("omi-annotation-focus");
     const timer = window.setTimeout(() => target.classList.remove("omi-annotation-focus"), 1300);
     return () => window.clearTimeout(timer);
@@ -800,6 +801,7 @@ export function AnnotatedMarkdown({
             onChange={(event) => setNoteDraft(event.target.value)}
             disabled={saving}
             placeholder={newMode === "card" ? "写下你的想法…" : "补充一点说明（可选）"}
+            aria-label={newMode === "card" ? "卡片里的想法" : "标注说明"}
             rows={3}
           />
           <div className="omi-annotation-actions">
@@ -824,7 +826,7 @@ export function AnnotatedMarkdown({
           </div>
           <div className="omi-annotation-quote">“{activeAnnotation.quote}”</div>
           {!activeAnnotation.isCard && <HighlightColorPicker current={activeAnnotation.color} disabled={saving} onPick={(color) => void recolorExisting(color)} />}
-          <textarea value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} disabled={saving} rows={3} placeholder="记录一点想法…" />
+          <textarea value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} disabled={saving} rows={3} placeholder="记录一点想法…" aria-label={activeAnnotation.isCard ? "卡片里的想法" : "标注说明"} />
           <div className="omi-annotation-actions">
             <button className="danger" disabled={saving} onClick={() => void removeExisting()}>删除</button>
             <button disabled={saving} onClick={() => void convertExisting()}>{activeAnnotation.isCard ? "取消卡片" : "转为思考卡片"}</button>

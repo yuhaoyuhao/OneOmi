@@ -13,13 +13,17 @@ const { createRoot } = await import("react-dom/client");
 
 const pure = (path, resolve = () => undefined) => loadTs(path, {}, { compilerOptions: { isolatedModules: true }, resolve });
 const agentNames = pure("src/lib/agentNames.ts");
-const connection = pure("src/lib/agentConnection.ts", (specifier) => (specifier === "./agentNames" ? agentNames : specifier === "./api" ? {} : undefined));
+const guards = pure("src/lib/agentGuards.ts");
+const connection = pure("src/lib/agentConnection.ts", (specifier) => (specifier === "./agentNames" ? agentNames : specifier === "./agentGuards" ? guards : specifier === "./api" ? {} : undefined));
+const badge = loadTs("src/components/AgentGuardBadge.tsx", { "../lib/agentGuards": guards }, { compilerOptions: { isolatedModules: true } });
 
 const boundary = {};
 const { AgentSetupWizard } = loadTs("src/components/AgentSetupWizard.tsx", {
   "../lib/api": { api: boundary },
   "../lib/agentNames": agentNames,
   "../lib/agentConnection": connection,
+  "../lib/agentGuards": guards,
+  "./AgentGuardBadge": badge,
   "../lib/useFocusTrap": { useFocusTrap: () => {} },
 }, { compilerOptions: { isolatedModules: true } });
 
@@ -164,6 +168,45 @@ console.log("\nAgent 接入向导 · 应用内连接\n");
   localStorage.setItem(connection.AGENT_CHOICE_KEY, "unknown");
   ok("不认识的 Agent 偏好退回 codex", connection.readAgentChoice() === "codex");
   ok("日志时间格式为时:分:秒", /^\d{2}:\d{2}:\d{2}$/.test(connection.logTime("2026-11-18T01:02:03.000Z")) && connection.logTime("坏时间") === "");
+  localStorage.clear();
+}
+
+// 7. 2.0 E5：每个 agent 标出权限约束方式；只受提示词约束的连接前必须确认。
+{
+  localStorage.clear();
+  const state = stub();
+  const view = await mount();
+  const card = (label) => [...view.container.querySelectorAll(".agent-setup-agent")].find((item) => item.textContent.includes(label));
+  ok("Codex 标为系统沙箱", card("Codex")?.querySelector(".agent-guard.is-sandbox")?.textContent.includes("系统沙箱"));
+  ok("Claude Code 标为工具级拦截", card("Claude Code")?.querySelector(".agent-guard.is-tool")?.textContent.includes("工具级拦截"));
+  ok("Hermes 与 MiniMax 标为仅提示词约束", card("Hermes")?.querySelector(".agent-guard.is-prompt") !== null && card("MiniMax")?.querySelector(".agent-guard.is-prompt") !== null);
+  ok("徽标对读屏软件给出完整说明", /操作系统沙箱/.test(card("Codex")?.querySelector(".agent-guard .sr-only")?.textContent ?? ""));
+
+  await act(async () => { card("Hermes").click(); await wait(20); });
+  ok("选中的 agent 下方写出约束说明", /只写在提示词里/.test(view.container.querySelector("[data-testid='agent-guard-summary']")?.textContent ?? ""));
+  await act(async () => { buttonByText(view.container, "连接 Hermes").click(); await wait(10); });
+  ok("第一次连接先要求确认，不启动 watch", view.container.querySelector(".agent-guard-confirm") !== null && state.starts.length === 0);
+  ok("确认框列出两条红线", /不删除文件/.test(view.container.querySelector(".agent-guard-confirm").textContent) && /发到外部/.test(view.container.querySelector(".agent-guard-confirm").textContent));
+  await act(async () => { buttonByText(view.container, "取消").click(); await wait(); });
+  ok("取消后不连接，也不记住确认", state.starts.length === 0 && !guards.readGuardAck("hermes") && view.container.querySelector(".agent-guard-confirm") === null);
+  await act(async () => { buttonByText(view.container, "连接 Hermes").click(); await wait(10); });
+  await act(async () => { buttonByText(view.container, "我了解，继续连接").click(); await wait(10); });
+  ok("确认后连接并记住", JSON.stringify(state.starts) === JSON.stringify(["hermes"]) && guards.readGuardAck("hermes"));
+  await unmount(view);
+
+  const calls = [];
+  const host = { agentHostStatus: async () => idle(), agentHostStart: async (agent) => { calls.push(agent); return idle(); } };
+  connection.writeAutoConnect(true);
+  connection.writeAgentChoice("minimax");
+  ok("没确认过的提示词约束 agent 不自动连接", await connection.autoConnectAgent(host) === "needs-ack" && calls.length === 0);
+  guards.writeGuardAck("minimax", true);
+  ok("确认过后自动连接", await connection.autoConnectAgent(host) === "started" && calls[0] === "minimax");
+  ok("有进程级拦截的 agent 不需要确认", guards.readGuardAck("codex") && guards.readGuardAck("claude"));
+  ok("不认识的 agent 按仅提示词约束处理", guards.guardOf("other").level === "prompt" && guards.needsGuardAck("other"));
+  const cli = await import("../cli/chat.mjs");
+  const promptOnly = Object.entries(guards.AGENT_GUARDS).filter(([, guard]) => guard.level === "prompt").map(([name]) => name).sort();
+  ok("界面与 CLI 的提示词约束名单一致", JSON.stringify([...cli.PROMPT_ONLY_AGENTS].sort()) === JSON.stringify(promptOnly));
+  ok("每个可接入的 agent 都有约束说明", agentNames.AGENT_NAMES.every((name) => Object.hasOwn(guards.AGENT_GUARDS, name)));
   localStorage.clear();
 }
 

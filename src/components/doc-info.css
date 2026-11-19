@@ -1,0 +1,40 @@
+/* 左栏「信息」：文档元数据（2.0 F3）与相关内容（2.0 F4）。 */
+
+.doc-info { display: flex; flex-direction: column; gap: var(--space-14); padding: var(--space-8) var(--space-10) var(--space-16); overflow: auto; }
+.doc-info-section h2 { margin: 0 0 var(--space-8); color: var(--text); font-size: var(--fs-12); font-weight: 600; }
+.doc-info-section h3 { margin: var(--space-10) 0 var(--space-5); color: var(--text-faint); font-size: var(--fs-10-5); font-weight: 600; }
+.doc-info-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-8); }
+.doc-info-field { display: flex; flex-direction: column; gap: var(--space-3); margin-bottom: var(--space-9); }
+.doc-info-field label,
+.doc-info-label { color: var(--text-faint); font-size: var(--fs-10-5); }
+.doc-info-field input { width: 100%; min-width: 0; padding: var(--space-5) var(--space-7); border: 1px solid var(--border); border-radius: var(--radius-6); background: var(--bg-raised); color: var(--text); font-size: var(--fs-11-5); }
+.doc-info-field input::placeholder { color: var(--text-faint); }
+.doc-info-field input:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
+.doc-info-field input[aria-invalid="true"] { border-color: var(--danger); }
+.doc-info-field small { color: var(--text-faint); font-size: var(--fs-10); line-height: 1.45; }
+.doc-info-field small.is-error { color: var(--danger); }
+.doc-info-segmented { display: inline-flex; align-self: flex-start; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-6); }
+.doc-info-segmented button { padding: var(--space-4) var(--space-10); border: 0; border-right: 1px solid var(--border); background: transparent; color: var(--text); font-size: var(--fs-11); cursor: pointer; }
+.doc-info-segmented button:last-child { border-right: 0; }
+.doc-info-segmented button.is-on { background: var(--accent-soft); color: var(--text); font-weight: 600; }
+.doc-info-segmented button:focus-visible,
+.doc-info-stars button:focus-visible,
+.doc-info-link:focus-visible,
+.doc-info-related button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.doc-info-stars { display: flex; gap: var(--space-2); }
+.doc-info-stars button { width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--radius-5); background: transparent; color: var(--border-strong); font-size: var(--fs-16); line-height: 1; cursor: pointer; }
+.doc-info-stars button.is-on { color: var(--warning); }
+.doc-info-stars button:hover { background: var(--bg-hover); }
+.doc-info-link { padding: 0 var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--accent); font-size: var(--fs-10-5); cursor: pointer; }
+.doc-info-link:disabled { color: var(--text-faint); cursor: default; }
+.doc-info-muted { margin: 0 0 var(--space-6); color: var(--text-faint); font-size: var(--fs-10-5); line-height: 1.5; }
+.doc-info-error { margin: 0 0 var(--space-6); color: var(--danger); font-size: var(--fs-10-5); }
+.doc-info-empty p { margin: 0 0 var(--space-7); color: var(--text-faint); font-size: var(--fs-10-5); line-height: 1.55; }
+.doc-info-related { margin: 0; padding: 0; list-style: none; }
+.doc-info-related li + li { margin-top: var(--space-3); }
+.doc-info-related button { display: flex; flex-direction: column; gap: var(--space-2); width: 100%; padding: var(--space-5) var(--space-7); border: 1px solid transparent; border-radius: var(--radius-6); background: transparent; color: var(--text); font-size: var(--fs-11); line-height: 1.45; text-align: left; cursor: pointer; }
+.doc-info-related button:hover { border-color: var(--border); background: var(--bg-hover); }
+.doc-info-related strong { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.doc-info-related span { color: var(--text); }
+.doc-info-related strong + span,
+.doc-info-related small { color: var(--text-faint); font-size: var(--fs-10); }

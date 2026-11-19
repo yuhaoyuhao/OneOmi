@@ -83,11 +83,13 @@ export function PathBreadcrumb({ path, folder = false }: { path: string; folder?
   );
 }
 
-export function Settings({ theme, onTheme, onClose, onVersions, onAgentSetup, onModelSettings, onShortcuts, onKnowledge, onNotes, onFocusMode, focusMode }: {
+export function Settings({ theme, onTheme, onClose, onVersions, onDataBackup, onCheckUpdate, onAgentSetup, onModelSettings, onShortcuts, onKnowledge, onNotes, onFocusMode, focusMode }: {
   theme: Theme;
   onTheme: (theme: Theme) => void;
   onClose: () => void;
   onVersions: () => void;
+  onDataBackup?: () => void;
+  onCheckUpdate?: () => void;
   onAgentSetup?: () => void;
   onModelSettings?: () => void;
   onShortcuts?: () => void;
@@ -117,6 +119,7 @@ export function Settings({ theme, onTheme, onClose, onVersions, onAgentSetup, on
       {onKnowledge && <button className="settings-row" onClick={onKnowledge}>本地知识库<Icon name="arrow" size={13} /></button>}
       {onNotes && <button className="settings-row" onClick={onNotes}>我的笔记<Icon name="arrow" size={13} /></button>}
       <button className="settings-row" onClick={onVersions}>文件分组与标签的版本历史<Icon name="arrow" size={13} /></button>
+      {onDataBackup && <button className="settings-row" onClick={onDataBackup}>导出与恢复数据（标注、卡片、复习、会话）<Icon name="arrow" size={13} /></button>}
     </section>
     <section className="settings-section">
       <p>AI 与隐私</p>
@@ -129,6 +132,10 @@ export function Settings({ theme, onTheme, onClose, onVersions, onAgentSetup, on
       <div className="settings-shortcuts"><span>全局搜索<kbd>{shortcutLabel("⌘ K")}</kbd></span><span>打开文件<kbd>{shortcutLabel("⌘ O")}</kbd></span><span>新建文档<kbd>{shortcutLabel("⌘ N")}</kbd></span><span>显示侧栏<kbd>{shortcutLabel("⌘ B")}</kbd></span><span>保存文档<kbd>{shortcutLabel("⌘ S")}</kbd></span></div>
       {onShortcuts && <button className="settings-row settings-all-shortcuts" onClick={onShortcuts}>查看全部快捷键<Icon name="arrow" size={13} /></button>}
     </section>
+    {onCheckUpdate && <section className="settings-section">
+      <p>更新</p>
+      <button className="settings-row" onClick={onCheckUpdate}>检查更新（只在点击时联网）<Icon name="arrow" size={13} /></button>
+    </section>}
     <footer>{APP_VERSION ? `OneOmi ${APP_VERSION}` : "OneOmi"} · 本地工作台</footer>
   </div>;
 }

@@ -122,9 +122,9 @@ export function VersionPanel({ name, onClose, onChanged }: Props) {
   };
 
   return (
-    <div className="modal-mask" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ minWidth: 620 }}>
-        <h3>
+    <div className="modal-mask" role="presentation" onClick={onClose}>
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="version-panel-title" onClick={(e) => e.stopPropagation()} style={{ minWidth: 620 }}>
+        <h3 id="version-panel-title">
           版本历史 · {name}
           <span style={{ float: "right", fontWeight: 400, fontSize: 11, color: "var(--text-faint)" }}>
             {usage ? `${usage.files} 份 · ${fmtBytes(usage.bytes)}` : ""}

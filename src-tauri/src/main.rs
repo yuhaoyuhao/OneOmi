@@ -110,6 +110,12 @@ fn main() {
             oneomi_lib::model::model_key_set,
             oneomi_lib::model::model_test,
             oneomi_lib::migrate::data_migration_status,
+            oneomi_lib::data_backup::data_export,
+            oneomi_lib::data_backup::data_backup_inspect,
+            oneomi_lib::data_backup::data_restore,
+            oneomi_lib::updater::update_check,
+            oneomi_lib::updater::update_download,
+            oneomi_lib::updater::update_install,
             oneomi_lib::pdf_ocr::recognize_pdf_page,
             oneomi_lib::knowledge::knowledge_preview_library,
             oneomi_lib::knowledge::knowledge_add_library,
@@ -144,6 +150,12 @@ fn main() {
             oneomi_lib::agent_host::agent_host_start,
             oneomi_lib::agent_host::agent_host_stop,
             oneomi_lib::agent_host::agent_host_status,
+            oneomi_lib::agent_task::agent_tasks,
+            oneomi_lib::agent_task::agent_task_control,
+            oneomi_lib::agent_task::agent_task_changes,
+            oneomi_lib::agent_task::agent_task_file,
+            oneomi_lib::agent_task::agent_task_apply,
+            oneomi_lib::agent_task::agent_task_discard,
         ])
         .build(tauri::generate_context!())
         .expect("OneOmi 启动失败");

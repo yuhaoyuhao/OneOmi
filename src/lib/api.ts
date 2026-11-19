@@ -2,6 +2,9 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { AgentName } from "./agentNames";
+import type { AgentTask, TaskApplyResult, TaskChanges, TaskControl, TaskDecision, TaskFileSide } from "./agentTasks";
+import type { BackupInfo, DataExportResult, DataRestoreResult } from "./dataBackup";
+import type { DownloadedUpdate, UpdateCheck } from "./updates";
 import type { OfficePreview } from "./officeTypes";
 import type {
   ChatMessage, ControlRequest, ControlSnapshot, DirEntry, FileProbe, SidebarState, TagsState,
@@ -186,6 +189,22 @@ export const api = {
   agentHostStart: (agentName: AgentName) => invoke<AgentHostStatus>("agent_host_start", { agentName }),
   agentHostStop: () => invoke<AgentHostStatus>("agent_host_stop"),
   agentHostStatus: () => invoke<AgentHostStatus>("agent_host_status"),
+  // ── 2.0 E2/E3：agent 任务的进度、控制与改动审阅 ──
+  agentTasks: (session: string | null) => invoke<{ tasks: AgentTask[] }>("agent_tasks", { session }),
+  agentTaskControl: (id: string, action: TaskControl) => invoke<{ ok: boolean }>("agent_task_control", { id, action }),
+  agentTaskChanges: (id: string) => invoke<TaskChanges>("agent_task_changes", { id }),
+  agentTaskFile: (id: string, root: number, rel: string) =>
+    invoke<{ original: TaskFileSide; staged: TaskFileSide }>("agent_task_file", { id, root, rel }),
+  /** authorized 是会话授权的目录：原目录不在其中的改动一律不写回。 */
+  agentTaskApply: (id: string, decisions: TaskDecision[], authorized: string[]) =>
+    invoke<TaskApplyResult>("agent_task_apply", { id, decisions, authorized }),
+  agentTaskDiscard: (id: string) => invoke<{ closed: boolean }>("agent_task_discard", { id }),
+  dataExport: (dir: string, stamp: string) => invoke<DataExportResult>("data_export", { dir, stamp }),
+  dataBackupInspect: (dir: string) => invoke<BackupInfo>("data_backup_inspect", { dir }),
+  dataRestore: (dir: string) => invoke<DataRestoreResult>("data_restore", { dir }),
+  updateCheck: () => invoke<UpdateCheck>("update_check"),
+  updateDownload: (version: string) => invoke<DownloadedUpdate>("update_download", { version }),
+  updateInstall: (version: string) => invoke<string>("update_install", { version }),
   takeControlRequest: () =>
     invoke<{ request: { request: ControlRequest; resultPath: string } | null }>("take_control_request"),
   replyControl: (result: ControlSnapshot) => invoke<void>("reply_control", { result }),

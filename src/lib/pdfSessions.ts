@@ -132,3 +132,16 @@ export function borrowPdfSession(input: BorrowPdfSessionInput): PdfSessionLease 
   if (input.hash && latest.hash !== input.hash) return null;
   return leaseFor(latest, "borrower");
 }
+
+/**
+ * 按打开时用的路径借用（2.0 F3 读 PDF 内嵌信息）。路径是符号链接时 realPath 与它不同，
+ * 先按 realPath 找，找不到再按 identityPath 找。
+ */
+export function borrowPdfSessionForPath(path: string): PdfSessionLease | null {
+  const direct = borrowPdfSession({ realPath: path });
+  if (direct) return direct;
+  for (const entry of latestByRealPath.values()) {
+    if (entry.identityPath === path && entry.eligible && !entry.closing) return leaseFor(entry, "borrower");
+  }
+  return null;
+}

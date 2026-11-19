@@ -46,8 +46,32 @@ const artifactCards = loadTs("src/components/ArtifactCards.tsx", {
 }, { compilerOptions: { isolatedModules: true } });
 // 附件模块只有类型 import；用真身，测试里直接调用它的队列。
 const chatAttachments = loadPure("src/lib/chatAttachments.ts");
+// 2.0 E2/E3/E6：任务卡与审阅弹窗用真身，只替换 api 与系统目录选择框。
+const dialogBoundary = { picks: [], calls: 0 };
+const dialogStub = { open: async () => { dialogBoundary.calls += 1; return dialogBoundary.picks.shift() ?? null; } };
+const agentTasks = loadPure("src/lib/agentTasks.ts");
+const lineDiff = loadPure("src/lib/lineDiff.ts");
+const useFocusTrap = loadPure("src/lib/useFocusTrap.ts");
+const agentTaskCard = loadTs("src/components/AgentTaskCard.tsx", {
+  "../lib/agentTasks": agentTasks,
+}, { compilerOptions: { isolatedModules: true }, resolve: (specifier) => specifier === "../lib/agentNames" ? loadAgentNames() : undefined });
+const agentReview = loadTs("src/components/AgentReview.tsx", {
+  "../lib/api": { api: apiBoundary },
+  "../lib/agentTasks": agentTasks,
+  "../lib/lineDiff": lineDiff,
+  "../lib/useFocusTrap": useFocusTrap,
+  "./AgentTaskCard": agentTaskCard,
+}, { compilerOptions: { isolatedModules: true } });
+const agentGuardBadge = loadTs("src/components/AgentGuardBadge.tsx", {
+  "../lib/agentGuards": loadPure("src/lib/agentGuards.ts"),
+}, { compilerOptions: { isolatedModules: true } });
 const { ChatPanel } = loadTs("src/components/ChatPanel.tsx", {
   "../lib/api": { api: apiBoundary },
+  "@tauri-apps/plugin-dialog": dialogStub,
+  "./AgentGuardBadge": agentGuardBadge,
+  "../lib/agentTasks": agentTasks,
+  "./AgentTaskCard": agentTaskCard,
+  "./AgentReview": agentReview,
   "../lib/chatAttachments": chatAttachments,
   "../lib/sessionTrash": { sessionTrash: {
     list: async () => ({ sessions: structuredClone(trashBoundary.sessions) }),
@@ -588,6 +612,154 @@ console.log("\nChatPanel 行为回归\n");
   await act(async () => { view.container.querySelector(".chat-attachments-head button").click(); await wait(); });
   ok("全部移除清空清单", !view.container.querySelector(".chat-attachments"));
   await unmount(view);
+}
+
+// 2.0 E6：会话授权目录。默认是当前文件所在目录，第一次发送时固定下来；可以增删，始终显示。
+{
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, writable: true, value: dom.window.localStorage });
+  globalThis.localStorage.clear();
+  const stub = defaultStub();
+  const view = await mount();
+  const chips = () => Array.from(view.container.querySelectorAll(".chat-workdir-chip")).map((chip) => chip.getAttribute("title"));
+  ok("授权目录栏始终显示", view.container.querySelector(".chat-workdirs") !== null);
+  ok("默认授权当前文件所在目录", JSON.stringify(chips()) === JSON.stringify(["/Users/test/notes"]) &&
+    /当前文件所在目录/.test(view.container.querySelector(".chat-workdirs").textContent), chips().join());
+  await changeTextarea(textareaOf(view.container), "整理这个目录");
+  await act(async () => { Simulate.click(sendButtonOf(view.container)); await wait(20); });
+  ok("消息带上授权目录", JSON.stringify(stub.calls.userSay[0]?.context?.workdirs) === JSON.stringify(["/Users/test/notes"]),
+    JSON.stringify(stub.calls.userSay[0]?.context));
+  await rerender(view, { current: "/Users/test/other/x.md" });
+  ok("第一次发送后默认目录固定，换文件不改授权", JSON.stringify(chips()) === JSON.stringify(["/Users/test/notes"]) &&
+    !/当前文件所在目录/.test(view.container.querySelector(".chat-workdirs").textContent), chips().join());
+  const addButton = () => Array.from(view.container.querySelectorAll(".chat-workdirs button")).find((button) => /目录/.test(button.textContent));
+  dialogBoundary.picks.push("/Users/test/projects");
+  await act(async () => { Simulate.click(addButton()); await wait(10); });
+  ok("＋ 目录 通过系统选择框添加", dialogBoundary.calls === 1 && JSON.stringify(chips()) === JSON.stringify(["/Users/test/notes", "/Users/test/projects"]), chips().join());
+  dialogBoundary.picks.push("/Users/test/projects/sub");
+  await act(async () => { Simulate.click(addButton()); await wait(10); });
+  ok("已覆盖的子目录不重复添加", chips().length === 2 && /已经在授权范围里/.test(view.container.querySelector(".chat-workdirs-error")?.textContent ?? ""));
+  const removeNotes = view.container.querySelector('.chat-workdir-chip[title="/Users/test/notes"] button');
+  await act(async () => { Simulate.click(removeNotes); await wait(); });
+  await changeTextarea(textareaOf(view.container), "再来一次");
+  await act(async () => { Simulate.click(sendButtonOf(view.container)); await wait(20); });
+  ok("取消授权的目录不再发给 agent", JSON.stringify(stub.calls.userSay[1]?.context?.workdirs) === JSON.stringify(["/Users/test/projects"]),
+    JSON.stringify(stub.calls.userSay[1]?.context?.workdirs));
+  const removeLast = view.container.querySelector(".chat-workdir-chip button");
+  await act(async () => { Simulate.click(removeLast); await wait(); });
+  ok("全部取消后显示未授权", /未授权/.test(view.container.querySelector(".chat-workdirs").textContent) && chips().length === 0);
+  await changeTextarea(textareaOf(view.container), "第三次");
+  await act(async () => { Simulate.click(sendButtonOf(view.container)); await wait(20); });
+  ok("全部取消后发送空列表，不回落到当前文件目录", JSON.stringify(stub.calls.userSay[2]?.context?.workdirs) === "[]");
+  await unmount(view);
+  globalThis.localStorage.clear();
+}
+
+// 2.0 E2：任务卡显示当前动作、计划、步骤与用时；暂停与取消写控制。
+{
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, writable: true, value: dom.window.localStorage });
+  globalThis.localStorage.clear();
+  const started = new Date(Date.now() - 65_000).toISOString();
+  const task = {
+    id: "t-abc-0123abcd", session: "s1", agent: "claude", ask: "把笔记整理成提纲", createdAt: started, updatedAt: started,
+    state: "running", outcome: null, note: "", scratch: "/x/scratch", agentSession: null, closed: false, review: null,
+    roots: [{ original: "/Users/test/notes", staged: "/x/work/0-notes", mode: "write", active: true, reason: null }],
+    runs: [{ startedAt: started, endedAt: null, exitCode: null, ask: "把笔记整理成提纲" }],
+    progress: {
+      current: { kind: "tool", title: "编辑 outline.md" },
+      steps: [{ at: started, kind: "tool", title: "读取 a.md" }, { at: started, kind: "tool", title: "编辑 outline.md", detail: "/x/work/0-notes/outline.md" }],
+      plan: [{ text: "读笔记", done: true }, { text: "写提纲", done: false }],
+      files: ["/x/work/0-notes/outline.md"], pausedMs: 0, pausedAt: null,
+    },
+  };
+  const controls = [];
+  defaultStub({
+    listSessions: async () => ({ sessions: ["s1"] }),
+    agentTasks: async () => ({ tasks: [structuredClone(task)] }),
+    agentTaskControl: async (id, action) => { controls.push([id, action]); return { ok: true }; },
+  });
+  const view = await mount({ agentName: "hermes" });
+  await settle(40);
+  const card = () => view.container.querySelector(".agent-task");
+  ok("运行中的任务显示任务卡", card() !== null && /把笔记整理成提纲/.test(card().textContent));
+  ok("任务卡标出执行任务的 agent 的约束方式", card().querySelector(".agent-guard.is-tool") !== null);
+  ok("面板标题栏标出在线 agent 的约束方式", /仅提示词约束/.test(view.container.querySelector(".chat-head .agent-guard")?.textContent ?? ""));
+  ok("任务卡显示状态、当前动作与用时", /进行中/.test(card().textContent) && /编辑 outline\.md/.test(card().textContent) && /1 分/.test(card().textContent), card()?.textContent);
+  ok("任务卡显示计划进度与步骤数", /计划 · 1\/2/.test(card().textContent) && /步骤 · 2/.test(card().textContent));
+  ok("改过的文件按原目录显示", card().querySelector(".agent-task-files li")?.getAttribute("title") === "/Users/test/notes/outline.md");
+  ok("有进行中的任务时输入框提示追加说明", /追加说明/.test(textareaOf(view.container).placeholder));
+  const button = (label) => Array.from(card().querySelectorAll("button")).find((item) => item.textContent.includes(label));
+  await act(async () => { Simulate.click(button("暂停")); await wait(); });
+  ok("暂停写一条控制", JSON.stringify(controls[0]) === JSON.stringify(["t-abc-0123abcd", "pause"]));
+  await settle(950);
+  await act(async () => { Simulate.click(button("取消任务")); await wait(); });
+  ok("取消要点两次：第一次只请求确认", controls.length === 1 && button("确认取消") !== undefined);
+  await act(async () => { Simulate.click(button("确认取消")); await wait(); });
+  ok("第二次点击才写取消", JSON.stringify(controls[1]) === JSON.stringify(["t-abc-0123abcd", "cancel"]));
+  await unmount(view);
+  globalThis.localStorage.clear();
+}
+
+// 2.0 E3：任务结束后审阅改动，接受的文件交给 Rust 写回，授权目录随请求一起传。
+{
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, writable: true, value: dom.window.localStorage });
+  globalThis.localStorage.clear();
+  globalThis.localStorage.setItem("oneomi.chat-session-meta.v1", JSON.stringify([{ id: "s2", title: "审阅", pinned: false, updatedAt: 1, manualTitle: false, workdirs: ["/Users/test/notes"] }]));
+  const at = new Date(Date.now() - 5_000).toISOString();
+  let closed = false;
+  const task = () => ({
+    id: "t-def-0123abcd", session: "s2", agent: "codex", ask: "改两个文件", createdAt: at, updatedAt: at,
+    state: "finished", outcome: "ok", note: "", scratch: "/x/scratch", agentSession: null, closed, review: null, changes: 2,
+    roots: [{ original: "/Users/test/notes", staged: "/x/work/0-notes", mode: "write", active: true, reason: null }],
+    runs: [{ startedAt: at, endedAt: at, exitCode: 0, ask: "改两个文件" }],
+    progress: { current: null, steps: [], plan: null, files: [], pausedMs: 0, pausedAt: null },
+  });
+  const stamp = { size: 4, mtimeMs: 1000 };
+  const applied = [];
+  defaultStub({
+    listSessions: async () => ({ sessions: ["s2"] }),
+    agentTasks: async () => ({ tasks: [task()] }),
+    agentTaskChanges: async () => ({
+      changes: [
+        { root: 0, rel: "a.md", kind: "modified", original: "/Users/test/notes/a.md", staged: "/x/work/0-notes/a.md", conflict: false, originalStamp: stamp, stagedStamp: stamp, decision: null },
+        { root: 0, rel: "b.md", kind: "added", original: "/Users/test/notes/b.md", staged: "/x/work/0-notes/b.md", conflict: false, originalStamp: null, stagedStamp: stamp, decision: null },
+      ],
+      roots: [{ index: 0, original: "/Users/test/notes", staged: "/x/work/0-notes" }],
+      truncated: false, closed: false,
+    }),
+    agentTaskFile: async (_id, _root, rel) => rel === "a.md"
+      ? { original: { exists: true, size: 4, text: "旧\n", stamp }, staged: { exists: true, size: 4, text: "新\n", stamp } }
+      : { original: { exists: false }, staged: { exists: true, size: 4, text: "新文件\n", stamp } },
+    agentTaskApply: async (id, decisions, authorized) => {
+      applied.push({ id, decisions, authorized });
+      closed = true;
+      return { applied: decisions.map((d) => ({ root: d.root, rel: d.rel, result: d.action === "accept" ? "accepted" : "rejected" })), failed: [], pending: 0, closed: true };
+    },
+  });
+  const view = await mount({ current: "/Users/test/other/x.md" });
+  await settle(40);
+  const card = view.container.querySelector(".agent-task");
+  ok("结束后待审阅的任务显示审阅按钮", /审阅改动（2）/.test(card?.textContent ?? "") && /原文件没有改/.test(card?.textContent ?? ""), card?.textContent);
+  await act(async () => { Simulate.click(Array.from(card.querySelectorAll("button")).find((b) => /审阅改动/.test(b.textContent))); await wait(20); });
+  const dialog = () => document.body.querySelector(".agent-review");
+  ok("审阅弹窗挂在 body 上，带对话框语义", dialog()?.getAttribute("role") === "dialog" && dialog()?.getAttribute("aria-modal") === "true" && !view.container.contains(dialog()));
+  ok("列出全部改动并默认选中第一个", dialog().querySelectorAll(".agent-review-file").length === 2 && /a\.md/.test(dialog().querySelector(".agent-review-file.is-selected")?.textContent ?? ""));
+  ok("显示逐行改动", dialog().querySelector(".agent-review-line.is-del .agent-review-text")?.textContent === "旧" && dialog().querySelector(".agent-review-line.is-add .agent-review-text")?.textContent === "新");
+  const writeBack = () => Array.from(dialog().querySelectorAll(".agent-review-buttons button")).find((b) => /写回/.test(b.textContent));
+  ok("没有决定时不能写回", writeBack().disabled === true);
+  await act(async () => { Simulate.click(Array.from(dialog().querySelectorAll(".agent-review-choice button")).find((b) => /接受整个文件/.test(b.textContent))); await wait(); });
+  await act(async () => { Simulate.click(dialog().querySelectorAll(".agent-review-file")[1]); await wait(20); });
+  await act(async () => { Simulate.click(Array.from(dialog().querySelectorAll(".agent-review-choice button")).find((b) => b.textContent === "拒绝")); await wait(); });
+  await act(async () => { Simulate.click(writeBack()); await wait(20); });
+  const request = applied[0];
+  ok("写回请求带上会话授权目录（不是当前文件目录）", JSON.stringify(request?.authorized) === JSON.stringify(["/Users/test/notes"]), JSON.stringify(request?.authorized));
+  ok("整份接受带上审阅时看到的原文件状态", JSON.stringify(request?.decisions[0]) === JSON.stringify({ root: 0, rel: "a.md", action: "accept", expected: stamp }), JSON.stringify(request?.decisions[0]));
+  ok("拒绝的文件只记录，不带内容", JSON.stringify(request?.decisions[1]) === JSON.stringify({ root: 0, rel: "b.md", action: "reject" }));
+  ok("全部处理完后关闭弹窗并提示结果", dialog() === null && /写回 1 个文件，拒绝 1 个/.test(view.container.querySelector(".chat-reply-notice")?.textContent ?? ""));
+  await settle(1600);
+  ok("审阅结束的任务不再显示任务卡", view.container.querySelector(".agent-task") === null);
+  await unmount(view);
+  globalThis.localStorage.clear();
+  delete globalThis.localStorage;
 }
 
 finish({ exit: true });

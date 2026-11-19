@@ -5,6 +5,7 @@
 
 pub mod agent;
 pub mod agent_host;
+pub mod agent_task;
 pub mod cad;
 pub mod capture;
 pub mod htmlinline;
@@ -24,6 +25,8 @@ pub mod session_trash;
 pub mod codex_runner;
 pub mod model;
 pub mod migrate;
+pub mod data_backup;
+pub mod updater;
 pub mod reading_ai;
 pub mod knowledge_ai;
 pub mod library_qa;
