@@ -4,7 +4,6 @@ import type { ReadingSource } from "../lib/readingAiTypes";
 import { loadReviewSnapshot, type ReviewItem } from "../lib/reviewItems";
 import { REVIEW_RATINGS, previewIntervals, recallContext, type ReviewRating, type ReviewState } from "../lib/reviewSchedule";
 import { recordReview, type StudyCardOrigin } from "../lib/studyCards";
-import { useFocusTrap } from "../lib/useFocusTrap";
 import "./review.css";
 
 /**
@@ -59,9 +58,22 @@ export function ReviewSession({ onClose, onOpenSource }: ReviewSessionProps) {
   const [counts, setCounts] = useState<Record<ReviewRating, number>>({ again: 0, hard: 0, good: 0 });
   const [freshRemaining, setFreshRemaining] = useState(0);
   const [initialTotal, setInitialTotal] = useState(0);
-  const dialogRef = useRef<HTMLElement>(null);
+  const pageRef = useRef<HTMLElement>(null);
 
-  useFocusTrap(dialogRef, true, onClose);
+  // 复习是整页：不拦 Tab，焦点可以走到标题栏的标签上。进来时聚焦页面，Esc 回到文件页。
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    pageRef.current?.focus({ preventScroll: true });
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeRef.current();
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -146,11 +158,10 @@ export function ReviewSession({ onClose, onOpenSource }: ReviewSessionProps) {
 
   return (
     <div className="omi-review-backdrop" role="presentation">
-      <section ref={dialogRef} className="omi-review" role="dialog" aria-modal="true" aria-label="今日复习">
+      <section ref={pageRef} className="omi-review" role="region" aria-label="今日复习" tabIndex={-1}>
         <header className="omi-review-head">
           <strong>今日复习</strong>
           {phase === "review" && <span className="omi-review-progress" aria-label="进度">{Math.min(position + 1, queue.length)} / {queue.length}</span>}
-          <button type="button" className="omi-review-close" aria-label="关闭复习" onClick={onClose}>×</button>
         </header>
 
         {error && <p className="omi-review-error" role="alert">{error}</p>}
@@ -167,7 +178,7 @@ export function ReviewSession({ onClose, onOpenSource }: ReviewSessionProps) {
               <p>共复习 {reviewed} 次：记得 {counts.good}，模糊 {counts.hard}，忘了 {counts.again}。记录已保存在本机。</p>
             </>}
             {freshRemaining > 0 && <p className="omi-review-note">还有 {freshRemaining} 张新卡没有排进今天，之后每天引入一部分。</p>}
-            <button type="button" className="omi-review-primary" onClick={onClose}>关闭</button>
+            <button type="button" className="omi-review-primary" onClick={onClose}>回到文件</button>
           </div>
         )}
 
@@ -215,7 +226,7 @@ export function ReviewSession({ onClose, onOpenSource }: ReviewSessionProps) {
           </>
         )}
 
-        {phase === "error" && <div className="omi-review-empty"><button type="button" className="omi-review-primary" onClick={onClose}>关闭</button></div>}
+        {phase === "error" && <div className="omi-review-empty"><button type="button" className="omi-review-primary" onClick={onClose}>回到文件</button></div>}
       </section>
     </div>
   );

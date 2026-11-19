@@ -57,6 +57,13 @@ function formatScan(library: Library): string {
   return `${counts.processedFiles}/${counts.supportedFiles} 个支持文件已处理${counts.failedFiles > 0 ? `，${counts.failedFiles} 个失败` : ""}`;
 }
 
+/** 已处理文件占支持文件的百分比，0–100；没有支持的文件时为 0。 */
+export function scanPercent(library: Library): number {
+  const { processedFiles, supportedFiles } = library.scan.counts;
+  if (supportedFiles <= 0) return 0;
+  return Math.max(0, Math.min(100, Math.round((processedFiles / supportedFiles) * 100)));
+}
+
 function scanLabel(library: Library): string {
   switch (library.scan.kind) {
     case "idle": return "未开始";
@@ -77,6 +84,9 @@ function sourceKindFromInput(value: string): SourceKind {
 }
 
 export function KnowledgeManager({ onClose }: KnowledgeManagerProps) {
+  // 知识库是整页：进来时聚焦页面，Esc（焦点在页面里时）回到文件页。
+  const pageRef = useRef<HTMLElement>(null);
+  useEffect(() => { pageRef.current?.focus({ preventScroll: true }); }, []);
   const [libraries, setLibraries] = useState<Library[]>([]);
   const [documents, setDocuments] = useState<Record<string, DocumentSummary[]>>({});
   const [selectedLibraryId, setSelectedLibraryId] = useState<string | null>(null);
@@ -273,14 +283,13 @@ export function KnowledgeManager({ onClose }: KnowledgeManagerProps) {
 
   return (
     <div className="omi-knowledge-backdrop" role="presentation">
-      <section className="omi-knowledge-dialog" role="dialog" aria-modal="true" aria-label="本地知识库" onKeyDown={(event) => { if (event.key === "Escape") onClose(); }}>
+      <section ref={pageRef} className="omi-knowledge-dialog" role="region" aria-label="本地知识库" tabIndex={-1} onKeyDown={(event) => { if (event.key === "Escape") onClose(); }}>
         <header className="omi-knowledge-header">
           <div>
             <p className="omi-knowledge-kicker">LOCAL KNOWLEDGE</p>
             <h1>本地知识库</h1>
             <p>选择目录后，正文只在本机提取和检索；点击检查时才发送必要证据。</p>
           </div>
-          <button type="button" className="omi-knowledge-close" aria-label="关闭知识库" onClick={onClose}>×</button>
         </header>
 
         {error && <div className="omi-knowledge-error" role="alert">{error}</div>}
@@ -309,7 +318,9 @@ export function KnowledgeManager({ onClose }: KnowledgeManagerProps) {
             <div className="omi-knowledge-library-list">
               {loading ? <div className="omi-knowledge-empty">正在读取知识库…</div> : libraries.length === 0 ? <div className="omi-knowledge-empty">选择一个目录开始建立你的本地资料范围。</div> : libraries.map((library) => <article className={`omi-knowledge-library${selectedLibraryId === library.id ? " is-selected" : ""}`} key={library.id}>
                 <button type="button" className="omi-knowledge-library-head" onClick={() => setSelectedLibraryId(library.id)}><span className="omi-knowledge-library-name" title={library.root}>{library.name}</span><span className={`omi-knowledge-scan is-${library.scan.kind}`}>{scanLabel(library)}</span></button>
-                <p className="omi-knowledge-library-root" title={library.root}>{library.root}</p><p className="omi-knowledge-library-count">{formatScan(library)}{library.limits.truncated ? " · 范围有截断" : ""}</p>
+                <p className="omi-knowledge-library-root" title={library.root}>{library.root}</p>
+                <div className={`omi-knowledge-progress is-${library.scan.kind}`} role="progressbar" aria-label={`${library.name} 处理进度`} aria-valuemin={0} aria-valuemax={library.scan.counts.supportedFiles} aria-valuenow={library.scan.counts.processedFiles}><span style={{ width: `${scanPercent(library)}%` }} /></div>
+                <p className="omi-knowledge-library-count">{formatScan(library)}{library.limits.truncated ? " · 范围有截断" : ""}</p>
                 {selectedLibraryId === library.id && <div className="omi-knowledge-library-actions"><button type="button" className="tool-btn" onClick={() => void toggleLibrary(library)} disabled={working}>{library.paused ? "恢复索引" : "暂停索引"}</button><button type="button" className="tool-btn" onClick={() => void syncLibrary(library)} disabled={working}>重新扫描</button><button type="button" className="tool-btn danger" onClick={() => void removeLibrary(library)} disabled={working}>移除</button></div>}
               </article>)}
             </div>
@@ -319,7 +330,7 @@ export function KnowledgeManager({ onClose }: KnowledgeManagerProps) {
             {selectedDocuments.length === 0 ? <div className="omi-knowledge-empty">还没有文档状态记录。加入目录后，处理进度会出现在这里。</div> : selectedDocuments.map((document) => { const current = document.sourceKind; const state = formatStatus(document.status); return <article className="omi-knowledge-document" key={document.id}><div className="omi-knowledge-document-main"><strong title={document.path}>{document.name}</strong><small title={document.path}>{document.path}</small></div><span className={`omi-knowledge-document-status is-${state.tone}`} title={state.label}>{state.label}</span><details className="omi-knowledge-document-more"><summary>来源</summary><select aria-label={`${document.name} 来源类型`} value={current} onChange={(event) => void changeSourceKind(document, sourceKindFromInput(event.target.value))} disabled={working}><option value="unlabeled">未标注</option><option value="original">原始资料</option><option value="personalNote">个人笔记</option><option value="aiGenerated">AI 生成</option></select></details>{(document.status.kind === "failed" || document.status.kind === "partial") && <button type="button" className="tool-btn" onClick={() => retryDocument(document)} disabled={working}>重试</button>}</article>; })}
           </div></section>}
         </main>
-        <footer className="omi-knowledge-footer"><span>{allDocuments.length} 个已登记文档 · 每个知识库的暂停意图会随应用保存</span><button type="button" className="tool-btn" onClick={onClose}>完成</button></footer>
+        <footer className="omi-knowledge-footer"><span>{allDocuments.length} 个已登记文档 · 每个知识库的暂停意图会随应用保存</span><button type="button" className="tool-btn" onClick={onClose}>回到文件</button></footer>
       </section>
     </div>
   );

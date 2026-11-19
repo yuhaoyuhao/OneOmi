@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { confirm as confirmDialog, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { api } from "../lib/api";
 import {
@@ -32,7 +32,13 @@ import type { ReadingSource } from "../lib/readingAiTypes";
 import { attachmentFromAnnotation, type ChatAttachment } from "../lib/chatAttachments";
 
 export interface ThoughtCardsProps {
+  /** 离开笔记页（Esc，或打开出处之后）。 */
   onClose: () => void;
+  /**
+   * 笔记页是整页，用户可以直接点别的标签离开。页面在这里登记离开检查：
+   * 保存中返回 false；有草稿先确认，确认放弃后清掉草稿并返回 true。
+   */
+  leaveRef?: MutableRefObject<(() => Promise<boolean>) | null>;
   onOpenSource: (annotation: Annotation) => Promise<boolean>;
   onOpenReadingSource?: (source: ReadingSource, options?: { focusExpectedHash?: string }) => Promise<boolean>;
   /** Let the host protect native close/navigation while a card draft is dirty. */
@@ -112,7 +118,7 @@ function CardIcon({ className }: { className?: string }) {
   );
 }
 
-export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDraftChange, onBusyChange, onReadingAi, onAttachToChat, initialQuery = "", initialTab = "cards", initialFileFilter = "all", onStartReview, onOpenCardSource }: ThoughtCardsProps) {
+export function ThoughtCards({ onClose, leaveRef, onOpenSource, onOpenReadingSource, onDraftChange, onBusyChange, onReadingAi, onAttachToChat, initialQuery = "", initialTab = "cards", initialFileFilter = "all", onStartReview, onOpenCardSource }: ThoughtCardsProps) {
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -146,7 +152,6 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
   const [studyCards, setStudyCards] = useState<StudyCard[]>([]);
   /** 2.0 D4：问答卡里只看生词本。 */
   const [vocabOnly, setVocabOnly] = useState(false);
-  const dialogRef = useRef<HTMLElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const deleteLockRef = useRef<string | null>(null);
 
@@ -313,16 +318,28 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
     setDraftNote("");
   }, [editingId]);
 
-  const requestClose = useCallback(async () => {
+  /** 能不能离开笔记页：保存中不能；有草稿先确认，确认放弃后清掉草稿。 */
+  const prepareLeave = useCallback(async (): Promise<boolean> => {
     if (busy) {
-      setError("当前操作尚未完成，请稍候再关闭。");
-      return;
+      setError("当前操作尚未完成，请稍候再离开。");
+      return false;
     }
-    if (!(await confirmDiscardDraft())) return;
+    if (!(await confirmDiscardDraft())) return false;
     clearDraft();
-    onClose();
-  }, [busy, clearDraft, confirmDiscardDraft, onClose]);
+    return true;
+  }, [busy, clearDraft, confirmDiscardDraft]);
 
+  useEffect(() => {
+    if (!leaveRef) return;
+    leaveRef.current = prepareLeave;
+    return () => { if (leaveRef.current === prepareLeave) leaveRef.current = null; };
+  }, [leaveRef, prepareLeave]);
+
+  const requestClose = useCallback(async () => {
+    if (await prepareLeave()) onClose();
+  }, [onClose, prepareLeave]);
+
+  // 整页不拦 Tab：焦点可以走到标题栏的标签上。Esc 回到文件页。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -336,24 +353,6 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const dialog = dialogRef.current;
-      if (!dialog) return;
-      const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(
-        "button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex='-1'])",
-      ));
-      if (focusable.length === 0) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      const current = document.activeElement;
-      if (event.shiftKey && (current === first || !dialog.contains(current))) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && (current === last || !dialog.contains(current))) {
-        event.preventDefault();
-        first.focus();
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
@@ -781,7 +780,7 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
 
   return (
     <div className="omi-thought-backdrop" role="presentation">
-      <section ref={dialogRef} className="omi-thought-dialog" role="dialog" aria-modal="true" aria-label="思考卡片">
+      <section className="omi-thought-dialog" role="region" aria-label="我的笔记">
         <header className="omi-thought-header">
           <div className="omi-thought-heading">
             <span className="omi-thought-mark"><CardIcon /></span>
@@ -805,7 +804,6 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
                 {extraFormats.map((format) => <button key={format.id} type="button" role="menuitem" onClick={() => void exportAs(format.id)}><strong>{format.label}</strong><small>{format.detail}</small></button>)}
               </div>}
             </div>}
-            <button type="button" className="omi-thought-close" aria-label="关闭思考卡片" onClick={() => void requestClose()}>×</button>
           </div>
         </header>
 

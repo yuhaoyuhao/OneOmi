@@ -1,0 +1,158 @@
+/*
+ * 整页外观：我的笔记、知识库。
+ *
+ * 两个页面的结构和类名沿用原来的组件（thought-cards.css、knowledge.css 管里面的控件），
+ * 这里只管它们作为整页时的版式：一条居中的内容栏、统一的左右留白、页面标题、
+ * 以及不再像弹窗的头部和工具条。全部写在 .app-page 下面，优先级高于组件自己的规则。
+ */
+
+.app-page {
+  /* 内容栏最宽 1040px；窗口更宽时两边等量留白，窄时至少留 30px。 */
+  --page-gutter: max(var(--space-30), calc((100% - 1040px) / 2));
+}
+
+/* ── 共用：页面占满宽度，各段用同一条内容栏 ── */
+.app-page .omi-thought-dialog,
+.app-page .omi-knowledge-dialog { width: 100%; }
+
+.app-page .omi-thought-header,
+.app-page .omi-thought-controls,
+.app-page .omi-thought-filters,
+.app-page .omi-thought-batchbar,
+.app-page .omi-thought-content,
+.app-page .omi-knowledge-header,
+.app-page .omi-knowledge-content,
+.app-page .omi-knowledge-footer { padding-left: var(--page-gutter); padding-right: var(--page-gutter); }
+
+.app-page .omi-thought-error,
+.app-page .omi-thought-status,
+.app-page .omi-knowledge-error,
+.app-page .omi-knowledge-status { margin-left: var(--page-gutter); margin-right: var(--page-gutter); }
+
+/* 页面标题：不要白色横条和分隔线，标题直接落在页面上。 */
+.app-page .omi-thought-header,
+.app-page .omi-knowledge-header { padding-top: var(--space-28); padding-bottom: var(--space-14); border-bottom: 0; background: transparent; }
+.app-page .omi-thought-heading h1,
+.app-page .omi-knowledge-header h1 { font-size: var(--fs-24); font-weight: 650; letter-spacing: -.3px; }
+.app-page .omi-thought-heading p,
+.app-page .omi-knowledge-header p { margin-top: var(--space-6); color: var(--text-faint); font-size: var(--fs-12); }
+
+/* ══ 我的笔记 ══ */
+.app-page .omi-thought-mark { width: 40px; height: 40px; border-radius: var(--radius-12); }
+.app-page .omi-thought-header-actions { gap: var(--space-6); }
+.app-page .omi-thought-export { height: 30px; padding: 0 var(--space-12); border: 1px solid var(--border); color: var(--text-dim); background: var(--bg-raised); font-size: var(--fs-12); white-space: nowrap; }
+.app-page .omi-thought-export:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text); background: var(--bg-raised); }
+.app-page .omi-thought-export.omi-thought-review { border-color: var(--accent); color: var(--on-accent); background: var(--accent); font-weight: 600; }
+.app-page .omi-thought-export.omi-thought-review:hover:not(:disabled) { color: var(--on-accent); background: var(--accent); filter: brightness(1.07); }
+.app-page .omi-thought-path-toggle { margin-right: var(--space-4); font-size: var(--fs-11); }
+
+/* 工具条：搜索在左，类型标签是一组分段按钮；吸在标题下面，下面一条细线。 */
+.app-page .omi-thought-controls { gap: var(--space-10); padding-top: var(--space-6); padding-bottom: var(--space-12); border-bottom: 0; background: transparent; }
+.app-page .omi-thought-search { flex: 1 1 260px; height: 34px; padding: 0 var(--space-11); background: var(--bg-raised); border-color: var(--border); border-radius: var(--radius-8); }
+.app-page .omi-thought-search input { font-size: var(--fs-13); }
+.app-page .omi-thought-tabs { gap: 0; padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-8); background: var(--bg-sunken); }
+.app-page .omi-thought-tabs button { height: 28px; padding: 0 var(--space-11); border: 0; border-radius: var(--radius-6); color: var(--text-faint); font-size: var(--fs-12); white-space: nowrap; }
+.app-page .omi-thought-tabs button.is-active { color: var(--text); background: var(--bg-raised); box-shadow: 0 1px 2px color-mix(in srgb, var(--black) 10%, transparent); font-weight: 600; }
+.app-page .omi-thought-tabs button.is-active span { color: var(--accent); }
+.app-page .omi-thought-tabs span { margin-left: var(--space-4); font-size: var(--fs-11); font-variant-numeric: tabular-nums; }
+.app-page .omi-thought-file-filter select,
+.app-page .omi-thought-filters select { height: 30px; padding-top: 0; padding-bottom: 0; background-color: var(--bg-raised); font-size: var(--fs-12); }
+.app-page .omi-thought-select-mode { height: 30px; }
+.app-page .omi-thought-filters { gap: var(--space-14); padding-bottom: var(--space-14); border-bottom: 1px solid var(--border); font-size: var(--fs-12); }
+.app-page .omi-thought-controls:has(+ .omi-thought-content),
+.app-page .omi-thought-controls:has(+ .omi-thought-error),
+.app-page .omi-thought-controls:has(+ .omi-thought-status) { border-bottom: 1px solid var(--border); }
+
+/* 卡片：列宽更稳，内容栏与标题对齐；页脚的动作不折行。 */
+.app-page .omi-thought-content { padding-top: var(--space-20); padding-bottom: 40px; }
+.app-page .omi-thought-list { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: var(--space-16); max-width: none; margin: 0; align-items: start; }
+.app-page .omi-thought-item { display: flex; flex-direction: column; padding: var(--space-16) var(--space-18) var(--space-12); border-radius: var(--radius-12); box-shadow: none; transition: border-color 160ms ease, box-shadow 160ms ease; }
+.app-page .omi-thought-item:hover { box-shadow: 0 6px 20px color-mix(in srgb, var(--black) 7%, transparent); }
+.app-page .omi-thought-item.is-card,
+.app-page .omi-thought-item.is-underline { border-top-width: 1px; border-top-color: var(--border); }
+.app-page .omi-thought-item.is-card:hover,
+.app-page .omi-thought-item.is-underline:hover { border-top-color: var(--border-strong); }
+.app-page .omi-thought-item-topline { font-size: var(--fs-11); }
+.app-page .omi-thought-kind { padding: 1px var(--space-7); border-radius: var(--radius-round); background: var(--accent-soft); font-size: var(--fs-10-5); font-weight: 600; }
+.app-page .omi-thought-item.is-underline .omi-thought-kind { background: var(--bg-sunken); }
+.app-page .omi-thought-item blockquote { margin: var(--space-12) 0 var(--space-10); padding-left: var(--space-12); border-left-width: 2px; font-size: 15.5px; line-height: 1.6; }
+.app-page .omi-thought-note { font-size: var(--fs-13); line-height: 1.6; }
+.app-page .omi-thought-item > footer { flex-wrap: wrap; gap: var(--space-4) var(--space-8); margin-top: auto; }
+.app-page .omi-thought-source { flex: 1 1 120px; max-width: 100%; font-size: var(--fs-11); }
+.app-page .omi-thought-item-actions { flex: 0 0 auto; gap: 0; margin-left: auto; }
+.app-page .omi-thought-item-actions button { padding: var(--space-4) var(--space-6); font-size: var(--fs-11); white-space: nowrap; }
+.app-page .omi-thought-empty { min-height: 46vh; }
+.app-page .omi-thought-empty strong { font-size: var(--fs-15); }
+.app-page .omi-thought-empty p { font-size: var(--fs-12); }
+
+/* ══ 知识库 ══ */
+.app-page .omi-knowledge-kicker { display: none; }
+.app-page .omi-knowledge-content { padding-top: var(--space-8); padding-bottom: 40px; }
+.app-page .omi-knowledge-content > section { padding: var(--space-18) var(--space-20); border: 1px solid var(--border); border-radius: var(--radius-12); background: var(--bg-raised); }
+.app-page .omi-knowledge-content > section + section { margin-top: var(--space-16); padding-top: var(--space-18); border-top: 1px solid var(--border); }
+.app-page .omi-knowledge-section-heading h2 { color: var(--text); font-size: var(--fs-14); font-weight: 650; }
+.app-page .omi-knowledge-section-heading p { margin-top: var(--space-4); font-size: var(--fs-12); }
+.app-page .omi-knowledge-primary { height: 32px; padding: 0 var(--space-14); font-size: var(--fs-12); }
+
+/* 添加步骤：一行带序号的细步骤条，不占三个大格子。 */
+.app-page .omi-knowledge-flow { display: flex; align-items: center; gap: var(--space-8); margin-top: var(--space-14); }
+.app-page .omi-knowledge-flow span { flex: 0 0 auto; padding: var(--space-4) var(--space-11); border: 1px solid var(--border); border-radius: var(--radius-round); background: var(--bg); color: var(--text-faint); font-size: var(--fs-11-5); text-align: left; }
+.app-page .omi-knowledge-flow span + span { position: relative; margin-left: var(--space-20); }
+.app-page .omi-knowledge-flow span + span::before { content: ""; position: absolute; top: 50%; right: calc(100% + var(--space-6)); width: var(--space-16); height: 1px; background: var(--border-strong); }
+.app-page .omi-knowledge-flow span.is-current { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.app-page .omi-knowledge-flow span.is-done { color: var(--text-dim); }
+.app-page .omi-knowledge-root { margin-top: var(--space-14); padding: var(--space-10) var(--space-12); border-radius: var(--radius-8); background: var(--bg); }
+.app-page .omi-knowledge-root > span,
+.app-page .omi-knowledge-root label { font-size: var(--fs-12); }
+.app-page .omi-knowledge-root input { height: 30px; font-size: var(--fs-12); }
+.app-page .omi-knowledge-preview { background: var(--bg); }
+.app-page .omi-knowledge-preview-head,
+.app-page .omi-knowledge-preview-row { font-size: var(--fs-12); }
+
+/* 知识库卡片 */
+.app-page .omi-knowledge-queue { font-size: var(--fs-12); }
+.app-page .omi-knowledge-library-list { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--space-12); margin-top: var(--space-14); align-items: start; }
+.app-page .omi-knowledge-library { padding: var(--space-14) var(--space-16) var(--space-12); border-radius: var(--radius-10); background: var(--bg); transition: border-color 160ms ease, box-shadow 160ms ease; }
+.app-page .omi-knowledge-library:hover { border-color: var(--border-strong); }
+.app-page .omi-knowledge-library.is-selected { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); background: var(--bg-raised); }
+.app-page .omi-knowledge-library-name { font-size: var(--fs-14); }
+.app-page .omi-knowledge-scan { padding: 2px var(--space-8); border-radius: var(--radius-round); font-size: var(--fs-10-5); }
+.app-page .omi-knowledge-library-root { margin: var(--space-6) 0 var(--space-10); font-size: var(--fs-11); }
+.app-page .omi-knowledge-library-count { color: var(--text-faint); font-size: var(--fs-11-5); font-variant-numeric: tabular-nums; }
+.omi-knowledge-progress { height: 4px; margin: 0 0 var(--space-7); overflow: hidden; border-radius: var(--radius-round); background: var(--bg-sunken); }
+.omi-knowledge-progress > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width 300ms ease; }
+.omi-knowledge-progress.is-paused > span { background: var(--text-faint); }
+.omi-knowledge-progress.is-failed > span { background: var(--danger); }
+.app-page .omi-knowledge-library-actions { gap: var(--space-4); margin-top: var(--space-12); padding-top: var(--space-10); }
+
+/* 文档状态：一张表，行之间用细线分开。 */
+.app-page .omi-knowledge-count { font-size: var(--fs-12); }
+.app-page .omi-knowledge-document-list { gap: 0; margin-top: var(--space-12); border: 1px solid var(--border); border-radius: var(--radius-10); background: var(--bg); overflow: hidden; }
+.app-page .omi-knowledge-document { gap: var(--space-10); padding: var(--space-10) var(--space-14); border: 0; border-radius: 0; background: transparent; }
+.app-page .omi-knowledge-document + .omi-knowledge-document { border-top: 1px solid var(--border); }
+.app-page .omi-knowledge-document:hover { background: var(--bg-hover); }
+.app-page .omi-knowledge-document-main strong { color: var(--text); font-size: var(--fs-13); font-weight: 600; }
+.app-page .omi-knowledge-document-main small { font-size: var(--fs-11); }
+.app-page .omi-knowledge-document-status { max-width: 240px; padding: 2px var(--space-8); border-radius: var(--radius-round); font-size: var(--fs-11); }
+.app-page .omi-knowledge-document-more summary { padding: 2px var(--space-8); border-radius: var(--radius-round); font-size: var(--fs-11); }
+.app-page .omi-knowledge-document-more summary:hover { border-color: var(--border-strong); color: var(--text-dim); }
+.app-page .omi-knowledge-empty { padding: var(--space-28) var(--space-12); font-size: var(--fs-12); }
+.app-page .omi-knowledge-footer { padding-top: var(--space-10); padding-bottom: var(--space-10); background: var(--bg); font-size: var(--fs-11); }
+
+/* ══ 复习 ══
+   一张居中的卡片，比弹窗时宽一些、高一些；底部的按钮区不再是一条白底。 */
+.app-page .omi-review { width: min(760px, 100%); min-height: min(460px, 100%); max-height: min(820px, 100%); border-color: var(--border); border-radius: var(--radius-16); background: var(--bg-raised); }
+.app-page .omi-review-head { padding: var(--space-16) var(--space-24); }
+.app-page .omi-review-head strong { font-size: var(--fs-15); font-weight: 650; }
+.app-page .omi-review-progress { padding: 2px var(--space-9); border-radius: var(--radius-round); background: var(--bg-sunken); }
+.app-page .omi-review-card { padding: var(--space-24) var(--space-30) var(--space-18); }
+.app-page .omi-review-cue { background: var(--bg); }
+.app-page .omi-review-mask { background: var(--bg); }
+.app-page .omi-review-actions { gap: var(--space-10); padding: var(--space-16) var(--space-24) var(--space-20); border-top: 0; background: transparent; }
+.app-page .omi-review-primary { height: 42px; padding: 0 var(--space-16); }
+.app-page .omi-review-rate { padding: var(--space-10); background: var(--bg); }
+.app-page .omi-review-rate:hover:not(:disabled) { background: var(--accent-soft); }
+
+/* 路径用「从右往左」截断来保留末尾；开头的 "/" 是中性字符，会被排到最后，补一个左到右标记纠正。 */
+.omi-knowledge-library-root::before,
+.omi-knowledge-document-main small::before { content: "\200E"; }

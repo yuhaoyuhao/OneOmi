@@ -57,7 +57,12 @@
 .pane-empty { padding: var(--space-12) var(--space-16); color: var(--text-dim); font-size: var(--fs-12); line-height: 1.7; }
 .pane-empty strong { display: block; margin-bottom: var(--space-6); color: var(--text); font-size: var(--fs-13); font-weight: 600; }
 .pane-empty p { margin: 0; }
-.pane-empty-actions { display: flex; flex-wrap: wrap; gap: var(--space-6); margin-top: var(--space-12); }
+/* 入口按钮排成一列带边框的行，一眼能看出是可以点的入口。 */
+.pane-empty-actions { display: grid; gap: var(--space-6); margin-top: var(--space-14); }
+.pane-empty-actions .tool-btn { display: flex; align-items: center; justify-content: space-between; height: 36px; padding: 0 var(--space-12); border-color: var(--border); border-radius: var(--radius-8); background: var(--bg-raised); color: var(--text); font-size: var(--fs-12-5, var(--fs-12)); text-align: left; }
+.pane-empty-actions .tool-btn::after { content: "›"; color: var(--text-faint); font-size: var(--fs-15); }
+.pane-empty-actions .tool-btn:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--accent-soft); color: var(--accent); }
+.pane-empty-actions .tool-btn:hover:not(:disabled)::after { color: var(--accent); }
 
 /* ── 目录 ── */
 .doc-outline { flex: 1; min-height: 0; overflow: auto; padding: var(--space-4) var(--space-6) var(--space-24); }

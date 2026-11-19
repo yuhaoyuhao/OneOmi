@@ -201,10 +201,14 @@ const flush = async () => {
   });
 };
 const aiLaunches = [];
+// 笔记页是整页：App 切到别的标签前，通过这个 ref 问页面能不能离开。
+const leaveRef = { current: null };
+const pressEscape = () => act(async () => { dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await tick(); });
 const render = async () => {
   await act(async () => {
     root.render(React.createElement(ThoughtCards, {
       onClose: () => { state.closeCalls += 1; },
+      leaveRef,
       onOpenSource: async (item) => {
         state.sourceCalls.push(item.id);
         if (state.sourceMode === "throw") throw new Error("模拟打开失败");
@@ -250,11 +254,14 @@ await render();
 ok("默认只显示思考卡片", text().includes("Alpha 原文") && text().includes("Beta 原文") && !text().includes("Underline 原文"));
 ok("打开时自动聚焦搜索", document.activeElement === host.querySelector("input[aria-label='搜索标注']"));
 
-const dialogElement = host.querySelector("[role='dialog']");
-const focusable = [...dialogElement.querySelectorAll("button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled])")];
+const pageElement = host.querySelector("[role='region'][aria-label='我的笔记']");
+ok("笔记是整页，不是弹窗", Boolean(pageElement) && !host.querySelector("[role='dialog']") && !host.querySelector("[aria-modal]") && !host.querySelector(".omi-thought-close"));
+const focusable = [...pageElement.querySelectorAll("button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled])")];
 focusable[0]?.focus();
-focusable[0]?.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true }));
-ok("Tab 焦点保持在弹层内", document.activeElement === focusable.at(-1));
+const tabEvent = new dom.window.KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
+focusable[0]?.dispatchEvent(tabEvent);
+ok("不拦 Tab：焦点可以走到标题栏的标签", !tabEvent.defaultPrevented && document.activeElement === focusable[0]);
+ok("登记了离开检查；没有草稿时可以直接离开", typeof leaveRef.current === "function" && await leaveRef.current() === true && state.closeCalls === 0);
 
 const search = host.querySelector("input[aria-label='搜索标注']");
 await setInput(search, "Beta idea");
@@ -307,9 +314,12 @@ state.updateGate = updateGate;
 const sourceCountBeforeBusy = state.sourceCalls.length;
 await act(async () => { buttonWithText(host.querySelector("[data-annotation-id='c2']"), "保存想法")?.click(); await tick(); });
 const closeBeforeBusy = state.closeCalls;
-await act(async () => { host.querySelector("button[aria-label='关闭思考卡片']")?.click(); await tick(); });
+await pressEscape();
+let leftWhileBusy = null;
+await act(async () => { leftWhileBusy = await leaveRef.current(); await tick(); });
 await act(async () => { buttonWithText(host.querySelector("[data-annotation-id='c1']"), "alpha.md")?.click(); await tick(); });
 ok("保存中阻止关闭与回原文", state.closeCalls === closeBeforeBusy && state.sourceCalls.length === sourceCountBeforeBusy && text().includes("尚未完成"));
+ok("保存中切到别的标签也被拦住", leftWhileBusy === false);
 ok("保存中阻止切换编辑", buttonWithText(host.querySelector("[data-annotation-id='c1']"), "编辑想法")?.disabled === true);
 ok("保存中想法输入框禁用", host.querySelector("textarea[aria-label='编辑想法']")?.disabled === true);
 updateGate.resolve();

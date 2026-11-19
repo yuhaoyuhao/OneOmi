@@ -1,0 +1,123 @@
+<!doctype html>
+<!--
+  界面预览页：不启动 Tauri 后端，用一份示例数据在浏览器里看前端界面，检查样式时用。
+
+  用法：npm run dev（或 tauri:dev）起着的时候，打开 http://localhost:5173/scripts/ui-preview.html
+  后端命令由下面的 window.__TAURI_INTERNALS__.invoke 假应答；没有登记的命令会抛错，
+  并记在 window.__calls 里（[命令, 参数, "miss"]），需要时往 MOCK 里补。
+  只用于开发，不参与构建和测试。
+-->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OneOmi 界面预览</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      const now = Date.now();
+      const DOC = "/Users/me/资料/论文笔记.md";
+      const PDF = "/Users/me/资料/PDF阅读与标注.pdf";
+      const MD = [
+        "# 注意力与可解释性",
+        "",
+        "> 读论文时的摘录和想法。",
+        "",
+        "## 1 背景",
+        "",
+        "注意力权重并不等于解释，它只说明模型在计算时看了哪里。要区分**相关**和*因果*：权重高不代表它决定了输出。",
+        "",
+        "- 第一条：评估集必须和训练集在时间上分开。",
+        "- 第二条：基线模型的选择决定了结论的可信度。",
+        "",
+        "## 2 方法",
+        "",
+        "| 方法 | 数据 | 结论 |",
+        "| --- | --- | --- |",
+        "| 遮挡 | 文本分类 | 与权重弱相关 |",
+        "| 梯度 | 问答 | 更稳定 |",
+        "",
+        "```python",
+        "def score(weights):",
+        "    return weights.sum() / len(weights)",
+        "```",
+        "",
+        "## 3 结论",
+        "",
+        "间隔重复的收益来自提取练习，而不是重复阅读。",
+      ].join("\n");
+      const A = (id, path, quote, note, isCard, color, tags) => ({ id, path, quote, start: MD.indexOf(quote) < 0 ? 10 : MD.indexOf(quote), end: (MD.indexOf(quote) < 0 ? 10 : MD.indexOf(quote)) + quote.length, prefix: "", suffix: "", note, isCard, color, tags, createdAt: now - 864e5 * 2, updatedAt: now - 36e5 });
+      const annotations = [
+        A("a1", DOC, "注意力权重并不等于解释", "要区分相关和因果：权重高不代表它决定了输出。", true, "card", ["可解释性", "待复习"]),
+        A("a2", PDF, "间隔重复的收益来自提取练习，而不是重复阅读。", "和复习页的评级对应。", true, "card", ["记忆"]),
+        A("a3", DOC, "评估集必须和训练集在时间上分开", "", true, "card", []),
+        A("a4", DOC, "基线模型的选择决定了结论的可信度", "好句", false, "yellow", []),
+      ];
+      const limits = { maxDepth: null, maxFiles: null, maxBytes: null, truncated: false, reasons: [] };
+      const lib = (id, name, root, kind, counts, paused) => ({ contractVersion: 1, id, root, name, exclusions: [], paused, scan: kind === "paused" ? { kind, counts, reason: "user" } : { kind, counts }, scopeVersionHash: "h" + id, limits });
+      const docLimits = { maxPages: null, maxSections: null, maxChunks: null, maxTextBytes: null, truncated: false, reasons: [] };
+      const doc = (id, name, status) => ({ contractVersion: 1, id, path: "/Users/me/资料/课程/" + name, name, format: name.endsWith(".md") ? "markdown" : name.split(".").pop(), hash: "x" + id, sourceKind: "unlabeled", active: true, extractionVersion: "v1", status, pageCount: null, sectionCount: 3, chunkCount: 12, limits: docLimits });
+      const NOTE2 = "/Users/me/资料/读书摘录.md";
+      const sidebar = {
+        folders: [{ id: "g1", name: "课程", files: [DOC, NOTE2] }, { id: "g2", name: "待读", files: [PDF] }],
+        recent: [DOC, NOTE2, PDF],
+        pinned: [DOC],
+        sorts: {},
+      };
+      const data = {
+        "annotations.json": { version: 1, annotations },
+        "sidebar.json": sidebar,
+        "tags.json": { version: 1, tags: ["论文", "课程"], files: { [DOC]: { name: "论文笔记.md", size: 2048, mtime: now, tags: ["论文"] } } },
+        "reading-progress.json": { version: 1, records: [{ path: DOC, title: "论文笔记.md", kind: "markdown", progress: 0.42, updatedAt: now - 36e5 }] },
+      };
+      const MOCK = {
+        read_app_data: ({ name }) => (data[name] ? { name, content: JSON.stringify(data[name]), exists: true, fingerprint: "f-" + name } : { name, content: null, exists: false }),
+        write_app_data: ({ name, content }) => { try { data[name] = JSON.parse(content); } catch { /* 非 JSON 的不存 */ } return { name, bytes: content.length, fingerprint: "f-" + name + Date.now(), snapshot: null }; },
+        knowledge_libraries: () => [
+          lib("l1", "课程资料", "/Users/me/资料/课程", "ready", { discoveredFiles: 128, supportedFiles: 120, processedFiles: 120, failedFiles: 0 }, false),
+          lib("l2", "论文库", "/Users/me/Papers", "scanning", { discoveredFiles: 64, supportedFiles: 64, processedFiles: 41, failedFiles: 1 }, false),
+          lib("l3", "读书摘录", "/Users/me/Books/notes", "paused", { discoveredFiles: 22, supportedFiles: 22, processedFiles: 9, failedFiles: 0 }, true),
+        ],
+        knowledge_documents: () => [
+          doc("d1", "第 3 讲.pdf", { kind: "ready" }),
+          doc("d2", "习题集.docx", { kind: "ready" }),
+          doc("d3", "扫描讲义.pdf", { kind: "extracting", completedSegments: 4, totalSegments: 20 }),
+          doc("d4", "旧版大纲.md", { kind: "failed", error: "文件已损坏", retryable: true }),
+          doc("d5", "课程说明.md", { kind: "pending" }),
+        ],
+        take_app_request: () => null,
+        take_control_request: () => null,
+        probe_file: ({ path }) => ({ path, name: path.split("/").pop(), ext: path.split(".").pop(), kind: path.endsWith(".md") ? "markdown" : "pdf", size: 2048, mime: "text/markdown", mtime: Math.floor((now - 36e5) / 1000) }),
+        read_text_file: ({ path }) => ({ path, size: MD.length, lines: MD.split("\n").length, text: MD }),
+        knowledge_pending_documents: () => [],
+        knowledge_sync_library: () => null,
+        knowledge_ensure_document: () => null,
+        update_menu: () => null,
+        set_theme: () => null,
+        list_sessions: () => ({ sessions: [] }),
+        agent_status: () => ({ online: false, info: null }),
+        agent_host_status: () => ({ running: false, agentName: null }),
+        agent_tasks: () => ({ tasks: [] }),
+      };
+      window.__mock = MOCK;
+      window.__calls = [];
+      let callbackId = 0;
+      window.__TAURI_INTERNALS__ = {
+        metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
+        transformCallback: () => ++callbackId,
+        unregisterCallback: () => {},
+        convertFileSrc: (path) => path,
+        invoke: async (cmd, args) => {
+          const handler = window.__mock[cmd];
+          if (cmd.startsWith("plugin:event|")) return callbackId;
+          if (cmd.startsWith("plugin:")) { window.__calls.push([cmd, args, "plugin"]); return null; }
+          if (!handler) { window.__calls.push([cmd, args, "miss"]); throw new Error(`预览页没有登记命令 ${cmd}`); }
+          return typeof handler === "function" ? handler(args ?? {}) : handler;
+        },
+      };
+      window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

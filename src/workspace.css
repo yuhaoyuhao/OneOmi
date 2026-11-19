@@ -196,9 +196,36 @@ kbd { font-family: var(--sans); font-size: var(--fs-10); color: var(--text-faint
 .app-notice { display: flex; align-items: center; justify-content: space-between; gap: var(--space-10); padding: var(--space-4) var(--space-14); font-size: var(--fs-12); color: var(--text); background: var(--accent-soft); }
 .app-notice > span { flex: 1; min-width: 0; }
 .app-notice.is-error { background: color-mix(in srgb, var(--danger) 10%, var(--bg-raised)); color: var(--danger); }
-.app-nav { display: inline-flex; align-items: center; gap: var(--space-1); margin-left: var(--space-2); padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-8); background: color-mix(in srgb, var(--bg-sunken) 65%, transparent); }
-.app-nav-item { height: 25px; padding: 0 var(--space-9); border: 0; border-radius: var(--radius-6); background: transparent; color: var(--text-faint); font-size: var(--fs-11); cursor: pointer; }
+.app-nav { position: relative; display: inline-flex; align-items: center; gap: var(--space-1); margin-left: var(--space-2); padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-8); background: color-mix(in srgb, var(--bg-sunken) 65%, transparent); }
+.app-nav-item { position: relative; z-index: 1; height: 25px; padding: 0 var(--space-9); border: 0; border-radius: var(--radius-6); background: transparent; color: var(--text-faint); font-size: var(--fs-11); cursor: pointer; transition: color 180ms ease; }
 .app-nav-item:hover { color: var(--text); background: var(--bg-hover); }
+/* 选中标记：一块在四个标签之间滑动的底，位置和宽度由 AppNav 量出来。 */
+.app-nav-marker { position: absolute; top: var(--space-2); left: 0; height: 25px; border-radius: var(--radius-6); background: var(--accent-soft); pointer-events: none; transition: transform 260ms cubic-bezier(.2, .8, .2, 1), width 260ms cubic-bezier(.2, .8, .2, 1); }
+.app-nav-marker ~ .app-nav-item.is-active,
+.app-nav-marker ~ .app-nav-item.is-active:hover { background: transparent; }
+
+/* ── 整页：知识库、我的笔记、复习 ──
+   盖在文件页上面，文件页只隐藏不卸载（滚动位置、选区、草稿都还在）。
+   三个页面沿用各自的类名，这里只去掉它们原来的弹窗外观。 */
+.body.has-page > :not(.app-page) { visibility: hidden; }
+.app-page { position: absolute; inset: 0; z-index: 1; display: flex; min-width: 0; overflow: hidden; background: var(--bg); }
+.app-page > .omi-thought-backdrop,
+.app-page > .omi-knowledge-backdrop,
+.app-page > .omi-review-backdrop { position: static; flex: 1; min-width: 0; padding: 0; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.app-page > .omi-thought-backdrop,
+.app-page > .omi-knowledge-backdrop { align-items: stretch; }
+.app-page .omi-thought-dialog,
+.app-page .omi-knowledge-dialog { width: min(1180px, 100%); height: 100%; border: 0; border-radius: 0; box-shadow: none; animation: none; outline: none; }
+.app-page > .omi-review-backdrop { padding: var(--space-28); overflow: auto; }
+.app-page .omi-review { animation: none; outline: none; box-shadow: none; }
+.app-page .omi-review-progress { margin-left: auto; }
+@media (prefers-reduced-motion: no-preference) {
+  .app-page { animation: app-page-in 320ms cubic-bezier(.2, .8, .2, 1) both; }
+  .app-page[data-dir="back"] { animation-name: app-page-in-back; }
+  .body.is-entering > :not(.app-page) { animation: app-page-in-back 280ms cubic-bezier(.2, .8, .2, 1); }
+}
+@keyframes app-page-in { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
+@keyframes app-page-in-back { from { opacity: 0; transform: translateX(-28px); } to { opacity: 1; transform: none; } }
 .app-nav-count { display: inline-block; min-width: 15px; margin-left: var(--space-4); padding: 0 var(--space-4); border-radius: var(--radius-round); background: var(--accent); color: var(--on-accent); font-size: var(--fs-10); line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; }
 .app-nav-item.is-active,
 .app-nav-item[aria-current="page"] { color: var(--accent); background: var(--accent-soft); }

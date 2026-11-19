@@ -499,10 +499,17 @@ button, input, textarea, select {
   border: 1px solid transparent;
   background: transparent;
   border-radius: var(--radius-sm);
-  cursor: default;
+  cursor: pointer;
   color: var(--text-dim);
   font-size: var(--fs-12);
+  /* 按钮文字不折行：栏变窄时宁可挤掉旁边的路径，也不能把「文档笔记」折成两行。 */
+  white-space: nowrap;
 }
+.tool-btn:disabled { cursor: default; }
+/* 工具栏里的按钮不被压缩；空间不够时由路径和提示文字让位。 */
+.toolbar > .tool-btn, .toolbar > .toolbar-zoom, .toolbar > .toolbar-more, .toolbar > .page-navigation,
+.markdown-reader-toolbar > .tool-btn { flex-shrink: 0; }
+.toolbar > .file-meta { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
 .tool-btn:disabled { opacity: 0.35; }
 .tool-btn.on { background: var(--accent-soft); color: var(--accent); }
