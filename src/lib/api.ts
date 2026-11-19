@@ -13,6 +13,7 @@ import type { LibraryAnswer, LibraryAskTask, LibraryQaPacket, QuestionRetrievalR
 import type { DocChatTask, DocumentQuestionRequest } from "./docChat";
 import type { StudioPacket, StudioPrepareRequest, StudioResult } from "./studio";
 import type { DocumentOutline, OutlineRequest } from "./mindmap";
+import type { CachedTranslations, LookupResponse, LookupTask, TranslateResponse, TranslateTask, TranslationSegment, TranslationTarget } from "./translationTypes";
 import type {
   Document,
   DocumentSummary,
@@ -277,6 +278,18 @@ export const api = {
   /** 文档导图：章节骨架与每条摘录所在的章节。只读本机索引；调用前必须先等这篇文档提取完成。 */
   knowledgeOutline: (input: OutlineRequest) =>
     invoke<DocumentOutline>("knowledge_outline", { input }),
+
+  // ── 翻译：先查本机缓存，用户确认后才把没有缓存的段落发给「翻译」模型 ──
+  translationStatus: () => invoke<ReadingAiStatus>("translation_status"),
+  /** 只读本机缓存，不联网。 */
+  translationCached: (target: TranslationTarget, segments: TranslationSegment[]) =>
+    invoke<CachedTranslations>("translation_cached", { target, segments }),
+  /** 取消沿用 cancelReadingAi。 */
+  translateSegments: (task: TranslateTask) =>
+    invoke<TranslateResponse>("translate_segments", { task }),
+  /** 划词翻译与查词；取消沿用 cancelReadingAi。 */
+  lookupText: (task: LookupTask) => invoke<LookupResponse>("lookup_text", { task }),
+  translationCacheClear: () => invoke<number>("translation_cache_clear"),
 };
 
 type TagsMutation = (latest: TagsState) => TagsState | Promise<TagsState>;

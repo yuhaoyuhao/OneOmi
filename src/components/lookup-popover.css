@@ -1,0 +1,30 @@
+/* 2.0 D4：划词翻译与查词弹层 */
+.omi-lookup {
+  position: fixed; z-index: 60;
+  width: min(360px, calc(100vw - 16px)); max-height: min(420px, calc(100vh - 16px)); overflow: auto;
+  padding: var(--space-10) var(--space-12) var(--space-8);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-8);
+  background: var(--bg-elev, var(--bg)); color: var(--text);
+  box-shadow: var(--shadow-pop, 0 10px 30px rgba(0, 0, 0, .18));
+  font-size: var(--fs-13);
+}
+.omi-lookup-head { display: flex; align-items: flex-start; gap: var(--space-8); }
+.omi-lookup-head strong { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--text-dim); font-size: var(--fs-12); font-weight: 600; }
+.omi-lookup-close { padding: 0 var(--space-4); border: 0; background: none; color: var(--text-faint); font-size: var(--fs-16); line-height: 1; cursor: pointer; }
+.omi-lookup-loading { display: flex; align-items: center; gap: var(--space-6); margin: var(--space-8) 0; color: var(--text-dim); }
+.omi-lookup-loading button { margin-left: auto; padding: var(--space-2) var(--space-8); border: 1px solid var(--border); border-radius: var(--radius-6); background: var(--bg); color: var(--text-dim); cursor: pointer; }
+.omi-lookup-body { display: flex; flex-direction: column; gap: var(--space-6); margin-top: var(--space-6); }
+.omi-lookup-word { display: flex; align-items: baseline; gap: var(--space-8); margin: 0; }
+.omi-lookup-word b { font-size: var(--fs-17); }
+.omi-lookup-word span { color: var(--text-dim); font-family: var(--mono, ui-monospace, monospace); font-size: var(--fs-12); }
+.omi-lookup-senses { margin: 0; padding-left: 1.3em; line-height: 1.55; }
+.omi-lookup-senses em { margin-right: var(--space-4); color: var(--text-dim); font-style: italic; }
+.omi-lookup-translation { margin: 0; line-height: 1.6; }
+.omi-lookup-context { margin: 0; color: var(--text-dim); font-size: var(--fs-12); line-height: 1.55; }
+.omi-lookup-context span { margin-right: var(--space-6); padding: 0 var(--space-4); border-radius: var(--radius-4, 4px); background: var(--accent-soft); color: var(--text); font-size: var(--fs-11); }
+.omi-lookup-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); }
+.omi-lookup-actions button { padding: var(--space-3) var(--space-10); border: 1px solid var(--accent); border-radius: var(--radius-6); background: var(--accent); color: var(--on-accent); font-size: var(--fs-12); cursor: pointer; }
+.omi-lookup-actions button:disabled { border-color: var(--border); background: var(--bg-sunken); color: var(--text-dim); cursor: default; }
+.omi-lookup-actions small { color: var(--text-faint); font-size: var(--fs-11); }
+.omi-lookup-note, .omi-lookup-privacy { margin: var(--space-6) 0 0; color: var(--text-faint); font-size: var(--fs-11-5); line-height: 1.5; }
+.omi-lookup-error { margin: var(--space-6) 0 0; color: var(--danger); font-size: var(--fs-12); }

@@ -12,8 +12,9 @@ import type { ReadingSource } from "./readingAiTypes";
 import { clonePdfAnchor, createValidators, isFiniteInteger, isFiniteNumber, isRecord, type StorageValidators } from "./storageValidators";
 import { isReviewRating, scheduleReview, type ReviewRating, type ReviewState } from "./reviewSchedule";
 
-export type StudyCardOrigin = "check" | "quiz" | "flashcard" | "manual";
-const ORIGINS: readonly StudyCardOrigin[] = ["check", "quiz", "flashcard", "manual"];
+/** vocab：2.0 D4 划词查词加入生词本的词条。 */
+export type StudyCardOrigin = "check" | "quiz" | "flashcard" | "manual" | "vocab";
+const ORIGINS: readonly StudyCardOrigin[] = ["check", "quiz", "flashcard", "manual", "vocab"];
 
 export interface StudyCard {
   id: string;

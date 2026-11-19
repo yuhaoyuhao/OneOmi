@@ -2,7 +2,7 @@
 // 组件真的挂载到 jsdom，api 用假实现。
 // docx、pptx、xlsx 走 OfficeViewer，csv、tsv 走 PagedTableViewer，各有自己的测试。
 import React, { act } from "react";
-import { createChecks, installDom, loadTs, nativeRequire } from "./lib/harness.mjs";
+import { bilingualModules, createChecks, installDom, loadTs, nativeRequire } from "./lib/harness.mjs";
 
 const { ok, finish } = createChecks();
 const dom = installDom();
@@ -49,10 +49,13 @@ function compileDocViewer() {
     "../lib/readerSettings": {
       useReaderSettings: () => ({ settings: FALLBACK_SETTINGS, ready: true, error: null }),
       settingsToCss: (settings) => { lastStyledSettings = settings; return {}; },
+      useReadingPalette: () => ({ id: "white", background: "#ffffff", text: "#222222", muted: "#666666", link: "#335533", dark: false }),
+      paletteToCss: () => ({}),
     },
     "../lib/readingProgress": { useReadingProgress: () => ({ records: [], ready: true, error: null, record: () => {}, flush: () => {} }), fileNameOf: (path) => path.split("/").pop() },
     "./markdown-reader.css": {},
     "../lib/readingAiTypes": {},
+    ...bilingualModules(),
     react: nativeRequire("react"),
     "react/jsx-runtime": nativeRequire("react/jsx-runtime"),
   });

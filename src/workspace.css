@@ -27,6 +27,25 @@ button:focus-visible, [role="separator"]:focus-visible { outline: 2px solid var(
 .main { overflow: hidden; position: relative; }
 .viewer-stage { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
 .viewer-stage > .center-msg { flex: 1; }
+
+/* ── 2.0 G1：分屏对照 ──
+   不分屏时这一层只是透明的纵向容器，阅读区的排版与原来一致。 */
+.viewer-split { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.viewer-split.is-split { flex-direction: row; }
+.viewer-split.is-split > .viewer-stage { flex: 1 1 50%; min-width: 0; }
+.split-pane { display: flex; flex-direction: column; flex: 1 1 50%; min-width: 0; min-height: 0; border-left: 1px solid var(--border); background: var(--bg); }
+.split-pane-head { display: flex; align-items: center; gap: var(--space-6); min-height: 36px; padding: 0 var(--space-8); border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent); font-size: var(--fs-12); }
+.split-pane-head select { max-width: 40%; min-width: 0; padding: var(--space-2) var(--space-6); border: 1px solid var(--border); border-radius: var(--radius-6); background: var(--bg); color: var(--text); font-size: var(--fs-12); }
+.split-pane-spacer { flex: 1; }
+.split-pane-sync { display: inline-flex; align-items: center; gap: var(--space-4); color: var(--text-dim); white-space: nowrap; cursor: pointer; }
+.split-pane-sync:has(input:disabled) { color: var(--text-faint); cursor: default; }
+.split-pane-close { font-size: var(--fs-16); line-height: 1; }
+.split-pane-body { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
+.split-pane-body > .center-msg { flex: 1; }
+@media (max-width: 900px) {
+  .viewer-split.is-split { flex-direction: column; }
+  .split-pane { border-left: 0; border-top: 1px solid var(--border); }
+}
 .toolbar { height: 36px; border-color: color-mix(in srgb, var(--border) 45%, transparent); }
 
 /* ── 全屏 ──
@@ -42,13 +61,31 @@ button:focus-visible, [role="separator"]:focus-visible { outline: 2px solid var(
 .app.is-fullscreen .body > .chat-panel,
 .app.is-fullscreen .agent-fab { display: none; }
 .app.is-fullscreen .body > .main { margin-right: 0; }
-.fullscreen-hint {
-  position: fixed; top: 12px; right: 14px; z-index: var(--z-toast);
-  opacity: 0; pointer-events: none; transition: opacity var(--dur-220) var(--ease);
+/* 2.0 H6 沉浸模式：阅读器自带的工具条、进度条和右侧收起条也一起收起，只留正文。 */
+.app.is-fullscreen .right-rail,
+.app.is-fullscreen .markdown-reading-status,
+.app.is-fullscreen .omi-pdf-nav,
+.app.is-fullscreen .omi-pdf-zoom,
+.app.is-fullscreen .omi-pdf-toolbar { display: none; }
+.immersive-edge {
+  position: fixed; left: 50%; bottom: 14px; z-index: var(--z-toast);
+  display: flex; align-items: center; gap: var(--space-12);
+  max-width: min(720px, calc(100vw - 32px));
+  padding: var(--space-6) var(--space-8) var(--space-6) var(--space-14);
+  border: 1px solid var(--border); border-radius: var(--radius-8);
+  background: var(--bg-raised); box-shadow: var(--shadow);
+  color: var(--text-dim); font-size: var(--fs-12);
+  opacity: 0; pointer-events: none; transform: translate(-50%, 6px);
+  transition: opacity var(--dur-220) var(--ease), transform var(--dur-220) var(--ease);
 }
-.fullscreen-hint.show { opacity: 1; pointer-events: auto; }
-.fullscreen-hint .tool-btn { background: var(--bg-raised); box-shadow: var(--shadow); }
-.fullscreen-hint kbd {
+.immersive-edge.show { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+.immersive-title { min-width: 0; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
+.immersive-position { flex: none; font-variant-numeric: tabular-nums; }
+.immersive-track { position: relative; flex: 0 0 96px; height: 3px; border-radius: 2px; background: var(--border); overflow: hidden; }
+.immersive-track span { position: absolute; inset: 0 auto 0 0; background: var(--accent); }
+.immersive-edge .tool-btn { flex: none; }
+@media (prefers-reduced-motion: reduce) { .immersive-edge { transition: none; transform: translate(-50%, 0); } }
+.immersive-edge kbd {
   margin-left: var(--space-6); padding: var(--space-1) var(--space-5); border-radius: var(--radius-sm);
   border: 1px solid var(--border); font-size: var(--fs-10); color: var(--text-faint);
 }

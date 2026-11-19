@@ -24,6 +24,7 @@ const ORIGIN_LABEL: Record<StudyCardOrigin, string> = {
   quiz: "测验错题",
   flashcard: "闪卡",
   manual: "卡片",
+  vocab: "生词",
 };
 
 function basename(path: string): string {

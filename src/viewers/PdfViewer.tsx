@@ -1,6 +1,6 @@
 /** PDF viewer: canvas + selectable text + persistent page/hash anchored notes. */
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { FormEvent, MouseEvent as ReactMouseEvent } from "react";
 import { confirm as confirmDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, RenderTask, TextContent } from "pdfjs-dist/types/src/display/api";
 import type { ReadingAiLaunch, ReadingSource } from "../lib/readingAiTypes";
@@ -19,10 +19,17 @@ import { hasPdfImageOperators, mergePdfTextAndOcr, type PdfTextSourceSpan } from
 import { openPdfSource, type PdfSource } from "../lib/pdfSource";
 import { registerPdfSession, type PdfSessionLease } from "../lib/pdfSessions";
 import { fileNameOf, useReadingProgress } from "../lib/readingProgress";
+import { useReadingPalette } from "../lib/readerSettings";
 import { ImageLightbox } from "../components/ImageLightbox";
 import { PdfThumbnail } from "../components/PdfThumbnail";
 import { HighlightColorPicker, SelectionToolbar } from "../components/SelectionToolbar";
+import { LookupPopover } from "../components/LookupPopover";
+import { lookupContext, type LookupRequest } from "../lib/vocabulary";
 import { annotationStyleClass, type AnchorRect, type HighlightColor } from "../lib/selectionToolbar";
+import { bilingualSurfaceChanged, registerBilingualSurface, useBilingualMode } from "../lib/bilingual";
+import { groupPdfParagraphs, lineFromRect, paragraphAt, pdfLinesFromItems, translatableTexts, type PdfParagraph } from "../lib/pdfParagraphs";
+import { PdfBilingualPane, type PdfParagraphPage } from "./PdfBilingualPane";
+import { useSecondaryViewer } from "../lib/viewerRole";
 import "./pdf.css";
 
 /* 缩放范围与步长。范围 50%–400% 是用户明确选定的；菜单命令与页面右下角的
@@ -77,6 +84,8 @@ type PdfPageState = {
   text: string;
   source: "text" | "ocr" | "mixed";
   sourceSpans: PdfTextSourceSpan[];
+  /** 2.0 D2：按行距与字号合成的段落，坐标是本次显示的页面比例。 */
+  paragraphs: PdfParagraph[];
   ocrConfidence?: number;
   renderTask: RenderTask;
   textLayerInstance?: { cancel?: () => void; cleanup?: () => void };
@@ -471,6 +480,14 @@ function createOcrTextLayer(root: HTMLDivElement, ocr: PdfOcrResult, targetLayer
   return layer;
 }
 
+/** PDF 用户空间的矩形换成显示坐标；测试里的替身视口没有换算函数时按 y 轴翻转。 */
+function viewportRect(viewport: { width: number; height: number }, rect: [number, number, number, number]): number[] {
+  const convert = (viewport as { convertToViewportRectangle?: (value: number[]) => number[] }).convertToViewportRectangle;
+  return typeof convert === "function"
+    ? convert.call(viewport, rect)
+    : [rect[0], viewport.height - rect[1], rect[2], viewport.height - rect[3]];
+}
+
 function pdfAnchorFor(page: number, hash: string, source: "text" | "ocr", rects: PdfRect[]): PdfAnchor {
   return { page, documentHash: hash, textSource: source, rects };
 }
@@ -535,6 +552,11 @@ export function PdfViewer({
   const [docState, setDocState] = useState<PdfDocState | null>(null);
   const [pageCount, setPageCount] = useState(0);
   const [zoom, setZoom] = useState(1);
+  // 2.0 H2：非白色主题时，pdf.js 用 pageColors 把文字和线条换成主题配色，图片保持原色。
+  const readingPalette = useReadingPalette();
+  const pageColorsKey = readingPalette.id === "white" ? "" : `${readingPalette.background}|${readingPalette.text}`;
+  const pageColorsRef = useRef<{ background: string; foreground: string } | null>(null);
+  pageColorsRef.current = pageColorsKey ? { background: readingPalette.background, foreground: readingPalette.text } : null;
   const [fitMode, setFitMode] = useState<PdfFitMode>("width");
   const [fitMetrics, setFitMetrics] = useState<{ width: number; page: number } | null>(null);
   const fitMetricsRef = useRef<{ width: number; page: number } | null>(null);
@@ -549,6 +571,18 @@ export function PdfViewer({
   const [noteDraft, setNoteDraft] = useState("");
   const [newMode, setNewMode] = useState<"note" | "card" | null>(null);
   const [saving, setSaving] = useState(false);
+  const [lookup, setLookup] = useState<LookupRequest | null>(null);
+  // 2.0 G1：分屏右边的副视图不写进度、不登记双语，也不响应工具栏命令。
+  const secondary = useSecondaryViewer();
+  // 2.0 D2：对照译文。显示方式不是「原文」时，右侧按段落列出当前页的译文。
+  const bilingualMode = useBilingualMode();
+  const bilingualOn = bilingualMode !== "original" && !secondary;
+  const bilingualOnRef = useRef(bilingualOn);
+  bilingualOnRef.current = bilingualOn;
+  const [pagesVersion, setPagesVersion] = useState(0);
+  const [translations, setTranslations] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [paraHover, setParaHover] = useState<{ id: string; fromPage: boolean } | null>(null);
+  const [paraPinned, setParaPinned] = useState<string | null>(null);
   const [ocrBusy, setOcrBusy] = useState(false);
   const reading = useReadingProgress();
   const [pageShot, setPageShot] = useState<{ src: string; alt: string } | null>(null);
@@ -603,6 +637,7 @@ export function PdfViewer({
   const searchRunRef = useRef(0);
 
   useEffect(() => {
+    if (secondary) return;
     const onReaderCommand = (event: Event) => {
       const command = (event as CustomEvent<string>).detail;
       if (command === "search") setSidebar("search");
@@ -611,7 +646,7 @@ export function PdfViewer({
     };
     window.addEventListener("oneomi:reader-command", onReaderCommand);
     return () => window.removeEventListener("oneomi:reader-command", onReaderCommand);
-  }, []);
+  }, [secondary]);
   /** 渲染轮次号：每次 effect 重跑或卸载都会让它失效。 */
   const cycleRef = useRef(0);
   /**
@@ -1405,7 +1440,8 @@ export function PdfViewer({
         if (!context) throw new Error("无法创建 PDF 画布");
         root.appendChild(canvas);
         slot.appendChild(root);
-        const renderTask = pdfPage.render({ canvasContext: context, viewport: renderViewport });
+        const pageColors = pageColorsRef.current;
+        const renderTask = pdfPage.render({ canvasContext: context, viewport: renderViewport, ...(pageColors ? { pageColors } : {}) });
         activeRenderTask = renderTask;
         const textContent = await pdfPage.getTextContent({ includeMarkedContent: true });
         const hasText = textContent.items.some((item) => "str" in item && typeof item.str === "string" && item.str.trim());
@@ -1418,6 +1454,13 @@ export function PdfViewer({
         let source: "text" | "ocr" | "mixed" = "text";
         let sourceSpans: PdfTextSourceSpan[] = [];
         let textLayerInstance: { cancel?: () => void; cleanup?: () => void } | undefined;
+        // 2.0 D2：段落用的行。OCR 行按页面自身 /Rotate 记录，要再叠加用户旋转。
+        const paragraphLines = hasText
+          ? pdfLinesFromItems(textContent.items, (rect) => viewportRect(cssViewport, rect), cssViewport.width, cssViewport.height)
+          : [];
+        const addOcrLines = (lines: PdfOcrResult["lines"]) => {
+          for (const line of lines) paragraphLines.push(lineFromRect(line.text, rotation === 0 ? line.rect : rectFromDocumentSpace(line.rect, rotation)));
+        };
         if (hasText) {
           layer = document.createElement("div");
           layer.className = "textLayer omi-pdf-text-layer";
@@ -1431,12 +1474,16 @@ export function PdfViewer({
           const merged = mergePdfTextAndOcr(layer.textContent ?? "", ocr);
           source = merged.source === "unavailable" ? "ocr" : merged.source;
           sourceSpans = merged.spans;
-          if (merged.ocrLines.length > 0) createOcrTextLayer(root, { ...ocr!, lines: merged.ocrLines }, layer, rotation);
+          if (merged.ocrLines.length > 0) {
+            createOcrTextLayer(root, { ...ocr!, lines: merged.ocrLines }, layer, rotation);
+            addOcrLines(merged.ocrLines);
+          }
         } else if (ocr && ocr.lines.length > 0) {
           const merged = mergePdfTextAndOcr("", ocr);
           source = merged.source === "unavailable" ? "ocr" : merged.source;
           sourceSpans = merged.spans;
           layer = createOcrTextLayer(root, ocr, undefined, rotation);
+          addOcrLines(ocr.lines);
         } else {
           source = "ocr";
           sourceSpans = [];
@@ -1446,11 +1493,13 @@ export function PdfViewer({
         }
         if (stale() || generation !== generationRef.current) { releasePage(pdfPage); return; }
         const text = layer.textContent ?? "";
-        const next: PdfPageState = { page: pageNumber, hash: state.hash, generation, pageProxy: pdfPage, root, textLayer: layer, text, source, sourceSpans, ocrConfidence: ocrAverageConfidence(ocr), renderTask, textLayerInstance };
+        const paragraphs = groupPdfParagraphs(paragraphLines, pageNumber);
+        const next: PdfPageState = { page: pageNumber, hash: state.hash, generation, pageProxy: pdfPage, root, textLayer: layer, text, source, sourceSpans, paragraphs, ocrConfidence: ocrAverageConfidence(ocr), renderTask, textLayerInstance };
         const current = pagesRef.current;
         if (current.has(pageNumber)) { releasePage(pdfPage); return; }
         current.set(pageNumber, next);
         renderRegistered = true;
+        if (bilingualOnRef.current) setPagesVersion((value) => value + 1);
         if (pageNumber === currentPageRef.current) {
           pageStateRef.current = next;
           pageTextRef.current = next;
@@ -1476,6 +1525,7 @@ export function PdfViewer({
       releasePage(item.pageProxy);
       pagesRef.current.delete(pageNumber);
       item.root.remove();
+      if (bilingualOnRef.current) setPagesVersion((value) => value + 1);
       if (pageStateRef.current?.page === pageNumber) {
         pageStateRef.current = null;
         pageTextRef.current = null;
@@ -1580,7 +1630,7 @@ export function PdfViewer({
       try { renderTaskRef.current?.cancel(); } catch { /* already completed */ }
       try { textLayerRef.current?.cancel?.(); textLayerRef.current?.cleanup?.(); } catch { /* already completed */ }
     };
-  }, [activePage, docState, hostWidth, layout, onTextPage, ocrRevision, readCachedOcr, rotation, zoom]);
+  }, [activePage, docState, hostWidth, layout, onTextPage, ocrRevision, pageColorsKey, readCachedOcr, rotation, zoom]);
 
   /* ── 目录 / 缩略图 / 搜索 ───────────────────────────────── */
 
@@ -2166,7 +2216,7 @@ export function PdfViewer({
   }, [fitMetrics, fitMode]);
 
   useEffect(() => {
-    if (!pageCount || page < 1) return;
+    if (secondary || !pageCount || page < 1) return;
     reading.record({
       path,
       title: fileNameOf(path),
@@ -2175,7 +2225,7 @@ export function PdfViewer({
       page,
       pageCount,
     });
-  }, [page, pageCount, path, reading.record]);
+  }, [page, pageCount, path, reading.record, secondary]);
 
   const requestClose = useCallback(() => {
     if (saving) return;
@@ -2231,6 +2281,109 @@ export function PdfViewer({
     } else return;
     clearComposer();
   }, [activeAnchor, activeAnnotation, clearComposer, noteDraft, onReadingAi, saving, selection, sourceFor]);
+
+  /** 2.0 D4：划词翻译。出处带 PDF 页码与位置，加入生词本后能回到原文。 */
+  const translateSelection = useCallback(() => {
+    if (!selection) return;
+    const anchorState = pagesRef.current.get(selection.page) ?? pageTextRef.current;
+    const displayRotation = (anchorState?.pageProxy.rotate ?? 0) + rotation;
+    const rects = displayRotation === 0 ? selection.rects : selection.rects.map((rect) => rectToDocumentSpace(rect, displayRotation));
+    const hash = docStateRef.current?.hash ?? "";
+    const left = Math.max(8, Math.min(selection.left, window.innerWidth - 360));
+    const top = Math.max(8, Math.min(selection.top, window.innerHeight - 230));
+    setLookup({
+      text: selection.quote,
+      context: lookupContext(selection.prefix, selection.quote, selection.suffix),
+      ...(hash.length === 64 && rects.length > 0 ? { source: sourceFor({ ...selection, rects }) } : {}),
+      anchor: rangeAnchor(selection.range) ?? { left, top, right: left, bottom: top },
+    });
+    clearComposer();
+  }, [clearComposer, rotation, selection, sourceFor]);
+
+  /*
+   * 2.0 D2：对照译文的页面范围。翻页版面里就是已画出的页；连续版面只取正在看的那一页
+   * （双页连续再加同一行的另一页），预渲染的前后页不发送翻译。
+   */
+  const focusPage = isContinuousLayout(layout) ? (visiblePage || page) : page;
+  const paragraphPages = useMemo<PdfParagraphPage[]>(() => {
+    if (!bilingualOn || !docState) return [];
+    const rendered = [...pagesRef.current.keys()];
+    const partner = focusPage % 2 === 1 ? focusPage + 1 : focusPage - 1;
+    const wanted = !isContinuousLayout(layout)
+      ? rendered
+      : rendered.filter((pageNumber) => pageNumber === focusPage || (layout === "scroll-double" && pageNumber === partner));
+    return wanted.sort((a, b) => a - b).map((pageNumber) => ({ page: pageNumber, paragraphs: pagesRef.current.get(pageNumber)?.paragraphs ?? [] }));
+    // pagesVersion 与 renderVersion 标记 pagesRef 里的页变了。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bilingualOn, docState, focusPage, layout, pagesVersion, renderVersion]);
+  const paragraphPagesRef = useRef(paragraphPages);
+  paragraphPagesRef.current = paragraphPages;
+
+  useEffect(() => {
+    if (!bilingualOn || !docState) return;
+    const unregister = registerBilingualSurface(path, {
+      collect: () => translatableTexts(paragraphPagesRef.current),
+      apply: (entries) => setTranslations(new Map(entries)),
+      clear: () => setTranslations(new Map()),
+    });
+    return () => {
+      unregister();
+      setTranslations(new Map());
+    };
+  }, [bilingualOn, docState, path]);
+
+  const paragraphKey = paragraphPages.map(({ page: pageNumber, paragraphs }) => `${pageNumber}:${paragraphs.length}`).join(",");
+  useEffect(() => {
+    if (bilingualOn) bilingualSurfaceChanged(path);
+    setParaHover(null);
+    setParaPinned(null);
+  }, [bilingualOn, paragraphKey, path]);
+
+  const hoverPageParagraph = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
+    const pageElement = (event.target as Element | null)?.closest?.(".omi-pdf-page") as HTMLElement | null;
+    let id: string | null = null;
+    if (pageElement) {
+      const box = pageElement.getBoundingClientRect();
+      const pageNumber = Number(pageElement.dataset.page);
+      const shown = paragraphPagesRef.current.find((item) => item.page === pageNumber);
+      if (shown && box.width > 0 && box.height > 0) {
+        id = paragraphAt(shown.paragraphs, (event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height)?.id ?? null;
+      }
+    }
+    setParaHover((current) => (id === null ? (current?.fromPage ? null : current) : current?.id === id && current.fromPage ? current : { id, fromPage: true }));
+  }, []);
+
+  const activeParagraphId = paraHover?.id ?? paraPinned;
+  // 页面上的高亮直接画进页面节点（页面由 pdf.js 命令式绘制，不归 React 管）。
+  useEffect(() => {
+    if (!activeParagraphId) return;
+    const boxes: HTMLElement[] = [];
+    for (const { page: pageNumber, paragraphs } of paragraphPages) {
+      const paragraph = paragraphs.find((item) => item.id === activeParagraphId);
+      const state = pagesRef.current.get(pageNumber);
+      if (!paragraph || !state) continue;
+      for (const rect of paragraph.rects) {
+        const box = document.createElement("div");
+        box.className = "omi-pdf-para-hl";
+        box.style.left = `${rect.x * 100}%`;
+        box.style.top = `${rect.y * 100}%`;
+        box.style.width = `${rect.width * 100}%`;
+        box.style.height = `${rect.height * 100}%`;
+        state.root.insertBefore(box, state.textLayer.parentNode === state.root ? state.textLayer : null);
+        boxes.push(box);
+      }
+    }
+    return () => { for (const box of boxes) box.remove(); };
+  }, [activeParagraphId, paragraphPages]);
+
+  const pickParagraph = useCallback((id: string) => {
+    setParaPinned((current) => (current === id ? null : id));
+    // 等高亮画好后把它滚进视野（放大阅读时段落可能在视口外）。
+    window.setTimeout(() => {
+      const target = [...(hostRef.current?.querySelectorAll<HTMLElement>(".omi-pdf-para-hl") ?? [])][0];
+      target?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    }, 0);
+  }, []);
 
   const saveNew = useCallback(async (mode: "underline" | "note" | "card", note: string, color: HighlightColor = "yellow") => {
     const selected = selectionRef.current;
@@ -2354,7 +2507,8 @@ export function PdfViewer({
   const composerTop = selection ? Math.max(8, Math.min(selection.top, window.innerHeight - 230)) : 76;
 
   return (
-    <div className={`omi-pdf-shell${sidebar ? " has-sidebar" : ""}`}>
+    <div className={`omi-pdf-shell${sidebar ? " has-sidebar" : ""}${bilingualOn && docState ? " has-bilingual" : ""}`} data-reading-theme={readingPalette.id}
+      style={{ ["--pdf-page-bg" as string]: readingPalette.background }}>
       {showPasswordPrompt && passwordPrompt && (
         <section
           id="omi-pdf-password-dialog"
@@ -2558,10 +2712,24 @@ export function PdfViewer({
           ) : null}
         </section>
       )}
-      <div ref={hostRef} className="omi-pdf-host" aria-busy={!docState && !showPasswordPrompt && !openError}>
+      <div ref={hostRef} className="omi-pdf-host" aria-busy={!docState && !showPasswordPrompt && !openError}
+        onMouseMove={bilingualOn ? hoverPageParagraph : undefined}
+        onMouseLeave={bilingualOn ? () => setParaHover((current) => (current?.fromPage ? null : current)) : undefined}>
         {!docState && !openError && !showPasswordPrompt && <div className="center-msg"><span className="spin" />正在打开 PDF…</div>}
       </div>
       </div>
+      {bilingualOn && docState && (
+        <PdfBilingualPane
+          path={path}
+          pages={paragraphPages}
+          translations={translations}
+          activeId={activeParagraphId}
+          activeFromPage={Boolean(paraHover?.fromPage)}
+          pinnedId={paraPinned}
+          onHover={(id) => setParaHover(id ? { id, fromPage: false } : null)}
+          onPick={pickParagraph}
+        />
+      )}
       {pageShot ? (
         <ImageLightbox src={pageShot.src} alt={pageShot.alt} onClose={() => setPageShot(null)} />
       ) : null}
@@ -2610,9 +2778,11 @@ export function PdfViewer({
           onCard={() => setNewMode("card")}
           onPreset={onReadingAi ? (preset) => askAi("ask", preset) : undefined}
           onAsk={onReadingAi ? () => askAi("ask") : undefined}
+          onTranslate={translateSelection}
           onClose={requestClose}
         />
       )}
+      {lookup && <LookupPopover request={lookup} onClose={() => setLookup(null)} />}
       {showNewComposer && selection && newMode && (
         <div className="omi-pdf-composer" style={{ left: composerLeft, top: composerTop }} role="dialog" aria-label={newMode === "card" ? "保存思考卡片" : "保存 PDF 标注"}>
           <div className="omi-pdf-composer-heading"><strong>{newMode === "card" ? "思考卡片" : "添加标注"}</strong><button type="button" onClick={requestClose}>×</button></div>

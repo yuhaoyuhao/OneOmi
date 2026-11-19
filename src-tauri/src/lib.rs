@@ -29,6 +29,7 @@ pub mod knowledge_ai;
 pub mod library_qa;
 pub mod mindmap;
 pub mod studio;
+pub mod translate;
 pub mod pdf_ocr;
 pub mod knowledge;
 pub mod embedding;

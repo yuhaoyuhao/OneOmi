@@ -3,7 +3,7 @@
 // in jsdom instead of by duplicating the implementation in this file.
 import { createHash } from "node:crypto";
 import React, { act } from "react";
-import { createChecks, installDom, loadTs, readingPresetsStub, selectionToolbarModules } from "./lib/harness.mjs";
+import { bilingualModules, createChecks, installDom, loadTs, markdownEnhanceModule, readingPresetsStub, selectionToolbarModules } from "./lib/harness.mjs";
 
 const { ok, finish } = createChecks();
 
@@ -117,8 +117,11 @@ globalThis.CSS = dom.window.CSS;
 
 state.content = JSON.stringify({ version: 1, annotations: [] });
 let toolbarPresets = [];
+const lookups = [];
 const componentModule = loadTs("src/components/AnnotatedMarkdown.tsx", {
-  ...selectionToolbarModules(),
+  ...selectionToolbarModules(lookups),
+  "../lib/markdownEnhance": markdownEnhanceModule(),
+  ...bilingualModules(),
   "../lib/markdownSanitize": loadTs("src/lib/markdownSanitize.ts"),
   "../lib/annotations": annotationModule,
   "../lib/api": { api: { knowledgeEnsureDocument: async (path) => ({ path, hash: "a".repeat(64) }) } },
@@ -352,6 +355,22 @@ const toolbarLabels = [...host.querySelectorAll('.omi-annotation-toolbar button'
 ok('选区工具条只显示固定的预设动作', toolbarLabels.includes('解释') && !toolbarLabels.includes('查词') && toolbarLabels.indexOf('解释') < toolbarLabels.indexOf('问这段'));
 await act(async () => { [...host.querySelectorAll('.omi-annotation-toolbar button')].find(button => button.textContent === '解释').click(); await tick(); });
 ok('预设动作带着提示词直接发送', aiLaunches.at(-1)?.mode === 'ask' && aiLaunches.at(-1)?.question === '解释这段的关键意思。' && aiLaunches.at(-1)?.autoSubmit === true && aiLaunches.at(-1)?.source.quote === '仅适用于');
+
+// 2.0 D4：划词翻译。
+await render({ path: '/lookup.md', html: aiHtml, onReadingAi: launchAi });
+const lookupText = host.querySelector('strong').firstChild;
+await selectRange(lookupText, 0, lookupText, lookupText.textContent.length);
+const writesBeforeLookup = state.writes.length;
+const launchesBeforeLookup = aiLaunches.length;
+await act(async () => { [...host.querySelectorAll('.omi-annotation-toolbar button')].find(button => button.textContent === '翻译').click(); await tick(); });
+const lookupRequest = lookups.at(-1);
+ok('划词翻译：选区原文与含选区的上下文交给查词弹层', lookupRequest?.text === '仅适用于' && lookupRequest.context.includes('这个方法仅适用于需求稳定的项目。'));
+ok('划词翻译：出处带路径、偏移与标题路径，生词卡能回到原文', lookupRequest?.source?.path === '/lookup.md' && lookupRequest.source.quote === '仅适用于'
+  && lookupRequest.source.end - lookupRequest.source.start === 4 && lookupRequest.source.heading === '阅读目标 / 适用边界');
+ok('划词翻译：工具条关闭、弹层打开，不写标注也不打开阅读 AI', !host.querySelector('.omi-annotation-toolbar') && Boolean(host.querySelector('.omi-lookup-stub'))
+  && state.writes.length === writesBeforeLookup && aiLaunches.length === launchesBeforeLookup);
+await act(async () => { host.querySelector('.omi-lookup-stub-close').click(); await tick(); });
+ok('划词翻译：关闭弹层', !host.querySelector('.omi-lookup-stub'));
 
 // 2.0 H4：五色划线、改色、复制。
 state.content = JSON.stringify({ version: 1, annotations: [] });

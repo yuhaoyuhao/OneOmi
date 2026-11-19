@@ -107,7 +107,12 @@ function loadExtraction() {
     compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
   }).outputText;
   new Function("require", "module", "exports", sanitizerJs)(require, sanitizer, sanitizer.exports);
-  const localRequire = (id) => id === "./api" ? { api: new Proxy({}, { get() { return () => { throw new Error("Unexpected native API in standalone extraction"); }; } }) } : id === "./markdownSanitize" ? sanitizer.exports : require(id);
+  const extensions = { exports: {} };
+  const extensionsJs = ts.transpileModule(readFileSync(join(ROOT, "src/lib/markdownExtensions.ts"), "utf8"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+  }).outputText;
+  new Function("require", "module", "exports", extensionsJs)(require, extensions, extensions.exports);
+  const localRequire = (id) => id === "./api" ? { api: new Proxy({}, { get() { return () => { throw new Error("Unexpected native API in standalone extraction"); }; } }) } : id === "./markdownSanitize" ? sanitizer.exports : id === "./markdownExtensions" ? extensions.exports : require(id);
   vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: path })(localRequire, module, module.exports);
   return module.exports;
 }

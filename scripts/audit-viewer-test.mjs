@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 import React, { act } from "react";
 import { Simulate } from "react-dom/test-utils";
 import { zipSync, strToU8 } from "fflate";
-import { ROOT, installDom, loadTs, nativeRequire, readingPresetsStub } from "./lib/harness.mjs";
+import { ROOT, bilingualModules, installDom, loadTs, nativeRequire, readingPresetsStub } from "./lib/harness.mjs";
 
 const dom = installDom({
   html: "<!doctype html><body></body>",
@@ -14,6 +14,7 @@ const dom = installDom({
 const api = { readImage: async () => { throw new Error("not found"); } };
 const annotations = { readAnnotations: async () => [], subscribeAnnotations: () => () => {} };
 const cache = new Map();
+const bilingualStubs = bilingualModules();
 function load(path, overrides = {}) {
   path = resolve(ROOT, path);
   if (cache.has(path)) return cache.get(path);
@@ -22,6 +23,7 @@ function load(path, overrides = {}) {
       if (name.endsWith("/api") || name === "./api") return { api };
       if (name.endsWith("/annotations")) return annotations;
       if (name.endsWith("/readingPresets")) return readingPresetsStub();
+      if (name in bilingualStubs) return bilingualStubs[name];
       if (name.startsWith(".")) {
         const base = resolve(dirname(path), name);
         return load(existsSync(`${base}.ts`) ? `${base}.ts` : `${base}.tsx`);
@@ -50,11 +52,11 @@ console.log("✓ ZIP list avoids inflation; selected entries only; declared and 
 
 const { renderMarkdown } = load("src/lib/markdown.ts");
 const { sanitizeMarkdownHtml } = load("src/lib/markdownSanitize.ts");
-const { marked } = nativeRequire("marked");
+const { markdownToHtml } = load("src/lib/markdownExtensions.ts");
 const markdown = '<p>before</p><video>fallback</video><style>.x{color:red}</style><p>after</p>';
 const rendered = await renderMarkdown("/audit.md", markdown);
 const display = document.createElement("div"); display.innerHTML = rendered.html;
-const indexed = document.createElement("div"); indexed.innerHTML = sanitizeMarkdownHtml(marked.parse(markdown, { gfm: true, breaks: true }));
+const indexed = document.createElement("div"); indexed.innerHTML = sanitizeMarkdownHtml(markdownToHtml(markdown));
 assert.equal(display.textContent, indexed.textContent);
 assert(display.textContent.includes("fallback"));
 assert(!display.textContent.includes("color:red"));

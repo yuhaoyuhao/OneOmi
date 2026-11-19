@@ -122,6 +122,7 @@ console.log("markdown 相对图片（真实 renderMarkdown，Windows 路径）")
     resolve: (specifier) => {
       if (specifier === "./markdownSanitize") return load("src/lib/markdownSanitize.ts");
       if (specifier === "./paths") return load("src/lib/paths.ts");
+      if (specifier === "./markdownExtensions") return load("src/lib/markdownExtensions.ts");
     },
   });
   const { renderMarkdown } = load("src/lib/markdown.ts", { "../lib/api": { api: fakeApi } });

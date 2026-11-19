@@ -106,13 +106,56 @@ export function readingPresetsStub(presets = []) {
  * 选区工具条（2.0 H4）的真身：规则模块与共用组件，按两个阅读器的 import 写法各登记一份。
  * 放进 loadTs 的桩表即可：`{ ...selectionToolbarModules(), ... }`。
  */
-export function selectionToolbarModules() {
+/** 真实的 Markdown 公式与 Mermaid 增强模块（AnnotatedMarkdown 依赖它）。 */
+export function markdownEnhanceModule() {
+  return loadTs("src/lib/markdownEnhance.ts", { "./markdownExtensions": loadTs("src/lib/markdownExtensions.ts") });
+}
+
+/**
+ * 2.0 D1 双语对照与 H6 阅读位置的依赖桩：视图测试不关心翻译，只需要能加载。
+ * `recorder` 收集视图注册的表面，测试可以检查注册与注销。
+ */
+export function bilingualModules(recorder = { surfaces: new Map(), changed: [] }) {
+  const source = readFileSync(join(ROOT, "src/lib/bilingual-dom.js"), "utf8");
+  return {
+    "../lib/bilingual": {
+      registerBilingualSurface: (path, surface) => {
+        recorder.surfaces.set(path, surface);
+        return () => { if (recorder.surfaces.get(path) === surface) recorder.surfaces.delete(path); };
+      },
+      bilingualSurfaceChanged: (path) => { recorder.changed.push(path); },
+      // PDF 对照：测试改 recorder.mode 后重新渲染即可切换。
+      useBilingualMode: () => recorder.mode ?? "original",
+      useBilingualState: () => recorder.state ?? { status: "idle", total: 0, translated: 0, missingChars: 0, skipped: 0, auto: false, error: null, sent: 0, provider: null, usage: null },
+    },
+    "../lib/bilingualDom": { bilingualDom: () => ({ version: 1, normalize: (text) => text, collect: () => [], apply: () => 0, clear: () => {} }) },
+    "../lib/bilingual-dom.js?raw": { __esModule: true, default: source },
+    "../lib/bilingual-dom.js?url": { __esModule: true, default: "/src/lib/bilingual-dom.js" },
+    "../lib/readingPosition": loadTs("src/lib/readingPosition.ts"),
+    // 2.0 G1：主视图 / 副视图。测试里的视图默认是主视图。
+    "../lib/viewerRole": loadTs("src/lib/viewerRole.ts"),
+  };
+}
+
+export function selectionToolbarModules(lookups = []) {
   const lib = loadTs("src/lib/selectionToolbar.ts");
   const component = loadTs("src/components/SelectionToolbar.tsx", { "../lib/selectionToolbar": lib });
+  // 2.0 D4：工具条上的「翻译」打开查词弹层。视图测试只检查打开时交给弹层的请求，不发查询。
+  const { createElement } = nativeRequire("react");
+  const lookupPopover = {
+    LookupPopover: ({ request, onClose }) => {
+      lookups.push(request);
+      return createElement("div", { className: "omi-lookup-stub", "data-text": request.text },
+        createElement("button", { type: "button", className: "omi-lookup-stub-close", onClick: onClose }, "关闭"));
+    },
+  };
   return {
     "../lib/selectionToolbar": lib,
     "./SelectionToolbar": component,
     "../components/SelectionToolbar": component,
+    "./LookupPopover": lookupPopover,
+    "../components/LookupPopover": lookupPopover,
+    "../lib/vocabulary": loadTs("src/lib/vocabulary.ts"),
   };
 }
 

@@ -12,7 +12,7 @@ const { createRoot } = await import("react-dom/client");
 
 const modules = selectionToolbarModules();
 const lib = modules["../lib/selectionToolbar"];
-const { SelectionToolbar, HighlightColorPicker } = modules["./SelectionToolbar"];
+const { SelectionToolbar, HighlightColorPicker, toolbarPresets } = modules["./SelectionToolbar"];
 const { ok, finish } = createChecks();
 const wait = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -114,6 +114,22 @@ ok("复制失败时写明", Boolean(button("复制失败")));
 await act(async () => { root.render(React.createElement(SelectionToolbar, props({ disabled: true, onPreset: undefined, onAsk: undefined }))); await wait(); });
 ok("没有阅读 AI 时不显示预设和问这段", !button("解释") && !button("问这段"));
 ok("保存中时动作按钮不可用，复制仍可用", button("划线").disabled && button("绿色划线").disabled && !host.querySelector(".omi-selection-copy").disabled);
+
+// 2.0 D4：工具条自带「翻译」时，同名预设不再进工具条（默认预设里的「翻译」也勾了工具条）。
+const translatePreset = { id: "translate", label: "翻译", prompt: "翻译。", pinned: true };
+const withTranslatePreset = { presets: [props().presets[0], translatePreset] };
+await act(async () => { root.render(React.createElement(SelectionToolbar, props({ ...withTranslatePreset, onTranslate: () => calls.push(["translate"]) }))); await wait(); });
+const translateButtons = [...host.querySelectorAll("button")].filter((node) => node.textContent === "翻译");
+ok("有划词翻译时只有一个「翻译」按钮", translateButtons.length === 1, String(translateButtons.length));
+calls.length = 0;
+await act(async () => { translateButtons[0]?.click(); await wait(); });
+ok("唯一的「翻译」打开划词翻译，不发预设", JSON.stringify(calls) === JSON.stringify([["translate"]]), JSON.stringify(calls));
+ok("其他预设照常显示", Boolean(button("解释")));
+await act(async () => { root.render(React.createElement(SelectionToolbar, props(withTranslatePreset))); await wait(); });
+calls.length = 0;
+await act(async () => { button("翻译")?.click(); await wait(); });
+ok("没有划词翻译时，同名预设照常显示并发给阅读 AI", JSON.stringify(calls) === JSON.stringify([["preset", "translate"]]), JSON.stringify(calls));
+ok("toolbarPresets 只去掉同名预设", JSON.stringify(toolbarPresets([translatePreset, { ...translatePreset, id: "t2", label: " 翻译 " }, props().presets[0]], true).map((preset) => preset.id)) === JSON.stringify(["explain"]));
 
 // 改色
 const picks = [];

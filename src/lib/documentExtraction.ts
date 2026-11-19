@@ -1,5 +1,5 @@
 import { sanitizeMarkdownHtml } from "./markdownSanitize";
-import { marked } from "marked";
+import { markdownToHtml } from "./markdownExtensions";
 import type {
   PDFDocumentProxy,
   PDFPageProxy,
@@ -1077,8 +1077,7 @@ async function extractTextLike(
   } else {
     if (typeof globalThis.document === "undefined") throw new Error("Markdown 提取需要可创建 detached DOM 的运行环境");
     const detached = globalThis.document.implementation.createHTMLDocument("knowledge-extraction");
-    const html = marked.parse(text, { async: false, gfm: true, breaks: true });
-    const safeHtml = sanitizeMarkdownHtml(html);
+    const safeHtml = sanitizeMarkdownHtml(markdownToHtml(text));
     detached.body.innerHTML = safeHtml;
     renderedText = detached.body.textContent ?? "";
     const blocks: MarkdownBlock[] = [];

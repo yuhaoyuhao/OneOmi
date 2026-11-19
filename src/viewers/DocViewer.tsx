@@ -11,7 +11,11 @@ import { renderMarkdown } from "../lib/markdown";
 import { AnnotatedMarkdown } from "../components/AnnotatedMarkdown";
 import { ImageLightbox } from "../components/ImageLightbox";
 import { MarkdownOutline, OUTLINE_PANEL_ID } from "../components/MarkdownOutline";
-import { settingsToCss, useReaderSettings } from "../lib/readerSettings";
+import { paletteToCss, settingsToCss, useReaderSettings, useReadingPalette } from "../lib/readerSettings";
+import { reportReadingPosition } from "../lib/readingPosition";
+import { registerBilingualSurface } from "../lib/bilingual";
+import bilingualDomSource from "../lib/bilingual-dom.js?raw";
+import { useSecondaryViewer } from "../lib/viewerRole";
 import type { ReaderSettingsApi } from "../lib/readerSettings";
 import { fileNameOf, useReadingProgress } from "../lib/readingProgress";
 import "./markdown-reader.css";
@@ -267,10 +271,17 @@ function MarkdownView({ path, resume, reader, focusAnnotationId, focusSource, fo
   // 分支根本不必去碰阅读设置文件。
   const fallbackReader = useReaderSettings();
   const readerApi = reader ?? fallbackReader;
+  const palette = useReadingPalette();
   const reading = useReadingProgress();
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ ratio: 0, scrollable: false });
+  // 2.0 G1：分屏右边的副视图不写进度与位置，也不响应工具栏的查找 / 目录命令。
+  const secondary = useSecondaryViewer();
+  // 2.0 H6：沉浸模式的边缘浮条显示这个比例。
+  useEffect(() => {
+    if (!secondary) reportReadingPosition(path, { ratio: position.scrollable ? position.ratio : 1 });
+  }, [path, position, secondary]);
   const restoreForRef = useRef<string | null>(null);
   const pendingRestoreRef = useRef<{ ratio: number; anchor?: ReadingAnchor } | null>(null);
   const syncPositionRef = useRef<() => void>(() => {});
@@ -320,6 +331,7 @@ function MarkdownView({ path, resume, reader, focusAnnotationId, focusSource, fo
   useEffect(() => () => clearFindHighlights(), []);
 
   useEffect(() => {
+    if (secondary) return;
     const onReaderCommand = (event: Event) => {
       const command = (event as CustomEvent<string>).detail;
       if (command === "outline") setOutlineOpen(true);
@@ -327,7 +339,7 @@ function MarkdownView({ path, resume, reader, focusAnnotationId, focusSource, fo
     };
     window.addEventListener("oneomi:reader-command", onReaderCommand);
     return () => window.removeEventListener("oneomi:reader-command", onReaderCommand);
-  }, []);
+  }, [secondary]);
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -353,7 +365,7 @@ function MarkdownView({ path, resume, reader, focusAnnotationId, focusSource, fo
       const ratio = distance > 0 ? Math.min(1, Math.max(0, viewport.scrollTop / distance)) : 0;
       setPosition((previous) => previous.ratio === ratio && previous.scrollable === (distance > 0)
         ? previous : { ratio, scrollable: distance > 0 });
-      if (persist) {
+      if (persist && !secondary) {
         // 锚点只用于 800ms 后的落盘；没必要每个滚动像素都重新量一次布局。
         const now = Date.now();
         if (now - anchorCacheRef.current.at > 400) {
@@ -396,7 +408,7 @@ function MarkdownView({ path, resume, reader, focusAnnotationId, focusSource, fo
       restoreForRef.current = null;
       reading.flush(path);
     };
-  }, [path, out, openRaw, reading.record, reading.flush]);
+  }, [path, out, openRaw, reading.record, reading.flush, secondary]);
 
   useEffect(() => {
     if (!out || openRaw || !resume || !reading.ready || restoreForRef.current === path) return;
@@ -512,7 +524,8 @@ function MarkdownView({ path, resume, reader, focusAnnotationId, focusSource, fo
       {/* 🔴 大纲是**侧栏**不是浮层：滚动时必须一直在场，所以它和滚动容器并排放在
           同一个 flex 行里，而不是像阅读设置那样浮在正文上方（浮层会被正文盖住）。 */}
       <div className="markdown-reader-layout">
-        <div ref={viewportRef} className="viewer-wrap markdown-reader" style={settingsToCss(readerApi.settings)}>
+        <div ref={viewportRef} className="viewer-wrap markdown-reader" data-reading-theme={palette.id}
+          style={{ ...settingsToCss(readerApi.settings), ...paletteToCss(palette) }}>
           <div ref={contentRef} style={{ maxWidth: "var(--reader-width, 760px)", margin: "0 auto", padding: "30px clamp(18px, 4vw, 38px) 60px" }}
             onClick={(event) => {
               const image = (event.target as HTMLElement).closest?.("img");
@@ -522,7 +535,7 @@ function MarkdownView({ path, resume, reader, focusAnnotationId, focusSource, fo
               event.preventDefault();
               setLightbox({ src, alt: image.getAttribute("alt") ?? "" });
             }}>
-            <AnnotatedMarkdown path={path} html={out.html} focusAnnotationId={focusAnnotationId} focusSource={focusSource} focusExpectedHash={focusExpectedHash} onReadingAi={onReadingAi} onDraftChange={onAnnotationDraftChange} onSavingChange={onAnnotationSavingChange} />
+            <AnnotatedMarkdown path={path} html={out.html} focusAnnotationId={focusAnnotationId} focusSource={focusSource} focusExpectedHash={focusExpectedHash} onReadingAi={onReadingAi} onDraftChange={onAnnotationDraftChange} onSavingChange={onAnnotationSavingChange} darkContent={palette.dark} bilingualPath={secondary ? undefined : path} />
           </div>
         </div>
         <MarkdownOutline
@@ -577,7 +590,61 @@ const PREVIEW_GUARD =
   `if(!el)return;` +
   `if(el.tagName==="FORM"||el.tagName==="AREA"||(el.tagName==="A"&&el.getAttribute("href")))e.preventDefault();};` +
   `document.addEventListener("click",stop,true);` +
-  `document.addEventListener("submit",function(e){e.preventDefault();},true);})();</script>`;
+  `document.addEventListener("submit",function(e){e.preventDefault();},true);})();</script>` +
+  bilingualPreviewScript();
+
+/**
+ * 2.0 D1：HTML 预览的双语桥。分段与渲染用和 Markdown、EPUB 同一份源码；
+ * 父窗口只接受这个 iframe 发回、带本次 nonce 的段落清单。页面自己的脚本能看到
+ * 这些消息，但它能提交的只是页面上本来就有的文字，发送前用户会看到段数并确认。
+ */
+function bilingualPreviewScript(): string {
+  if (/<\/script/i.test(bilingualDomSource)) return "";
+  const bridge =
+    `(function(){var B=window.OneOmiBilingual;if(!B)return;` +
+    `addEventListener("message",function(e){if(e.source!==parent)return;var d=e.data;` +
+    `if(!d||d.channel!=="oneomi-bilingual"||typeof d.nonce!=="string")return;var root=document.body;if(!root)return;` +
+    `if(d.type==="collect")parent.postMessage({channel:"oneomi-bilingual",type:"blocks",nonce:d.nonce,texts:B.collect(root)},"*");` +
+    `else if(d.type==="apply"&&Array.isArray(d.entries))B.apply(root,d.entries,d.mode,{lang:String(d.lang||"")});` +
+    `else if(d.type==="clear")B.clear(root);});})();`;
+  return `<script>${bilingualDomSource}\n${bridge}</script>`;
+}
+
+/** 把 HTML 预览 iframe 注册成双语表面。iframe 每次加载（含被拦截后装回）都要重新登记。 */
+function useHtmlBilingualSurface(path: string, frame: HTMLIFrameElement | null, loadCount: number) {
+  const secondary = useSecondaryViewer();
+  useEffect(() => {
+    const target = frame?.contentWindow;
+    if (secondary || !frame || !target || loadCount === 0) return;
+    const nonce = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    const waiting = new Set<(texts: string[]) => void>();
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== frame.contentWindow) return;
+      const data = event.data as { channel?: unknown; type?: unknown; nonce?: unknown; texts?: unknown } | null;
+      if (!data || data.channel !== "oneomi-bilingual" || data.type !== "blocks" || data.nonce !== nonce || !Array.isArray(data.texts)) return;
+      const texts = data.texts.filter((item): item is string => typeof item === "string").slice(0, 5_000);
+      for (const resolve of waiting) resolve(texts);
+      waiting.clear();
+    };
+    window.addEventListener("message", onMessage);
+    const post = (message: Record<string, unknown>) => frame.contentWindow?.postMessage({ channel: "oneomi-bilingual", nonce, ...message }, "*");
+    const unregister = registerBilingualSurface(path, {
+      collect: () => new Promise<string[]>((resolve, reject) => {
+        const timer = window.setTimeout(() => { waiting.delete(done); reject(new Error("页面没有响应")); }, 4_000);
+        const done = (texts: string[]) => { window.clearTimeout(timer); resolve(texts); };
+        waiting.add(done);
+        post({ type: "collect" });
+      }),
+      apply: (entries, mode, lang) => post({ type: "apply", entries, mode, lang }),
+      clear: () => post({ type: "clear" }),
+    });
+    return () => {
+      unregister();
+      window.removeEventListener("message", onMessage);
+      waiting.clear();
+    };
+  }, [frame, loadCount, path, secondary]);
+}
 
 /** 把拦截片段插到文档最前面（charset 声明之后），文件是片段时直接前置。
  *  导出是为了让 scripts 侧的回归测试能直接检查注入结果。 */
@@ -610,11 +677,14 @@ function HtmlView({ path }: { path: string }) {
   const [info, setInfo] = useState<{ inlined: number; skipped: number; bytes: number } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [blocked, setBlocked] = useState<string | null>(null);
+  const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
+  const [loadCount, setLoadCount] = useState(0);
+  useHtmlBilingualSurface(path, frame, loadCount);
 
   useEffect(() => {
     let dead = false;
     let url: string | null = null;
-    setSrc(null); setInfo(null); setErr(null); setBlocked(null);
+    setSrc(null); setInfo(null); setErr(null); setBlocked(null); setLoadCount(0);
 
     (async () => {
       try {
@@ -668,6 +738,7 @@ function HtmlView({ path }: { path: string }) {
         ? <div className="center-msg"><span className="spin" />正在内联资源…</div>
         : (
           <iframe
+            ref={setFrame}
             title="html-view"
             src={src}
             // 🔴 sandbox 的组合很讲究：**不要**同时给 allow-same-origin。
@@ -696,7 +767,10 @@ function HtmlView({ path }: { path: string }) {
             //    meta refresh 全都走这条 load）。
             onLoad={(e) => {
               const frame = e.currentTarget;
-              if (!src || frame.src === src) return;
+              if (!src || frame.src === src) {
+                setLoadCount((count) => count + 1);
+                return;
+              }
               const away = frame.src;
               frame.src = src;
               setBlocked(away);

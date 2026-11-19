@@ -26,10 +26,24 @@ export interface SelectionToolbarProps {
   onCard: () => void;
   onPreset?: (preset: ReadingPreset) => void;
   onAsk?: () => void;
+  /** 2.0 D4：划词翻译与查词。 */
+  onTranslate?: () => void;
   onClose: () => void;
 }
 
 const DEFAULT_SIZE = { width: 360, height: 44 };
+
+/**
+ * 2.0 D4 的划词翻译按钮用这个名字。有这个按钮时，同名的预设动作不进工具条：
+ * 默认预设里的「翻译」也勾选了工具条，不去掉就会出现两个「翻译」，一个查词、一个发给文档对话。
+ * 同名预设仍可以在文档对话的引用动作里使用。
+ */
+export const TRANSLATE_BUTTON_LABEL = "翻译";
+
+/** 工具条上实际显示的预设动作。 */
+export function toolbarPresets(presets: ReadingPreset[], hasTranslate: boolean): ReadingPreset[] {
+  return hasTranslate ? presets.filter((preset) => preset.label.trim() !== TRANSLATE_BUTTON_LABEL) : presets;
+}
 
 async function copyText(text: string): Promise<void> {
   if (navigator.clipboard?.writeText) {
@@ -49,6 +63,7 @@ export function SelectionToolbar(props: SelectionToolbarProps) {
   getAnchorRef.current = getAnchor;
   const fallbackRef = useRef(fallback);
   fallbackRef.current = fallback;
+  const presets = toolbarPresets(props.presets, Boolean(props.onTranslate));
 
   const place = useCallback(() => {
     const anchor = getAnchorRef.current();
@@ -69,7 +84,7 @@ export function SelectionToolbar(props: SelectionToolbarProps) {
   }, []);
 
   // 首次渲染后按真实尺寸再算一次：按钮数随预设动作变化，宽度不固定。
-  useLayoutEffect(() => { place(); }, [place, props.presets.length, props.quote]);
+  useLayoutEffect(() => { place(); }, [place, presets.length, props.quote]);
 
   useEffect(() => {
     let frame = 0;
@@ -126,10 +141,11 @@ export function SelectionToolbar(props: SelectionToolbarProps) {
       <button type="button" disabled={disabled} onClick={props.onUnderline}>划线</button>
       <button type="button" disabled={disabled} onClick={props.onNote}>标注</button>
       <button type="button" disabled={disabled} onClick={props.onCard}>思考卡片</button>
-      {props.onPreset && props.presets.map((preset) => (
+      {props.onPreset && presets.map((preset) => (
         <button type="button" key={preset.id} disabled={disabled} title={preset.prompt} onClick={() => props.onPreset?.(preset)}>{preset.label}</button>
       ))}
       {props.onAsk && <button type="button" disabled={disabled} onClick={props.onAsk}>问这段</button>}
+      {props.onTranslate && <button type="button" disabled={disabled} title="翻译选区；单词和短语给出释义，可加入生词本" onClick={props.onTranslate}>{TRANSLATE_BUTTON_LABEL}</button>}
       <button type="button" className="omi-selection-copy" onClick={copy} aria-live="polite">
         {copyState === "copied" ? "已复制" : copyState === "failed" ? "复制失败" : "复制"}
       </button>

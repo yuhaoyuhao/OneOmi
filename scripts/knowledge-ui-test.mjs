@@ -3,7 +3,7 @@
 // remain real.
 import ts from "typescript";
 import React, { act } from "react";
-import { createChecks, installDom, loadTs, nativeRequire, readSource, readingPresetsStub, selectionToolbarModules } from "./lib/harness.mjs";
+import { bilingualModules, createChecks, installDom, loadTs, markdownEnhanceModule, nativeRequire, readSource, readingPresetsStub, selectionToolbarModules } from "./lib/harness.mjs";
 
 /**
  * 把一个 TS/TSX 源文件拆成「值位置」与「类型位置」的符号表。
@@ -353,7 +353,7 @@ await act(async () => { button("重试保存")?.click(); await tick(); });
 await flush();
 ok("retry saving releases preparation without losing the result", text().includes("已保存到本地历史") && button("准备证据")?.disabled === false);
 
-const annotationModule = compileModule("src/components/AnnotatedMarkdown.tsx", { ...selectionToolbarModules(), "../lib/api": { api: { knowledgeEnsureDocument: async () => ({ hash: "b".repeat(64) }) } }, "../lib/annotations": { readAnnotations: async () => [], subscribeAnnotations: () => () => {}, createAnnotation: async () => ({}), deleteAnnotation: async () => true, updateAnnotation: async () => null }, "./annotation.css": {}, "../lib/readingAiTypes": {}, "../lib/readingPresets": readingPresetsStub(), react: nativeRequire("react"), "react/jsx-runtime": nativeRequire("react/jsx-runtime") });
+const annotationModule = compileModule("src/components/AnnotatedMarkdown.tsx", { ...selectionToolbarModules(), ...bilingualModules(), "../lib/markdownEnhance": markdownEnhanceModule(),"../lib/api": { api: { knowledgeEnsureDocument: async () => ({ hash: "b".repeat(64) }) } }, "../lib/annotations": { readAnnotations: async () => [], subscribeAnnotations: () => () => {}, createAnnotation: async () => ({}), deleteAnnotation: async () => true, updateAnnotation: async () => null }, "./annotation.css": {}, "../lib/readingAiTypes": {}, "../lib/readingPresets": readingPresetsStub(), react: nativeRequire("react"), "react/jsx-runtime": nativeRequire("react/jsx-runtime") });
 const AnnotatedMarkdown = annotationModule.AnnotatedMarkdown ?? annotationModule.default;
 await act(async () => { root.render(React.createElement(AnnotatedMarkdown, { path: source.path, html: "<p>先观察再行动。</p>", focusSource: source, focusExpectedHash: "a".repeat(64), onDraftChange: () => {}, onSavingChange: () => {} })); await tick(); });
 await flush();

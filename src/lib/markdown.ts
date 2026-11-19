@@ -12,7 +12,7 @@
 //    （改了原文会破坏「查看源码」与后续再转换）。
 
 import { sanitizeMarkdownHtml } from "./markdownSanitize";
-import { marked } from "marked";
+import { markdownToHtml } from "./markdownExtensions";
 import { dirname, resolve } from "./paths";
 import { api } from "../lib/api";
 
@@ -238,7 +238,7 @@ function dataUriByteLength(dataUri: string): number {
 
 /** 渲染 Markdown，并把能读到的本地图片换成 data URI。 */
 export async function renderMarkdown(mdPath: string, text: string): Promise<RenderResult> {
-  const html = await marked.parse(text, { async: false, gfm: true, breaks: true });
+  const html = markdownToHtml(text);
 
   // 只在真实媒体标签的资源属性上动刀；脚本、注释里的伪属性不应触发 IPC。
   const resourceRefs = findResourceAttributes(html);

@@ -563,5 +563,32 @@ await act(async () => { buttonWithText(host.querySelector(".omi-qa-card"), "删�
 await flush();
 ok("删除问答卡", state.studyCards.length === 0 && !text().includes("灯塔怎么区分航道？"));
 
+// 2.0 D4：生词本是来源为 vocab 的问答卡。
+state.studyCards = [
+  { id: "s2", front: "雾天怎么办？", back: "雾笛", origin: "quiz", createdAt: 6, updatedAt: 6 },
+  { id: "s3", front: "lighthouse  /ˈlaɪtˌhaʊs/", back: "n. 灯塔", origin: "vocab", originId: "vocab:zh-Hans:lighthouse", createdAt: 7, updatedAt: 7 },
+];
+await act(async () => { root.render(null); await tick(); });
+await act(async () => {
+  root.render(React.createElement(ThoughtCards, { onClose: () => {}, onOpenSource: async () => true, initialTab: "qa", onOpenCardSource: async () => true }));
+  await tick();
+});
+await flush();
+ok("问答卡页签：默认列出全部，生词本按钮带生词数", text().includes("雾天怎么办？") && text().includes("lighthouse") && buttonWithText(host, "生词本")?.textContent === "生词本 1");
+await act(async () => { buttonWithText(host, "生词本")?.click(); await tick(); });
+const vocabCards = [...host.querySelectorAll(".omi-qa-card")];
+ok("只看生词本：只列 vocab 卡，标为「生词」", vocabCards.length === 1 && vocabCards[0].textContent.includes("lighthouse") && vocabCards[0].querySelector(".omi-thought-kind")?.textContent === "生词" && !text().includes("雾天怎么办？"));
+await act(async () => { buttonWithText(host, "全部问答卡")?.click(); await tick(); });
+ok("切回全部问答卡", host.querySelectorAll(".omi-qa-card").length === 2);
+state.studyCards = state.studyCards.filter((card) => card.origin !== "vocab");
+await act(async () => { root.render(null); await tick(); });
+await act(async () => {
+  root.render(React.createElement(ThoughtCards, { onClose: () => {}, onOpenSource: async () => true, initialTab: "qa", onOpenCardSource: async () => true }));
+  await tick();
+});
+await flush();
+await act(async () => { buttonWithText(host, "生词本")?.click(); await tick(); });
+ok("生词本为空时说明怎么加入", host.querySelectorAll(".omi-qa-card").length === 0 && text().includes("选中文字后点「翻译」"));
+
 await act(async () => { root.unmount(); await tick(); });
 finish({ exit: true });

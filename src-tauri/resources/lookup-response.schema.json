@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "headword", "phonetic", "senses", "translation", "contextMeaning"],
+  "properties": {
+    "kind": { "type": "string", "enum": ["word", "phrase", "sentence"] },
+    "headword": { "type": "string", "maxLength": 200 },
+    "phonetic": { "type": "string", "maxLength": 200 },
+    "senses": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["partOfSpeech", "meaning"],
+        "properties": {
+          "partOfSpeech": { "type": "string", "maxLength": 40 },
+          "meaning": { "type": "string", "maxLength": 600 }
+        }
+      }
+    },
+    "translation": { "type": "string", "maxLength": 4000 },
+    "contextMeaning": { "type": "string", "maxLength": 1200 }
+  }
+}

@@ -2,7 +2,7 @@
 // 标注存储用内存假实现，不读写真实文件。
 import { createHash } from "node:crypto";
 import React, { act } from "react";
-import { createChecks, installDom, loadTs, readSource } from "./lib/harness.mjs";
+import { createChecks, installDom, loadTs, readSource, selectionToolbarModules } from "./lib/harness.mjs";
 
 const { ok, finish } = createChecks();
 const { JSDOM } = await import("jsdom");
@@ -157,11 +157,12 @@ files.delete("annotations.json");
 console.log("\n标注层\n");
 const dom = installDom({ globals: ["HTMLInputElement", "HTMLTextAreaElement", "Event", "KeyboardEvent", "MouseEvent", "MessageEvent"] });
 const state = { confirms: 0, requested: [] };
+const lookups = [];
 const { EpubAnnotationLayer } = loadTs("src/viewers/EpubAnnotationLayer.tsx", {
   "@tauri-apps/plugin-dialog": { confirm: async () => { state.confirms += 1; return true; } },
   "../lib/annotations": annotations,
   "../lib/epubAnnotations": epub,
-  "../components/SelectionToolbar": loadTs("src/components/SelectionToolbar.tsx", { "../lib/selectionToolbar": loadTs("src/lib/selectionToolbar.ts") }),
+  ...selectionToolbarModules(lookups),
 });
 const { createRoot } = await import("react-dom/client");
 const settle = async () => { await act(async () => { await tick(0); }); };
@@ -225,6 +226,19 @@ await setValue(dom.window.document.querySelector(".omi-annotation-composer texta
 await click(button("保存"));
 const card = (await saved()).find((item) => item.quote === "雾天改用雾笛。");
 ok("思考卡片：isCard、卡片样式、想法", card?.isCard === true && card.color === "card" && card.note === "雾天靠声音" && card.epub.cfi.endsWith(",/1:7,/1:14)"));
+
+// 划词翻译（2.0 D4）
+await fromFrame({ type: "oneomi-epub-selection", selection: { ...second, rect: { left: 10, top: 60, right: 80, bottom: 80 } } });
+const clearsBefore = outgoing.filter((item) => item.type === "oneomi-epub-clear-selection").length;
+await click(button("翻译"));
+const lookup = lookups.at(-1);
+ok("划词翻译：把选区、含选区的上下文、换算到窗口的位置交给查词弹层", lookup?.text === "雾天改用雾笛。" && lookup.context.includes("雾天改用雾笛。")
+  && lookup.anchor.left === 110 && lookup.anchor.top === 110 && lookup.anchor.bottom === 130);
+ok("划词翻译：EPUB 不带出处（章节内偏移打不开原位置）", !("source" in lookup));
+ok("划词翻译：关闭工具条、清除 iframe 选区，弹层打开", !dom.window.document.querySelector(".omi-annotation-toolbar")
+  && outgoing.filter((item) => item.type === "oneomi-epub-clear-selection").length === clearsBefore + 1 && Boolean(dom.window.document.querySelector(".omi-lookup-stub")));
+await click(dom.window.document.querySelector(".omi-lookup-stub-close"));
+ok("划词翻译：关闭弹层", !dom.window.document.querySelector(".omi-lookup-stub"));
 
 // 三视图同步：别处改了标注，高亮跟着变
 await act(async () => { await annotations.updateAnnotation(created.id, { color: "pink" }); });

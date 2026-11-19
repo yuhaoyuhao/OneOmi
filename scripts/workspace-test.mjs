@@ -529,7 +529,7 @@ try {
   await mount();
   await act(async () => buttonByText(".titlebar button", "打开").click());
   await settle(12);
-  const readerEntry = host.querySelector("button[aria-label='阅读设置']");
+  const readerEntry = host.querySelector("button[aria-label='外观']");
   assert.ok(readerEntry, "阅读设置入口在工具栏上");
   assert.equal(buttonByText(".markdown-reader-toolbar button", "Aa 字体与字号"), undefined, "正文区不再重复放阅读设置入口");
   await act(async () => readerEntry.click());
@@ -545,11 +545,21 @@ try {
   assert.match(settingsPopover.textContent ?? "", /26px/, "工具栏面板的调整已回写到共享设置");
 
   // 10. 全屏：按钮切换外壳，Esc 还原。
-  const fullscreenButton = buttonByText(".toolbar button", "全屏");
-  assert.ok(fullscreenButton, "工具栏提供全屏按钮");
+  const fullscreenButton = buttonByText(".toolbar button", "沉浸");
+  assert.ok(fullscreenButton, "工具栏提供沉浸阅读按钮");
   await act(async () => fullscreenButton.click());
   await settle();
   assert.ok(host.querySelector(".app.is-fullscreen"), "进入全屏后根节点挂上 is-fullscreen");
+  // 2.0 H6：位置浮条先显示一下；鼠标离开边缘后收起，回到下边缘时再出现。
+  const edge = host.querySelector(".immersive-edge");
+  assert.ok(edge?.classList.contains("show"), "进入沉浸后先显示位置浮条");
+  assert.match(edge.textContent ?? "", /reader\.md/, "浮条写出文件名");
+  assert.match(edge.textContent ?? "", /退出沉浸/, "浮条带退出按钮");
+  await act(async () => { dom.window.dispatchEvent(new dom.window.MouseEvent("mousemove", { clientY: 300 })); });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 700)); });
+  assert.equal(edge.classList.contains("show"), false, "鼠标离开边缘后浮条收起");
+  await act(async () => { dom.window.dispatchEvent(new dom.window.MouseEvent("mousemove", { clientY: dom.window.innerHeight - 8 })); });
+  assert.ok(edge.classList.contains("show"), "鼠标移到下边缘时显示浮条");
   await act(async () => {
     dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   });

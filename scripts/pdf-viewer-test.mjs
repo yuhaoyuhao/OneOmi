@@ -2,7 +2,7 @@
 // source and mounted in jsdom; pdf.js and Tauri are replaced only at their
 // boundaries so lifecycle, selection, overlays and draft state are exercised.
 import React, { act } from "react";
-import { createChecks, installDom, loadTs, readingPresetsStub, selectionToolbarModules } from "./lib/harness.mjs";
+import { bilingualModules, createChecks, installDom, loadTs, readingPresetsStub, selectionToolbarModules } from "./lib/harness.mjs";
 
 const { ok, finish } = createChecks();
 
@@ -272,16 +272,29 @@ const extractionModule = loadTs("src/lib/documentExtraction.ts", {
   "./pdfSource": pdfSourceModule,
   "./pdfSessions": pdfSessionsModule,
   "./markdownSanitize": loadTs("src/lib/markdownSanitize.ts"),
+  "./markdownExtensions": loadTs("src/lib/markdownExtensions.ts"),
 });
 
+const pdfLookups = [];
+// 2.0 D2：对照译文。默认「原文」；测试中途把 mode 改成「对照」再渲染。
+const bilingual = { surfaces: new Map(), changed: [], mode: "original" };
+const bilingualStubs = bilingualModules(bilingual);
 const sourceModule = loadTs("src/viewers/PdfViewer.tsx", {
-  ...selectionToolbarModules(),
+  ...selectionToolbarModules(pdfLookups),
+  "../lib/bilingual": bilingualStubs["../lib/bilingual"],
+  "../lib/viewerRole": bilingualStubs["../lib/viewerRole"],
+  "../lib/pdfParagraphs": loadTs("src/lib/pdfParagraphs.ts"),
+  "./PdfBilingualPane": loadTs("src/viewers/PdfBilingualPane.tsx", {
+    "../components/BilingualPanel": { bilingualStatusText: () => "对照状态" },
+    "../lib/bilingual": bilingualStubs["../lib/bilingual"],
+  }),
   "../lib/api": { api: fakeApi },
   "../lib/annotations": fakeAnnotations,
   "../lib/readingPresets": readingPresetsStub(),
   "../lib/documentExtraction": extractionModule,
   "../lib/pdfSource": pdfSourceModule,
   "../lib/pdfSessions": pdfSessionsModule,
+  "../lib/readerSettings": { useReadingPalette: () => ({ id: "white", background: "#ffffff", text: "#2a2c27", muted: "#686b63", link: "#3d6b2e", dark: false }) },
   // PdfViewer 只用这个模块记页码进度；本文件的断言是渲染与标注行为，
   // 进度写入有独立的解析测试覆盖，这里换成确定值即可。
   "../lib/readingProgress": {
@@ -429,6 +442,62 @@ const underline = [...host.querySelectorAll(".omi-pdf-toolbar button")].find((bu
 await act(async () => { underline?.click(); await tick(); });
 const created = state.createCalls.at(-1);
 ok("标注保存页码 hash 与矩形", created?.pdf?.page === 1 && created?.pdf?.documentHash?.length === 64 && created?.pdf?.rects?.length === 1);
+
+// 2.0 D4：PDF 划词翻译。
+state.annotations = [];
+await render({ path: "/lookup.pdf", page: 1 });
+{
+  const [a, b] = [...host.querySelectorAll(".omi-pdf-text-layer span")].map((span) => span.firstChild);
+  const range = dom.window.document.createRange();
+  range.setStart(a, 0); range.setEnd(b, b.textContent?.length ?? 0);
+  const selection = dom.window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range);
+  await act(async () => { host.querySelector(".omi-pdf-host")?.dispatchEvent(new dom.window.MouseEvent("mouseup", { bubbles: true })); await tick(); });
+}
+const createsBeforeLookup = state.createCalls.length;
+await act(async () => { [...host.querySelectorAll(".omi-pdf-toolbar button")].find((button) => button.textContent === "翻译")?.click(); await tick(); });
+const pdfLookup = pdfLookups.at(-1);
+ok("PDF 划词翻译：选区与含选区的上下文交给查词弹层", pdfLookup?.text.length > 0 && pdfLookup.context.includes(pdfLookup.text.replace(/\s+/g, " ").trim()));
+ok("PDF 划词翻译：出处带页码、文档 hash 与矩形，生词卡能回到原文", pdfLookup?.source?.path === "/lookup.pdf" && pdfLookup.source.heading === "PDF 第 1 页"
+  && pdfLookup.source.pdf?.page === 1 && pdfLookup.source.pdf.documentHash.length === 64 && pdfLookup.source.pdf.rects.length === 1);
+ok("PDF 划词翻译：工具条关闭、弹层打开，不写标注", !host.querySelector(".omi-pdf-toolbar") && Boolean(host.querySelector(".omi-lookup-stub")) && state.createCalls.length === createsBeforeLookup);
+await act(async () => { host.querySelector(".omi-lookup-stub-close")?.click(); await tick(); });
+ok("PDF 划词翻译：关闭弹层", !host.querySelector(".omi-lookup-stub"));
+
+// 2.0 D2：PDF 左右对照。
+ok("原文模式：没有对照栏，也不注册表面", !host.querySelector(".omi-pdf-bilingual") && bilingual.surfaces.size === 0);
+bilingual.mode = "bilingual";
+await render({ path: "/paper.pdf", page: 1 });
+ok("对照：右侧出现对照译文栏，外壳改成左右两列", Boolean(host.querySelector(".omi-pdf-bilingual")) && host.querySelector(".omi-pdf-shell")?.classList.contains("has-bilingual"));
+const pdfSurface = bilingual.surfaces.get("/paper.pdf");
+const pdfTexts = pdfSurface ? await pdfSurface.collect() : [];
+ok("对照：注册表面，收集当前页的段落原文", JSON.stringify(pdfTexts) === JSON.stringify(["跨 span 的 PDF 文字"]), JSON.stringify(pdfTexts));
+ok("对照：页面画好后通知控制器重新分段", bilingual.changed.includes("/paper.pdf"));
+await act(async () => { pdfSurface.apply([[pdfTexts[0], "跨越多个文字块的 PDF 文本"]], "bilingual", "zh-Hans"); await tick(); });
+const paraItem = () => host.querySelector(".omi-pdf-para");
+ok("对照：译文按段落显示在右侧", paraItem()?.textContent === "跨越多个文字块的 PDF 文本" && !paraItem().classList.contains("is-pending"));
+await act(async () => { paraItem().dispatchEvent(new dom.window.MouseEvent("mouseover", { bubbles: true })); await tick(); });
+ok("对照：悬停右侧段落，左侧页面画出对应高亮（在文字层之下）", host.querySelectorAll(".omi-pdf-page .omi-pdf-para-hl").length === 1
+  && host.querySelector(".omi-pdf-para-hl").nextElementSibling?.classList.contains("omi-pdf-text-layer"));
+await act(async () => { host.querySelector(".omi-pdf-bilingual-scroll").dispatchEvent(new dom.window.MouseEvent("mouseout", { bubbles: true, relatedTarget: dom.window.document.body })); await tick(); });
+ok("对照：移开后高亮消失", host.querySelectorAll(".omi-pdf-para-hl").length === 0);
+await act(async () => { paraItem().click(); await tick(); });
+ok("对照：点击段落固定高亮", host.querySelectorAll(".omi-pdf-para-hl").length === 1 && paraItem().getAttribute("aria-pressed") === "true");
+await act(async () => { paraItem().click(); await tick(); });
+ok("对照：再点一次取消固定", host.querySelectorAll(".omi-pdf-para-hl").length === 0 && paraItem().getAttribute("aria-pressed") === "false");
+const pageElement = host.querySelector(".omi-pdf-page");
+pageElement.getBoundingClientRect = () => ({ left: 0, top: 0, right: 800, bottom: 1000, width: 800, height: 1000, x: 0, y: 0 });
+const paneScrolls = [];
+const probeScroll = dom.window.HTMLElement.prototype.scrollIntoView;
+dom.window.HTMLElement.prototype.scrollIntoView = function scrollIntoView(...args) { paneScrolls.push(this.dataset?.paraId ?? this.className); return probeScroll.apply(this, args); };
+// 替身文字项没有坐标，段落落在页面左下角。
+await act(async () => { pageElement.dispatchEvent(new dom.window.MouseEvent("mousemove", { bubbles: true, clientX: 1, clientY: 999 })); await tick(); });
+ok("对照：悬停左侧原文段落，两边一起高亮，右侧滚到该段", host.querySelectorAll(".omi-pdf-para-hl").length === 1 && paraItem().classList.contains("is-active") && paneScrolls.includes("1:0"));
+await act(async () => { pageElement.dispatchEvent(new dom.window.MouseEvent("mousemove", { bubbles: true, clientX: 400, clientY: 300 })); await tick(); });
+ok("对照：移到段落之外，高亮消失", host.querySelectorAll(".omi-pdf-para-hl").length === 0 && !paraItem().classList.contains("is-active"));
+dom.window.HTMLElement.prototype.scrollIntoView = probeScroll;
+bilingual.mode = "original";
+await render({ path: "/paper.pdf", page: 1 });
+ok("切回原文：对照栏关闭，表面注销", !host.querySelector(".omi-pdf-bilingual") && !bilingual.surfaces.has("/paper.pdf"));
 
 // 2.0 H4：PDF 上同样可以选颜色划线、改色。
 state.annotations = [];

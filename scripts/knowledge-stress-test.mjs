@@ -61,9 +61,15 @@ function compileExtraction() {
     compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
   }).outputText;
   new Function("require", "module", "exports", sanitizerJs)(nativeRequire, sanitizer, sanitizer.exports);
+  const extensions = { exports: {} };
+  const extensionsJs = ts.transpileModule(readFileSync(join(ROOT, "src/lib/markdownExtensions.ts"), "utf8"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+  }).outputText;
+  new Function("require", "module", "exports", extensionsJs)(nativeRequire, extensions, extensions.exports);
   const localRequire = (specifier) => specifier === "./api"
     ? { api: new Proxy({}, { get() { return () => { throw new Error("unexpected native API in stress extraction"); }; } }) }
     : specifier === "./markdownSanitize" ? sanitizer.exports
+    : specifier === "./markdownExtensions" ? extensions.exports
     : nativeRequire(specifier);
   const factory = vm.runInThisContext(`(function(require,module,exports){\n${compiled}\n})`, { filename: sourcePath });
   factory(localRequire, module, module.exports);

@@ -251,3 +251,10 @@
 @media (prefers-reduced-motion: reduce) {
   .omi-thought-dialog { animation: none; }
 }
+
+/* 2.0 D4：问答卡里的「生词本」范围 */
+.omi-qa-origin { display: flex; gap: var(--space-6); grid-column: 1 / -1; }
+.omi-qa-origin button { padding: var(--space-3) var(--space-10); border: 1px solid var(--border); border-radius: var(--radius-round); background: var(--bg); color: var(--text-dim); font-size: var(--fs-12); cursor: pointer; }
+.omi-qa-origin button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.omi-qa-origin button span { color: var(--text-faint); }
+.omi-qa-empty { grid-column: 1 / -1; margin: var(--space-8) 0; color: var(--text-faint); font-size: var(--fs-12); }

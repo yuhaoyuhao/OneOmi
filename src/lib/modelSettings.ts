@@ -22,6 +22,17 @@ export interface ModelProfile {
 export interface ModelAssignments {
   reading: string;
   knowledgeCheck: string;
+  /** 翻译（双语对照、划词翻译）。没有时跟随阅读 AI。 */
+  translation?: string;
+}
+
+export type ModelTaskKey = "reading" | "knowledgeCheck" | "translation";
+
+/** 任务实际使用的配置 id：翻译没有单独指定时跟随阅读 AI。 */
+export function assignedProfileId(settings: ModelSettings | undefined, task: ModelTaskKey): string {
+  if (!settings) return CODEX_PROFILE_ID;
+  if (task === "translation") return settings.assignments.translation ?? settings.assignments.reading;
+  return settings.assignments[task];
 }
 
 export interface ModelSettings {
@@ -128,8 +139,8 @@ function hostOf(baseUrl: string): string {
  * 发送说明里的「交给谁」：写明服务地址，用户能看清数据去向。
  * 读不到设置时按 Codex 说明，因为那是默认分配。
  */
-export function describeDestination(view: ModelSettingsView | null, task: keyof ModelAssignments): string {
-  const id = view?.settings.assignments[task] ?? CODEX_PROFILE_ID;
+export function describeDestination(view: ModelSettingsView | null, task: ModelTaskKey): string {
+  const id = assignedProfileId(view?.settings, task);
   const profile = view?.settings.profiles.find((item) => item.id === id);
   if (!profile) return "你已登录的 Codex（OpenAI）";
   const host = hostOf(profile.baseUrl);
@@ -152,6 +163,10 @@ export function withoutProfile(settings: ModelSettings, id: string): ModelSettin
     assignments: {
       reading: fallback(settings.assignments.reading),
       knowledgeCheck: fallback(settings.assignments.knowledgeCheck),
+      // 翻译指向被删的配置时回到「跟随阅读 AI」，而不是固定成 Codex。
+      ...(settings.assignments.translation && settings.assignments.translation !== id
+        ? { translation: settings.assignments.translation }
+        : {}),
     },
   };
 }

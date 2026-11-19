@@ -79,7 +79,7 @@ export function ReadingPresetsPanel({ onClose }: ReadingPresetsPanelProps) {
           <div>
             <p>PRESETS</p>
             <h1>预设动作</h1>
-            <span>选中文字后一键发给阅读 AI 的提问。勾选「工具条」的动作会直接出现在选区工具条上。</span>
+            <span>选中文字后一键发给阅读 AI 的提问。勾选「工具条」的动作会直接出现在选区工具条上。工具条自带「翻译」（划词翻译与查词），名为「翻译」的预设只在文档对话的引用动作里出现。</span>
           </div>
           <button type="button" className="model-settings-close" onClick={requestClose} aria-label="关闭预设动作">×</button>
         </header>

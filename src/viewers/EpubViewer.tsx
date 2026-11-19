@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import createDOMPurify from "dompurify";
-import type { ReaderSettingsApi } from "../lib/readerSettings";
+import { useReadingPalette, type ReaderSettingsApi } from "../lib/readerSettings";
+import { reportReadingPosition } from "../lib/readingPosition";
+import { registerBilingualSurface } from "../lib/bilingual";
+import bilingualDomUrl from "../lib/bilingual-dom.js?url";
+import { useSecondaryViewer } from "../lib/viewerRole";
 import { EpubAnnotationLayer } from "./EpubAnnotationLayer";
 
 type EpubChapter = { id: string; title: string; href: string };
@@ -32,8 +36,6 @@ export interface EpubViewerProps {
   reader?: ReaderSettingsApi;
   /** reader.settings.mdFontFamily 对应的字体栈，由 App 解析后传入。 */
   fontStack?: string;
-  /** 跟随应用主题，避免暗色界面里出现一块纯白书页。 */
-  theme?: "system" | "light" | "dark";
   /** 2.0 B8：打开后定位到这条标注（必要时先切到它所在的章节）。 */
   focusAnnotationId?: string;
   /** 每次定位请求一个新对象，同一条标注可以重复定位。 */
@@ -110,14 +112,6 @@ function readSavedScroll(key: string): SavedScroll {
   return parseSavedScroll(safeStorageGet(key));
 }
 
-function paletteFor(mode: "follow" | "paper", theme: "system" | "light" | "dark", systemDark: boolean): EpubPalette {
-  if (mode === "paper") return { background: "#fffdf7", color: "#373a34", link: "#3569a8" };
-  const dark = theme === "dark" || (theme === "system" && systemDark);
-  return dark
-    ? { background: "#1b1d1a", color: "#e5e8df", link: "#a1be8f" }
-    : { background: "#ffffff", color: "#373a34", link: "#3569a8" };
-}
-
 const epubPurify = createDOMPurify(window);
 
 function isRemoteUrl(value: string): boolean {
@@ -153,8 +147,10 @@ function sanitizeChapterHtml(html: string): string {
   // WebKit otherwise blocks parent-installed handlers in scriptless frames.
   const bridge = new URL("epub-frame.js", window.location.href).href;
   const escaped = bridge.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
-  const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${escaped}; img-src data:; font-src data:; style-src 'unsafe-inline' data:; base-uri 'none'; form-action 'none';">`;
-  return safe.replace(/<head([^>]*)>/i, `<head$1>${csp}<script defer src="${escaped}"></script>`);
+  // 2.0 D1：双语对照的分段与渲染是第二个受信脚本，和 Markdown、HTML 预览共用源码。
+  const bilingual = new URL(bilingualDomUrl, window.location.href).href.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+  const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${escaped} ${bilingual}; img-src data:; font-src data:; style-src 'unsafe-inline' data:; base-uri 'none'; form-action 'none';">`;
+  return safe.replace(/<head([^>]*)>/i, `<head$1>${csp}<script defer src="${bilingual}"></script><script defer src="${escaped}"></script>`);
 }
 
 function chapterIndexForHref(chapters: EpubChapter[], href: string): number {
@@ -243,7 +239,7 @@ function TocBranch({
 }
 
 export function EpubViewer({
-  path, page, onPageCount, onPageChange, reader, fontStack, theme = "system",
+  path, page, onPageCount, onPageChange, reader, fontStack,
   focusAnnotationId, focusToken, onAnnotationDraftChange, onAnnotationSavingChange,
 }: EpubViewerProps) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
@@ -275,10 +271,7 @@ export function EpubViewer({
   const [fontFamily, setFontFamily] = useState(DEFAULT_FONT);
   const [fontSize, setFontSize] = useState(DEFAULT_SIZE);
   const [coverFailed, setCoverFailed] = useState(false);
-  const [systemDark, setSystemDark] = useState(() =>
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(prefers-color-scheme: dark)").matches
-      : false);
+  const readingPalette = useReadingPalette();
   const [reloadKey, setReloadKey] = useState(0);
   const [chapterReloadKey, setChapterReloadKey] = useState(0);
   const [searchIndex, setSearchIndex] = useState(0);
@@ -301,21 +294,17 @@ export function EpubViewer({
   const activeFontSize = reader ? reader.settings.mdFontSize : fontSize;
   const activeLineHeight = reader ? reader.settings.mdLineHeight : DEFAULT_LINE_HEIGHT;
   const activeWidth = reader ? reader.settings.readingWidth : DEFAULT_READING_WIDTH;
-  const colorMode = reader?.settings.epubColorMode ?? "follow";
-  const palette = useMemo(
-    () => paletteFor(colorMode, theme, systemDark),
-    [colorMode, theme, systemDark],
+  // 2.0 H2：书页配色来自阅读主题。
+  const palette = useMemo<EpubPalette>(
+    () => ({ background: readingPalette.background, color: readingPalette.text, link: readingPalette.link }),
+    [readingPalette.background, readingPalette.link, readingPalette.text],
   );
 
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = (event: MediaQueryListEvent) => setSystemDark(event.matches);
-    media.addEventListener?.("change", onChange);
-    return () => media.removeEventListener?.("change", onChange);
-  }, []);
+  // 2.0 G1：分屏右边的副视图不保存位置、不上报进度、不登记双语，也不响应工具栏命令。
+  const secondary = useSecondaryViewer();
 
   useEffect(() => {
+    if (secondary) return;
     const onReaderCommand = (event: Event) => {
       const command = (event as CustomEvent<string>).detail;
       if (command === "search") setShowSearch(true);
@@ -323,7 +312,7 @@ export function EpubViewer({
     };
     window.addEventListener("oneomi:reader-command", onReaderCommand);
     return () => window.removeEventListener("oneomi:reader-command", onReaderCommand);
-  }, []);
+  }, [secondary]);
 
   const choosePage = useCallback((nextPage: number, fragment = "") => {
     if (!meta) return;
@@ -331,9 +320,9 @@ export function EpubViewer({
     pendingFragmentRef.current = fragment;
     if (next === currentPage) frameRef.current?.contentWindow?.postMessage({ type: "oneomi-epub-locate", token: frameToken, fragment }, "*");
     setCurrentPage(next);
-    safeStorageSet(`${POSITION_PREFIX}${path}`, String(next));
+    if (!secondary) safeStorageSet(`${POSITION_PREFIX}${path}`, String(next));
     onPageChangeRef.current?.(next);
-  }, [meta, path, currentPage, frameToken]);
+  }, [meta, path, currentPage, frameToken, secondary]);
 
   const chooseHref = useCallback((href: string) => {
     if (!meta) return;
@@ -460,12 +449,50 @@ export function EpubViewer({
             ? { anchorOffset: Math.min(1, Math.max(0, data.anchorOffset)) }
             : {}),
         };
+        if (secondary) return;
         safeStorageSet(`${SCROLL_PREFIX}${path}:${currentChapter.href}`, JSON.stringify(saved));
+        // 2.0 H6：全书进度 =（已读完的章 + 本章滚动比例）/ 章数。
+        const within = "ratio" in data && typeof data.ratio === "number" && Number.isFinite(data.ratio) ? Math.min(1, Math.max(0, data.ratio)) : 0;
+        const total = meta?.chapters.length ?? 0;
+        if (total > 0) reportReadingPosition(path, { ratio: (currentPage - 1 + within) / total, label: `第 ${currentPage} / ${total} 章` });
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [chooseHref, currentChapter, frameToken, handleFrameLoad, path]);
+  }, [chooseHref, currentChapter, currentPage, frameToken, handleFrameLoad, meta, path, secondary]);
+
+  // 2.0 D1：当前章节注册成双语表面；换章后 frameToken 变化，重新登记。
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (secondary || !frame || !chapter || chapterLoading || readyToken !== frameToken) return;
+    const waiting = new Map<string, (texts: string[]) => void>();
+    const onMessage = (event: MessageEvent<unknown>) => {
+      if (event.source !== frame.contentWindow || !event.data || typeof event.data !== "object") return;
+      const data = event.data as { type?: unknown; token?: unknown; nonce?: unknown; texts?: unknown };
+      if (data.type !== "oneomi-epub-bilingual-blocks" || data.token !== frameToken || typeof data.nonce !== "string" || !Array.isArray(data.texts)) return;
+      const resolve = waiting.get(data.nonce);
+      if (!resolve) return;
+      waiting.delete(data.nonce);
+      resolve(data.texts.filter((item): item is string => typeof item === "string").slice(0, 5_000));
+    };
+    window.addEventListener("message", onMessage);
+    const post = (message: Record<string, unknown>) => frame.contentWindow?.postMessage({ token: frameToken, ...message }, "*");
+    const unregister = registerBilingualSurface(path, {
+      collect: () => new Promise<string[]>((resolve, reject) => {
+        const nonce = crypto.randomUUID();
+        const timer = window.setTimeout(() => { waiting.delete(nonce); reject(new Error("章节没有响应")); }, 4_000);
+        waiting.set(nonce, (texts) => { window.clearTimeout(timer); resolve(texts); });
+        post({ type: "oneomi-epub-bilingual-collect", nonce });
+      }),
+      apply: (entries, mode, lang) => post({ type: "oneomi-epub-bilingual-apply", entries, mode, lang }),
+      clear: () => post({ type: "oneomi-epub-bilingual-clear" }),
+    });
+    return () => {
+      unregister();
+      window.removeEventListener("message", onMessage);
+      waiting.clear();
+    };
+  }, [chapter, chapterLoading, frameToken, path, readyToken, secondary]);
 
   useEffect(() => {
     frameRef.current?.contentWindow?.postMessage({

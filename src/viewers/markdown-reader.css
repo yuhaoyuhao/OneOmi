@@ -18,6 +18,42 @@
 .markdown-reader .doc-body pre,
 .markdown-reader .doc-body code { font-family: var(--mono); }
 
+/* 2.0 H2：阅读主题只作用于正文区，界面外壳仍跟随界面明暗。 */
+.viewer-wrap.markdown-reader { background: var(--reader-bg, var(--bg)); color: var(--reader-text, var(--text)); }
+/* 2.0 D1：译文颜色。译文本身画在 shadow root 里，这里只给变量。 */
+.viewer-wrap.markdown-reader { --omi-tr-color: var(--reader-muted, var(--text-dim)); --omi-tr-opacity: 1; }
+.markdown-reader .doc-body a { color: var(--reader-link, var(--accent)); }
+.markdown-reader .doc-body blockquote {
+  border-left-color: color-mix(in srgb, var(--reader-text, var(--text)) 24%, transparent);
+  color: var(--reader-muted, var(--text-dim));
+}
+.markdown-reader .doc-body pre { background: color-mix(in srgb, var(--reader-text, var(--text)) 6%, var(--reader-bg, var(--bg))); }
+.markdown-reader .doc-body :not(pre) > code { background: color-mix(in srgb, var(--reader-text, var(--text)) 8%, transparent); border-radius: 3px; }
+.markdown-reader .doc-body td,
+.markdown-reader .doc-body th { border-color: color-mix(in srgb, var(--reader-text, var(--text)) 18%, transparent); }
+.markdown-reader .doc-body hr { border: 0; border-top: 1px solid color-mix(in srgb, var(--reader-text, var(--text)) 16%, transparent); }
+.markdown-reader .doc-body .omi-footnotes { border-top-color: color-mix(in srgb, var(--reader-text, var(--text)) 16%, transparent); color: var(--reader-muted, var(--text-dim)); }
+
+/* 2.0 G2：公式与 Mermaid 在宿主的 shadow root 里绘制；绘制前宿主显示源码。 */
+.doc-body .omi-math.is-display { display: block; margin: .9em 0; }
+.doc-body .omi-mermaid { margin: 1em 0; }
+.doc-body .omi-mermaid[data-omi-mermaid-error]::before {
+  content: "图表无法渲染，下面是源码";
+  display: block;
+  margin-bottom: var(--space-4);
+  color: var(--text-dim);
+  font-size: var(--fs-12);
+}
+.doc-body .omi-fn-ref a { padding: 0 1px; text-decoration: none; }
+.doc-body .omi-footnotes {
+  margin-top: 2.4em;
+  padding-top: .8em;
+  border-top: 1px solid var(--border);
+  font-size: .9em;
+}
+.doc-body .omi-fn-back { margin-left: var(--space-4); text-decoration: none; }
+.doc-body .omi-footnote-flash { background: var(--accent-soft); transition: background-color .6s; }
+
 .markdown-reading-status {
   display: flex;
   flex: none;

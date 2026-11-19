@@ -34,6 +34,7 @@ const markdownSanitizeModule = loadTs("src/lib/markdownSanitize.ts");
 const extractionModule = loadTs("src/lib/documentExtraction.ts", {
   "./api": { api: fakeApi },
   "./markdownSanitize": markdownSanitizeModule,
+  "./markdownExtensions": loadTs("src/lib/markdownExtensions.ts"),
   "./pdfSource": sourceModule,
   "./pdfSessions": sessionsModule,
 });

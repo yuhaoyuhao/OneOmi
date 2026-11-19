@@ -6,7 +6,7 @@ import { join } from "node:path";
 import React, { act } from "react";
 import { JSDOM } from "jsdom";
 import { strToU8, unzipSync, zipSync } from "fflate";
-import { installDom, loadTs, nativeRequire, readSource } from "./lib/harness.mjs";
+import { bilingualModules, installDom, loadTs, nativeRequire, readSource } from "./lib/harness.mjs";
 
 const tempRoot = mkdtempSync(join(tmpdir(), "oneomi-epub-reader-"));
 const text = (bytes) => new TextDecoder().decode(bytes);
@@ -112,12 +112,15 @@ let invoke = async (command, args) => {
 };
 
 const purifier = nativeRequire("dompurify");
+const readingPalette = { id: "dark", background: "#1d1f1c", text: "#dadcd4", muted: "#9da296", link: "#a5c391", dark: true };
 function compileViewer() {
   // 标注层（2.0 B8）另有 epub-annotations-test 覆盖；这里只测阅读器本身。
   return loadTs("src/viewers/EpubViewer.tsx", {
     "@tauri-apps/api/core": { invoke: (...args) => invoke(...args) },
     dompurify: purifier,
     "./EpubAnnotationLayer": { EpubAnnotationLayer: () => null },
+    "../lib/readerSettings": { useReadingPalette: () => readingPalette },
+    ...bilingualModules(),
   });
 }
 
@@ -145,9 +148,12 @@ const srcdoc = host.querySelector("iframe")?.getAttribute("srcdoc") ?? "";
 assert(srcdoc.includes("data-epub-href"));
 assert(srcdoc.includes("<style>"), "EPUB style element must survive the EPUB-specific sanitizer");
 assert(srcdoc.includes("<math>"), "MathML must survive the EPUB-specific sanitizer");
-assert.equal((srcdoc.match(/<script/g) ?? []).length, 1, "only the trusted bundled bridge may enter the frame");
+// 2.0 D1：受信脚本是阅读桥与双语对照两个，出版物自己的脚本一个都不能进。
+const scriptSources = [...srcdoc.matchAll(/<script[^>]*src="([^"]+)"/g)].map((match) => match[1]);
+assert.equal((srcdoc.match(/<script/g) ?? []).length, 2, "only the trusted bundled scripts may enter the frame");
+assert.deepEqual(scriptSources, ["http://oneomi.test/src/lib/bilingual-dom.js", "http://oneomi.test/epub-frame.js"]);
 assert(!srcdoc.includes("window.bad"));
-assert.match(srcdoc, /script-src http:\/\/oneomi.test\/epub-frame.js;/);
+assert.match(srcdoc, /script-src http:\/\/oneomi.test\/epub-frame.js http:\/\/oneomi.test\/src\/lib\/bilingual-dom.js;/);
 assert(!srcdoc.includes("remote.test"));
 assert.match(srcdoc, /style-src ['"]unsafe-inline['"] data:/);
 const frameDom = new JSDOM(`<html><head>${srcdoc}</head></html>`, { url: "http://oneomi.test/epub" });

@@ -9,6 +9,8 @@ import {
 } from "../lib/epubAnnotations";
 import type { AnchorRect, HighlightColor } from "../lib/selectionToolbar";
 import { HighlightColorPicker, SelectionToolbar } from "../components/SelectionToolbar";
+import { LookupPopover } from "../components/LookupPopover";
+import { lookupContext, type LookupRequest } from "../lib/vocabulary";
 import "../components/annotation.css";
 
 /**
@@ -67,6 +69,7 @@ export function EpubAnnotationLayer({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmClose, setConfirmClose] = useState(false);
+  const [lookup, setLookup] = useState<LookupRequest | null>(null);
   const pendingRevealRef = useRef<string | null>(null);
   const handledFocusRef = useRef<{ id: string; token?: object } | null>(null);
 
@@ -98,6 +101,7 @@ export function EpubAnnotationLayer({
     setExisting(null);
     setNotice(null);
     setConfirmClose(false);
+    setLookup(null);
   }, [chapterHref]);
 
   // 要定位的标注：在本章就等 iframe 就绪后显示；在别的章节就先切过去。
@@ -281,9 +285,19 @@ export function EpubAnnotationLayer({
           onUnderline={() => void saveNew("underline", "")}
           onNote={() => { setNewMode("note"); setNoteDraft(""); }}
           onCard={() => { setNewMode("card"); setNoteDraft(""); }}
+          onTranslate={() => {
+            // EPUB 的偏移是章节内的，出处打不开对应位置；生词卡只记原句。
+            setLookup({
+              text: selection.quote,
+              context: lookupContext(selection.prefix, selection.quote, selection.suffix),
+              anchor: toViewport(selection.rect),
+            });
+            closePopovers();
+          }}
           onClose={requestClose}
         />
       )}
+      {lookup && <LookupPopover request={lookup} onClose={() => setLookup(null)} />}
 
       {selection && newMode && (
         <div className="omi-annotation-composer" style={composerStyle(selection.rect)} role="dialog" aria-label={newMode === "card" ? "保存思考卡片" : "保存标注"}>

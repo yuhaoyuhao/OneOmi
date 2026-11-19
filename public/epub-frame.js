@@ -419,7 +419,9 @@
     }
   };
 
+  let lastMarkItems = null;
   const applyMarks = (items) => {
+    lastMarkItems = items;
     const index = textIndex();
     const next = new Map();
     const missing = [];
@@ -545,6 +547,23 @@
       if (typeof data.reveal === "string") revealMark(data.reveal);
     } else if (data.type === "oneomi-epub-reveal" && typeof data.id === "string") {
       revealMark(data.id);
+    } else if (data.type === "oneomi-epub-bilingual-collect" && typeof data.nonce === "string") {
+      // 2.0 D1：分段与渲染用第二个受信脚本 bilingual-dom.js；译文在 shadow root 里，
+      // 文字节点不变。包裹段落会移动节点，所以画完译文后按原数据重建标注范围。
+      const bilingual = window.OneOmiBilingual;
+      send("oneomi-epub-bilingual-blocks", { nonce: data.nonce, texts: bilingual && document.body ? bilingual.collect(document.body) : [] });
+    } else if (data.type === "oneomi-epub-bilingual-apply" && Array.isArray(data.entries)) {
+      const bilingual = window.OneOmiBilingual;
+      if (bilingual && document.body) {
+        bilingual.apply(document.body, data.entries, data.mode, { lang: String(data.lang || "") });
+        if (lastMarkItems) applyMarks(lastMarkItems);
+      }
+    } else if (data.type === "oneomi-epub-bilingual-clear") {
+      const bilingual = window.OneOmiBilingual;
+      if (bilingual && document.body && document.body.hasAttribute("data-omi-bilingual")) {
+        bilingual.clear(document.body);
+        if (lastMarkItems) applyMarks(lastMarkItems);
+      }
     } else if (data.type === "oneomi-epub-clear-selection") {
       document.getSelection?.()?.removeAllRanges();
       selectionReported = false;
@@ -585,7 +604,10 @@
   document.addEventListener("scroll", () => {
     clearTimeout(scrollTimer);
     scrollTimer = setTimeout(() => {
-      if (token) send("oneomi-epub-scroll", { top: scrollTop(), ...anchorAt() });
+      if (token) {
+        const room = Math.max(0, (document.scrollingElement || document.documentElement).scrollHeight - window.innerHeight);
+        send("oneomi-epub-scroll", { top: scrollTop(), ratio: room > 0 ? Math.min(1, scrollTop() / room) : 1, ...anchorAt() });
+      }
       if (selectionReported) reportSelection();
     }, 160);
   }, { passive: true });

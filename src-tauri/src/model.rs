@@ -72,6 +72,9 @@ pub struct ModelProfile {
 pub struct Assignments {
     pub reading: String,
     pub knowledge_check: String,
+    /// 翻译（2.0 D1、D2、D4）。没有设置时与阅读 AI 用同一个模型；1.x 与 M0–M2 的配置文件没有这个字段。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -90,6 +93,7 @@ impl Default for ModelSettings {
             assignments: Assignments {
                 reading: CODEX_PROFILE_ID.into(),
                 knowledge_check: CODEX_PROFILE_ID.into(),
+                translation: None,
             },
         }
     }
@@ -100,6 +104,7 @@ impl Default for ModelSettings {
 pub enum ModelTask {
     Reading,
     KnowledgeCheck,
+    Translation,
 }
 
 impl ModelSettings {
@@ -107,6 +112,7 @@ impl ModelSettings {
         match task {
             ModelTask::Reading => &self.assignments.reading,
             ModelTask::KnowledgeCheck => &self.assignments.knowledge_check,
+            ModelTask::Translation => self.assignments.translation.as_deref().unwrap_or(&self.assignments.reading),
         }
     }
 
@@ -130,7 +136,10 @@ pub fn validate_settings(settings: &ModelSettings) -> Result<(), String> {
         }
         seen.push(profile.id.as_str());
     }
-    for id in [&settings.assignments.reading, &settings.assignments.knowledge_check] {
+    for id in [&settings.assignments.reading, &settings.assignments.knowledge_check]
+        .into_iter()
+        .chain(settings.assignments.translation.as_ref())
+    {
         if id != CODEX_PROFILE_ID && settings.profile(id).is_none() {
             return Err(format!("任务指定的模型配置不存在：{id}"));
         }
@@ -1084,6 +1093,26 @@ mod tests {
         settings.profiles[0].id = "codex".into();
         assert!(validate_settings(&settings).is_err());
         settings.profiles[0].id = "Bad Id".into();
+        assert!(validate_settings(&settings).is_err());
+    }
+
+    /// 翻译分配是可选字段：旧文件没有它时跟随阅读 AI；指向不存在的配置时拒绝保存。
+    #[test]
+    fn translation_assignment_falls_back_to_reading() {
+        let old: ModelSettings = serde_json::from_str(
+            r#"{"version":1,"profiles":[],"assignments":{"reading":"codex","knowledgeCheck":"codex"}}"#,
+        )
+        .unwrap();
+        assert_eq!(old.assignments.translation, None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("translation"));
+        let mut settings = ModelSettings::default();
+        settings.profiles.push(profile(ProfileKind::OpenaiCompatible, "http://127.0.0.1:11434/v1"));
+        settings.assignments.reading = "local".into();
+        assert_eq!(settings.assigned(ModelTask::Translation), "local");
+        settings.assignments.translation = Some("codex".into());
+        assert_eq!(settings.assigned(ModelTask::Translation), "codex");
+        validate_settings(&settings).unwrap();
+        settings.assignments.translation = Some("missing".into());
         assert!(validate_settings(&settings).is_err());
     }
 

@@ -53,7 +53,7 @@ export interface ThoughtCardsProps {
 
 type ViewTab = "cards" | "all" | "qa" | "checks" | "trash";
 
-const ORIGIN_LABEL: Record<StudyCard["origin"], string> = { check: "理解检查", quiz: "测验错题", flashcard: "闪卡", manual: "卡片" };
+const ORIGIN_LABEL: Record<StudyCard["origin"], string> = { check: "理解检查", quiz: "测验错题", flashcard: "闪卡", manual: "卡片", vocab: "生词" };
 
 function joinPath(dir: string, name: string): string {
   const separator = separatorOf(dir);
@@ -144,6 +144,8 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
   const [batchTagDraft, setBatchTagDraft] = useState("");
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [studyCards, setStudyCards] = useState<StudyCard[]>([]);
+  /** 2.0 D4：问答卡里只看生词本。 */
+  const [vocabOnly, setVocabOnly] = useState(false);
   const dialogRef = useRef<HTMLElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const deleteLockRef = useRef<string | null>(null);
@@ -239,11 +241,13 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
     if (tab !== "qa") return [];
     const needle = query.trim().toLocaleLowerCase();
     return studyCards.filter((card) => {
+      if (vocabOnly && card.origin !== "vocab") return false;
       if (fileFilter !== "all" && card.source?.path !== fileFilter) return false;
       if (!needle) return true;
       return [card.front, card.back, card.source?.path ?? "", card.source?.quote ?? ""].some((value) => value.toLocaleLowerCase().includes(needle));
     });
-  }, [fileFilter, query, studyCards, tab]);
+  }, [fileFilter, query, studyCards, tab, vocabOnly]);
+  const vocabCount = useMemo(() => studyCards.filter((card) => card.origin === "vocab").length, [studyCards]);
 
   const visibleChecks = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
@@ -883,7 +887,7 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
             <div className="omi-thought-empty"><strong>正在读取标注…</strong></div>
           ) : !hasContent ? (
             <div className="omi-thought-empty"><span className="omi-thought-empty-icon"><CardIcon /></span><strong>还没有标注</strong><p>在文档正文里选中文字，就能留下划线和想法。</p></div>
-          ) : !hasMatch ? (
+          ) : !hasMatch && !(tab === "qa" && vocabOnly) ? (
             <div className="omi-thought-empty"><span className="omi-thought-empty-icon">⌕</span><strong>没有匹配结果</strong><p>试试换一个关键词，或清除文件筛选。</p></div>
           ) : tab === "trash" ? (
             <div className="omi-thought-list omi-trash-list">
@@ -909,6 +913,12 @@ export function ThoughtCards({ onClose, onOpenSource, onOpenReadingSource, onDra
             </div>
           ) : tab === "qa" ? (
             <div className="omi-thought-list omi-qa-list">
+              <div className="omi-qa-origin" role="group" aria-label="问答卡范围">
+                <button type="button" aria-pressed={!vocabOnly} onClick={() => setVocabOnly(false)}>全部问答卡</button>
+                <button type="button" aria-pressed={vocabOnly} onClick={() => setVocabOnly(true)}>生词本 <span>{vocabCount}</span></button>
+              </div>
+              {vocabOnly && vocabCount === 0 && <p className="omi-qa-empty">还没有生词。选中文字后点「翻译」，在释义里点「加入生词本」。</p>}
+              {vocabOnly && vocabCount > 0 && visibleStudyCards.length === 0 && <p className="omi-qa-empty">没有匹配的生词。试试换一个关键词，或清除文件筛选。</p>}
               {visibleStudyCards.map((card) => (
                 <article className="omi-thought-item is-card omi-qa-card" key={card.id}>
                   <div className="omi-thought-item-topline"><span className="omi-thought-kind">{ORIGIN_LABEL[card.origin]}</span><time>{displayDate(card.createdAt)}</time></div>

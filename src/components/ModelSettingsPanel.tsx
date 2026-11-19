@@ -134,6 +134,13 @@ export function ModelSettingsPanel({ onClose }: Props) {
     await save({ ...settings, assignments: { ...settings.assignments, [task]: id } });
   });
 
+  /** 空字符串表示「与阅读 AI 相同」：去掉 translation 字段。 */
+  const assignTranslation = (id: string) => run(async () => {
+    if (!settings) return;
+    const { translation: _previous, ...rest } = settings.assignments;
+    await save({ ...settings, assignments: id ? { ...rest, translation: id } : rest });
+  });
+
   const runTest = (id: string) => run(async () => {
     setTest(null);
     const result = await api.modelTest(id);
@@ -194,6 +201,13 @@ export function ModelSettingsPanel({ onClose }: Props) {
                 <label>
                   <span>知识库（全库问答、知识库检查）</span>
                   <select value={settings.assignments.knowledgeCheck} onChange={(event) => void assign("knowledgeCheck", event.target.value)} disabled={busy}>
+                    {options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+                  </select>
+                </label>
+                <label>
+                  <span>翻译（双语对照、划词翻译）</span>
+                  <select value={settings.assignments.translation ?? ""} onChange={(event) => void assignTranslation(event.target.value)} disabled={busy}>
+                    <option value="">与阅读 AI 相同</option>
                     {options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
                   </select>
                 </label>

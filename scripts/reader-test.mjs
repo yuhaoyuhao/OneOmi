@@ -17,7 +17,7 @@ function loadModule(relativePath, api, reactOverride = null) {
     useRef: (initial) => ({ current: initial }),
     useMemo: (fn) => fn(),
   };
-  return loadTs(relativePath, { react: fakeReact, "./api": { api }, "./paths": loadTs("src/lib/paths.ts") }, {
+  return loadTs(relativePath, { react: fakeReact, "./api": { api }, "./paths": loadTs("src/lib/paths.ts"), "./translationTypes": loadTs("src/lib/translationTypes.ts") }, {
     resolve: (specifier) => { throw new Error(`reader-test 不认识这个依赖：${specifier}`); },
   });
 }
@@ -368,8 +368,40 @@ ok("已知字体 id 保留", settings.coerceSettings({ mdFontFamily: "song" }).m
   ok("非数字栏宽回落默认", nan.readingWidth === settings.DEFAULT_READER_SETTINGS.readingWidth);
   const snapped = settings.coerceSettings({ readingWidth: 781 });
   ok("栏宽按步长取整", snapped.readingWidth === 780, `实际 ${snapped.readingWidth}`);
-  ok("书页底色只接受已知值", settings.coerceSettings({ epubColorMode: "unknown" }).epubColorMode === "follow");
-  ok("纸白书页底色保留", settings.coerceSettings({ epubColorMode: "paper" }).epubColorMode === "paper");
+  ok("排版设置不再带书页底色", !("epubColorMode" in settings.coerceSettings({ epubColorMode: "paper" })));
+}
+
+console.log("\n阅读设置 · 按文档类型与阅读主题（2.0 H2、H3）");
+{
+  const legacy = settings.coercePreferences({ mdFontSize: 20, mdFontFamily: "kai", mdLineHeight: 1.9, readingWidth: 820, epubColorMode: "paper" });
+  ok("1.x 的扁平设置复制给三种文档类型", settings.READER_PROFILES.every((profile) => legacy.profiles[profile].mdFontSize === 20 && legacy.profiles[profile].mdFontFamily === "kai"));
+  ok("1.x 升级后主题跟随界面明暗", legacy.version === 2 && legacy.theme.mode === "follow" && legacy.theme.light === "white" && legacy.theme.dark === "dark");
+  const v2 = settings.coercePreferences({ version: 2, profiles: { markdown: { mdFontSize: 18 }, epub: { mdFontSize: 99 } }, theme: { mode: "time", light: "sepia", dark: "black", dayStart: "06:30", nightStart: "25:00", custom: { background: "#ABCDEF", text: "red" } } });
+  ok("各类型分别夹取，缺省的类型用默认值", v2.profiles.markdown.mdFontSize === 18 && v2.profiles.epub.mdFontSize === settings.FONT_SIZE_MAX && v2.profiles.text.mdFontSize === settings.DEFAULT_READER_SETTINGS.mdFontSize);
+  ok("主题字段逐项校验：非法时间与颜色回落默认", v2.theme.mode === "time" && v2.theme.dayStart === "06:30" && v2.theme.nightStart === "19:00" && v2.theme.custom.background === "#abcdef" && v2.theme.custom.text === settings.DEFAULT_THEME_PREFERENCES.custom.text);
+  ok("未知主题 id 回落默认", settings.coerceTheme({ fixed: "neon" }).fixed === "white");
+  ok("按文件判断文档类型", settings.profileFor("epub", "/a.epub") === "epub" && settings.profileFor("markdown", "/a/b.TXT") === "text" && settings.profileFor("markdown", "/a/b.md") === "markdown" && settings.profileFor("html", "/x.html") === "markdown");
+
+  const at = (hour, minute = 0) => new Date(2026, 10, 18, hour, minute);
+  const follow = settings.coerceTheme({ mode: "follow", light: "sepia", dark: "black" });
+  ok("跟随界面：浅色界面用浅色主题，深色界面用深色主题", settings.resolveThemeId(follow, false, at(12)) === "sepia" && settings.resolveThemeId(follow, true, at(12)) === "black");
+  const timed = settings.coerceTheme({ mode: "time", light: "gray", dark: "dark", dayStart: "07:00", nightStart: "19:00" });
+  ok("按时间：白天与夜间的边界", settings.resolveThemeId(timed, true, at(7)) === "gray" && settings.resolveThemeId(timed, false, at(18, 59)) === "gray" && settings.resolveThemeId(timed, false, at(19)) === "dark" && settings.resolveThemeId(timed, false, at(3)) === "dark");
+  const overnight = settings.coerceTheme({ mode: "time", light: "white", dark: "black", dayStart: "20:00", nightStart: "04:00" });
+  ok("按时间：跨午夜的白天区间", settings.resolveThemeId(overnight, false, at(23)) === "white" && settings.resolveThemeId(overnight, false, at(5)) === "black");
+  ok("固定主题不看界面和时间", settings.resolveThemeId(settings.coerceTheme({ mode: "fixed", fixed: "gray" }), true, at(23)) === "gray");
+
+  ok("五套预设齐全，深色两套标为深色", settings.READING_THEMES.map((item) => item.id).join(",") === "white,sepia,gray,dark,black"
+    && settings.READING_THEMES.filter((item) => item.palette.dark).map((item) => item.id).join(",") === "dark,black");
+  ok("预设的正文对比度都不低于 7:1", settings.READING_THEMES.every((item) => settings.contrastRatio(item.palette.background, item.palette.text) >= 7),
+    settings.READING_THEMES.map((item) => `${item.id}:${settings.contrastRatio(item.palette.background, item.palette.text).toFixed(1)}`).join(" "));
+  ok("预设的次要文字对比度不低于 4.5:1", settings.READING_THEMES.every((item) => settings.contrastRatio(item.palette.background, item.palette.muted) >= 4.5),
+    settings.READING_THEMES.map((item) => `${item.id}:${settings.contrastRatio(item.palette.background, item.palette.muted).toFixed(1)}`).join(" "));
+  const custom = settings.paletteFor("custom", settings.coerceTheme({ custom: { background: "#101418", text: "#f0e6d2" } }));
+  ok("自定义主题用用户的颜色，按底色判断深浅", custom.background === "#101418" && custom.text === "#f0e6d2" && custom.dark && /^#[0-9a-f]{6}$/.test(custom.muted));
+  ok("对比度：黑白为 21:1", Math.round(settings.contrastRatio("#000000", "#ffffff")) === 21);
+  const css = settings.paletteToCss(settings.paletteFor("sepia", settings.DEFAULT_THEME_PREFERENCES));
+  ok("主题以 CSS 变量注入", css["--reader-bg"] === "#f5eddc" && css["--reader-text"] && css.colorScheme === "light");
 }
 
 console.log("\n阅读设置 · 字体表");

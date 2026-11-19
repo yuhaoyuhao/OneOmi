@@ -18,7 +18,7 @@ const fakeApi = {
   readAppData: async (name) => ({ name, content: null, exists: false }),
   writeAppData: async (name) => ({ name, bytes: 0, fingerprint: "test", snapshot: null }),
 };
-const extraction = compileModule(extractionPath, { "./api": { api: fakeApi }, "./markdownSanitize": markdownSanitize });
+const extraction = compileModule(extractionPath, { "./api": { api: fakeApi }, "./markdownSanitize": markdownSanitize, "./markdownExtensions": compileModule(join(ROOT, "src/lib/markdownExtensions.ts"), {}) });
 
 const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
 const pdfFixtures = join(ROOT, "examples/knowledge-validation/pdf");
@@ -554,7 +554,7 @@ const serviceStore = {
   async knowledgeLibraries() { return []; },
   async knowledgeDocuments() { return []; },
 };
-const serviceExtraction = compileModule(extractionPath, { "./api": { api: fakeApi }, "./markdownSanitize": markdownSanitize });
+const serviceExtraction = compileModule(extractionPath, { "./api": { api: fakeApi }, "./markdownSanitize": markdownSanitize, "./markdownExtensions": compileModule(join(ROOT, "src/lib/markdownExtensions.ts"), {}) });
 const service = compileModule(servicePath, { "./api": { api: fakeApi }, "./documentExtraction": serviceExtraction });
 const emptyService = new service.KnowledgeService({ store: serviceStore, extraction: txtAdapter.transport, autoStart: true, syncIntervalMs: 0 });
 emptyService.start();

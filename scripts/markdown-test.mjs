@@ -60,6 +60,7 @@ function compileModule(sourcePath, requireMap) {
     resolve: (specifier) => {
       if (specifier === "./markdownSanitize") return compileModule(join(ROOT, "src/lib/markdownSanitize.ts"), {});
       if (specifier === "./paths") return compileModule(join(ROOT, "src/lib/paths.ts"), {});
+      if (specifier === "./markdownExtensions") return compileModule(join(ROOT, "src/lib/markdownExtensions.ts"), {});
       return undefined;
     },
   });

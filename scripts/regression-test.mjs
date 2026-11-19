@@ -15,7 +15,7 @@
 
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
-import { createChecks, installDom, loadTs, readSource } from "./lib/harness.mjs";
+import { bilingualModules, createChecks, installDom, loadTs, readSource } from "./lib/harness.mjs";
 
 const { ok, finish } = createChecks();
 const src = readSource;
@@ -225,6 +225,7 @@ async function run() {
     "../lib/readerSettings": { useReaderSettings: () => ({ settings: {}, ready: true, error: null }), settingsToCss: () => ({}) },
     "../lib/readingProgress": {},
     "../lib/readingAiTypes": {},
+    ...bilingualModules(),
   });
 
   ok("injectPreviewGuard 是导出的（测试可以直接验它的注入结果）", typeof docModule.injectPreviewGuard === "function");

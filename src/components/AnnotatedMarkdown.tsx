@@ -1,5 +1,8 @@
 import { confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
 import { sanitizeMarkdownHtml } from "../lib/markdownSanitize";
+import { enhanceMarkdown, followFootnoteLink } from "../lib/markdownEnhance";
+import { bilingualSurfaceChanged, registerBilingualSurface } from "../lib/bilingual";
+import { bilingualDom } from "../lib/bilingualDom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   createAnnotation,
@@ -15,6 +18,8 @@ import type { ReadingAiLaunch, ReadingSource } from "../lib/readingAiTypes";
 import { useReadingPresets, type ReadingPreset } from "../lib/readingPresets";
 import { annotationStyleClass, type AnchorRect, type HighlightColor } from "../lib/selectionToolbar";
 import { HighlightColorPicker, SelectionToolbar } from "./SelectionToolbar";
+import { LookupPopover } from "./LookupPopover";
+import { lookupContext, type LookupRequest } from "../lib/vocabulary";
 
 export interface AnnotatedMarkdownProps {
   path: string;
@@ -32,6 +37,10 @@ export interface AnnotatedMarkdownProps {
   onDraftChange?: (dirty: boolean) => void;
   /** Parent navigation/close guard: true while a persistence operation is running. */
   onSavingChange?: (saving: boolean) => void;
+  /** 正文是深色底时为 true；Mermaid 图据此选配色。 */
+  darkContent?: boolean;
+  /** 2.0 D1：给出时把正文注册成双语对照的表面，译文画在段落下方。 */
+  bilingualPath?: string;
 }
 
 type DraftSelection = {
@@ -314,10 +323,14 @@ export function AnnotatedMarkdown({
   onCardsChanged,
   onDraftChange,
   onSavingChange,
+  darkContent = false,
+  bilingualPath,
 }: AnnotatedMarkdownProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [selection, setSelection] = useState<DraftSelection | null>(null);
+  /** 2.0 D4：划词翻译弹层。 */
+  const [lookup, setLookup] = useState<LookupRequest | null>(null);
   const { presets } = useReadingPresets();
   const pinnedPresets = useMemo(() => presets.filter((preset) => preset.pinned), [presets]);
   const [newMode, setNewMode] = useState<NewMode | null>(null);
@@ -459,6 +472,28 @@ export function AnnotatedMarkdown({
     const timer = window.setTimeout(() => target.classList.remove("omi-annotation-focus"), 1300);
     return () => window.clearTimeout(timer);
   }, [annotations, focusAnnotationId, focusExpectedHash, focusHashState, focusSource, loadFailed, loading, path, safeHtml, text]);
+
+  // 2.0 G2：公式与 Mermaid 画在宿主的 shadow root 里，正文文字不变。
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || text !== undefined) return;
+    void enhanceMarkdown(root, { dark: darkContent });
+  }, [annotations, darkContent, safeHtml, text]);
+
+  // 2.0 D1：译文画在宿主的 shadow root 里，正文文字与标注偏移不变。
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!bilingualPath || !root || text !== undefined) return;
+    return registerBilingualSurface(bilingualPath, {
+      collect: () => bilingualDom().collect(root),
+      apply: (entries, mode, target) => { bilingualDom().apply(root, entries, mode, { lang: target }); },
+      clear: () => bilingualDom().clear(root),
+    });
+  }, [bilingualPath, text]);
+
+  useEffect(() => {
+    if (bilingualPath && text === undefined) bilingualSurfaceChanged(bilingualPath);
+  }, [annotations, bilingualPath, safeHtml, text]);
 
   const onSelectionEnd = useCallback(() => {
     window.setTimeout(() => {
@@ -660,24 +695,29 @@ export function AnnotatedMarkdown({
     setExisting({ id, ...composerPosition(anchor), ...anchor });
   }, [annotations, draftDirty, existing, saving]);
 
-  const askReadingAi = (mode: "ask" | "check", preset?: ReadingPreset) => {
-    if (!onReadingAi || saving || draftDirty) return;
-    const anchor = activeAnnotation ?? selection;
-    if (!anchor) return;
+  /** 偏移所在位置的标题路径，例如「阅读目标 / 适用边界」。 */
+  const headingPathAt = (start: number): string => {
     const root = rootRef.current;
     const headings: { level: number; text: string }[] = [];
     if (root) {
       for (const heading of root.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6")) {
-        if (pointToOffset(root, heading, 0) > anchor.start) break;
+        if (pointToOffset(root, heading, 0) > start) break;
         const level = Number(heading.tagName.slice(1));
         while (headings.length && headings[headings.length - 1].level >= level) headings.pop();
         headings.push({ level, text: heading.textContent?.trim() ?? "" });
       }
     }
+    return headings.map(heading => heading.text).filter(Boolean).join(" / ");
+  };
+
+  const askReadingAi = (mode: "ask" | "check", preset?: ReadingPreset) => {
+    if (!onReadingAi || saving || draftDirty) return;
+    const anchor = activeAnnotation ?? selection;
+    if (!anchor) return;
     const source: ReadingSource = {
       path, quote: anchor.quote, start: anchor.start, end: anchor.end,
       prefix: anchor.prefix, suffix: anchor.suffix,
-      heading: headings.map(heading => heading.text).filter(Boolean).join(" / "),
+      heading: headingPathAt(anchor.start),
       ...(activeAnnotation ? { annotationId: activeAnnotation.id } : {}),
     };
     onReadingAi({
@@ -700,7 +740,13 @@ export function AnnotatedMarkdown({
         onMouseUp={onSelectionEnd}
         onKeyUp={onSelectionEnd}
         onTouchEnd={onSelectionEnd}
-        onClick={handleHighlightClick}
+        onClick={(event) => {
+          if (rootRef.current && followFootnoteLink(rootRef.current, event.target as Element | null)) {
+            event.preventDefault();
+            return;
+          }
+          handleHighlightClick(event);
+        }}
         aria-busy={loading}
       />
 
@@ -720,9 +766,20 @@ export function AnnotatedMarkdown({
           onCard={() => { setNewMode("card"); setNoteDraft(""); }}
           onPreset={onReadingAi ? (preset) => askReadingAi("ask", preset) : undefined}
           onAsk={onReadingAi ? () => askReadingAi("ask") : undefined}
+          onTranslate={() => {
+            const anchor = rangeAnchor(selection.range) ?? { left: selection.left, top: selection.top, right: selection.left, bottom: selection.top };
+            setLookup({
+              text: selection.quote,
+              context: lookupContext(selection.prefix, selection.quote, selection.suffix),
+              source: { path, quote: selection.quote, start: selection.start, end: selection.end, prefix: selection.prefix, suffix: selection.suffix, heading: headingPathAt(selection.start) },
+              anchor,
+            });
+            closePopovers();
+          }}
           onClose={requestClose}
         />
       )}
+      {lookup && <LookupPopover request={lookup} onClose={() => setLookup(null)} />}
 
       {selection && newMode && (
         <div

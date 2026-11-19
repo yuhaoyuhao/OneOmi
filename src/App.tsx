@@ -31,6 +31,8 @@ import { isDocChatLaunch } from "./lib/docChat";
 import { KnowledgeManager } from "./components/KnowledgeManager";
 import { Onboarding } from "./components/Onboarding";
 import { PageNavigation } from "./components/PageNavigation";
+import { SPLIT_KINDS, SplitPane, splitSyncAvailable, type SplitFile } from "./components/SplitPane";
+import { linkScrolling } from "./lib/splitScroll";
 import { CommandPalette } from "./components/CommandPalette";
 import { AgentSetupWizard } from "./components/AgentSetupWizard";
 import { ModelSettingsPanel } from "./components/ModelSettingsPanel";
@@ -43,7 +45,14 @@ import type { Annotation } from "./lib/annotations";
 import { Home, Icon, PathBreadcrumb, ResizeHandle, Settings, workspaceStyle } from "./components/Workspace";
 import type { Theme } from "./components/Workspace";
 import { ReaderSettingsPanel } from "./components/ReaderSettingsPanel";
-import { fontById, useReaderSettings } from "./lib/readerSettings";
+import { fontById, profileFor, useReaderPreferences, useReaderSettings } from "./lib/readerSettings";
+import { setBilingualPreferences } from "./lib/bilingual";
+import { MODE_LABELS } from "./lib/translationTypes";
+import { BilingualPanel } from "./components/BilingualPanel";
+import { immersiveLabel, useReadingPosition } from "./lib/readingPosition";
+
+/** 沉浸模式下，鼠标离窗口上下边缘不超过这个距离时显示位置浮条。 */
+const IMMERSIVE_EDGE_PX = 56;
 import { useAgentChannel } from "./lib/agentChannel";
 import type { UiControl } from "./lib/agentChannel";
 import { PdfViewer } from "./viewers/PdfViewer";
@@ -198,11 +207,22 @@ export default function App() {
   const [agentOnline, setAgentOnline] = useState(false);
   const [tagFor, setTagFor] = useState<string | null>(null);
   const [verFor, setVerFor] = useState<string | null>(null);
-  /** 阅读偏好由 App 持有：工具栏上的「Aa 字体与字号」入口与正文渲染共用同一份状态。 */
-  const reader = useReaderSettings();
+  /** 阅读偏好由 App 持有：工具栏上的「Aa」外观入口与正文渲染共用同一份状态。
+   *  排版按文档类型分别记忆（2.0 H3）。 */
+  const readerProfile = profileFor(probe?.kind, probe?.path);
+  const reader = useReaderSettings(readerProfile);
   const [readerPanelOpen, setReaderPanelOpen] = useState(false);
+  /** 2.0 D1、D2：双语对照面板。和外观面板互斥，同一处只浮一个。 */
+  const [bilingualPanelOpen, setBilingualPanelOpen] = useState(false);
+  /** 2.0 G1：分屏对照。右边是只读的副视图；换左边的文件时保留，方便来回对照。 */
+  const [split, setSplit] = useState<SplitFile | null>(null);
+  const [splitSync, setSplitSync] = useState(false);
+  const splitBodyRef = useRef<HTMLDivElement>(null);
+  const readerPreferences = useReaderPreferences();
+  useEffect(() => { setBilingualPreferences(readerPreferences.preferences.bilingual); }, [readerPreferences.preferences.bilingual]);
   const [fullscreen, setFullscreen] = useState(false);
   const [fullscreenHint, setFullscreenHint] = useState(false);
+  const immersivePosition = useReadingPosition(fullscreen ? probe?.path ?? null : null);
   const workspaceStoreRef = useRef<ReturnType<typeof createWorkspaceSessionStore>>();
   if (!workspaceStoreRef.current) workspaceStoreRef.current = createWorkspaceSessionStore(api, 500, error => setNotice(`保存工作现场失败：${error}`));
   const workspaceStore = workspaceStoreRef.current;
@@ -435,6 +455,7 @@ export default function App() {
   fullscreenRef.current = fullscreen;
   const toggleFullscreen = useCallback(() => {
     setReaderPanelOpen(false);
+    setBilingualPanelOpen(false);
     if (!fullscreenRef.current) setRightOpen(false);
     setFullscreen(value => !value);
   }, []);
@@ -475,17 +496,33 @@ export default function App() {
     return () => window.removeEventListener("keydown", key);
   }, [fullscreen]);
 
-  // 全屏后工具栏是隐藏的，鼠标一动就把「怎么退出」显示出来，静止 2.5 秒后收起。
+  // 2.0 H6 沉浸模式：界面全部收起。鼠标移到窗口上下边缘时显示位置浮条（页码、进度、退出），
+  // 离开边缘 0.6 秒后收起。刚进入时先显示 2.5 秒，告诉用户怎么退出。
   useEffect(() => {
     if (!fullscreen) { setFullscreenHint(false); return; }
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const move = () => {
-      setFullscreenHint(true);
+    let deadline = 0;
+    // 只会提前、不会推迟收起时间：鼠标在正文上一直动，浮条也会按时收起。
+    const hideLater = (delay: number) => {
+      const at = Date.now() + delay;
+      if (timer && deadline <= at) return;
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => setFullscreenHint(false), 2500);
+      deadline = at;
+      timer = setTimeout(() => { timer = null; setFullscreenHint(false); }, delay);
+    };
+    const move = (event: MouseEvent) => {
+      const nearEdge = event.clientY <= IMMERSIVE_EDGE_PX || event.clientY >= window.innerHeight - IMMERSIVE_EDGE_PX;
+      if (nearEdge) {
+        if (timer) clearTimeout(timer);
+        timer = null;
+        setFullscreenHint(true);
+      } else {
+        hideLater(600);
+      }
     };
     window.addEventListener("mousemove", move);
-    move();
+    setFullscreenHint(true);
+    hideLater(2500);
     return () => {
       window.removeEventListener("mousemove", move);
       if (timer) clearTimeout(timer);
@@ -494,14 +531,14 @@ export default function App() {
 
   /** 阅读设置面板：点外面或按 Esc 收起，和标题栏那个设置弹层是同一套手感。 */
   useEffect(() => {
-    if (!readerPanelOpen) return;
-    const key = (event: KeyboardEvent) => { if (event.key === "Escape") setReaderPanelOpen(false); };
+    if (!readerPanelOpen && !bilingualPanelOpen) return;
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape") { setReaderPanelOpen(false); setBilingualPanelOpen(false); } };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [readerPanelOpen]);
+  }, [bilingualPanelOpen, readerPanelOpen]);
 
   // 换文件就收起阅读设置：面板里的字号属于「当前这篇」，留着会误导。
-  useEffect(() => { setReaderPanelOpen(false); }, [probe?.path, dir?.path]);
+  useEffect(() => { setReaderPanelOpen(false); setBilingualPanelOpen(false); }, [probe?.path, dir?.path]);
 
   /** 应用一份新的侧栏状态：分组改名后，正在打开的分组网格标题要跟着变。 */
   const applySidebar = useCallback((next: SidebarState) => {
@@ -1028,6 +1065,37 @@ export default function App() {
     await openPaths(Array.isArray(picked) ? picked : [picked]);
   }, [openPaths]);
 
+  /** 2.0 G1：在右边打开一篇文档（或同一篇的另一处）。 */
+  const openSplit = useCallback(async (target: string) => {
+    try {
+      const file = await api.probeFile(target);
+      if (!SPLIT_KINDS.includes(file.kind)) {
+        setNotice(`「${file.name}」不能在分屏里打开。分屏支持 Markdown、HTML、纯文本、代码、PDF 与 EPUB。`);
+        return;
+      }
+      setSplit({ path: file.path, name: file.name, kind: file.kind, page: 1, pageCount: 0 });
+      if (!splitSyncAvailable(file.kind)) setSplitSync(false);
+    } catch (error) {
+      setNotice(`分屏打开失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  }, []);
+  const pickSplitFile = useCallback(async () => {
+    const picked = await openDialog({ multiple: false, title: "选择要在右边打开的文件" });
+    if (typeof picked === "string") await openSplit(picked);
+  }, [openSplit]);
+  const updateSplit = useCallback((target: string, patch: Partial<Pick<SplitFile, "page" | "pageCount">>) => {
+    setSplit((current) => (current && current.path === target ? { ...current, ...patch } : current));
+  }, []);
+
+  // 同步滚动：两边的滚动区域按增量联动。换文件、换页后重新找滚动区域。
+  useEffect(() => {
+    if (!split || !splitSync || !splitSyncAvailable(split.kind)) return;
+    const left = viewerStageRef.current;
+    const right = splitBodyRef.current;
+    if (!left || !right) return;
+    return linkScrolling(left, right);
+  }, [probe?.path, split, splitSync]);
+
   pickFileRef.current = () => void pickFile();
   closeDocRef.current = () => { void goHome(); };
   convertRef.current = () => { void saveAs(probe?.path ?? null); };
@@ -1203,7 +1271,18 @@ export default function App() {
   const openMindmap = supportsWholeKnowledgeCheck && !editor ? () => setMindmapPath(path) : undefined;
   /** 纯文本类文件才有字号/字体可言：PDF 是位图、图片与三维模型同理。
    *  入口和「编辑」用同一份判定，避免出现能编辑却调不了字号的分裂。 */
-  const supportsReaderSettings = Boolean(probe && (["markdown", "code", "data", "csv", "html", "epub"] as ViewerKind[]).includes(probe.kind));
+  const supportsReaderSettings = Boolean(probe && (["markdown", "code", "data", "csv", "html", "epub", "pdf"] as ViewerKind[]).includes(probe.kind));
+  // 纯文本按一整块显示，没有段落结构，不提供对照。
+  const supportsBilingual = Boolean(probe && !editor && (["markdown", "html", "epub", "pdf"] as ViewerKind[]).includes(probe.kind)
+    && !(probe.kind === "markdown" && (pathExtension === "txt" || pathExtension === "text")));
+  const bilingualMode = readerPreferences.preferences.bilingual.mode;
+  /** 沉浸模式浮条上的位置：Markdown 与 EPUB 由阅读器上报，PDF 与 Office 用页码。 */
+  const immersive = immersiveLabel({
+    page: kind === "markdown" || kind === "html" || kind === "data" ? undefined : page,
+    pageCount: kind === "markdown" || kind === "html" || kind === "data" ? undefined : pageCount,
+    position: immersivePosition,
+    pageUnit: kind === "epub" ? "章" : "页",
+  });
   const wholeDocumentSource = (): ReadingSource => ({
     path,
     quote: "",
@@ -1273,7 +1352,7 @@ export default function App() {
           onSavingChange={onAnnotationSavingChange} registerZoom={(fn) => zoomRegRef.current.set(path, fn)} />;
       case "epub":
         return <EpubViewer path={path} page={page} onPageCount={setPageCount} onPageChange={requestPage}
-          reader={reader} fontStack={fontById(reader.settings.mdFontFamily).stack} theme={theme}
+          reader={reader} fontStack={fontById(reader.settings.mdFontFamily).stack}
           focusAnnotationId={focusSource?.path === path && focusSource.annotationId ? focusSource.annotationId : focusAnnotationId}
           focusToken={focusSource}
           onAnnotationDraftChange={onAnnotationDraftChange} onAnnotationSavingChange={onAnnotationSavingChange} />;
@@ -1320,6 +1399,25 @@ export default function App() {
         return <div className="center-msg"><h2>文件夹</h2></div>;
       default:
         return <BinaryViewer path={path} />;
+    }
+  };
+
+  /** 2.0 G1：分屏右边的副视图。只读：不接标注草稿、阅读 AI、缩放这些只属于主视图的回调。 */
+  const renderSplitViewer = (file: SplitFile) => {
+    const setPageCount = (count: number) => updateSplit(file.path, { pageCount: count });
+    const setPage = (next: number) => updateSplit(file.path, { page: next });
+    const extension = file.path.split(".").pop()?.toLowerCase() ?? "";
+    switch (file.kind) {
+      case "pdf":
+        return <PdfViewer key={file.path} path={file.path} page={file.page} onPageCount={setPageCount} onPageChange={setPage} onVisiblePageChange={setPage} />;
+      case "epub":
+        return <EpubViewer key={file.path} path={file.path} page={file.page} onPageCount={setPageCount} onPageChange={setPage}
+          reader={reader} fontStack={fontById(reader.settings.mdFontFamily).stack} />;
+      case "code":
+        if (extension !== "txt" && extension !== "text") return <CodeViewer key={file.path} path={file.path} />;
+        return <DocViewer key={file.path} path={file.path} />;
+      default:
+        return <DocViewer key={file.path} path={file.path} />;
     }
   };
 
@@ -1451,8 +1549,14 @@ export default function App() {
                   <button type="button" className="tool-btn" title="打开目录或大纲" onClick={() => { window.dispatchEvent(new CustomEvent("oneomi:reader-command", { detail: "outline" })); }}>目录</button>
                 )}
                 {supportsReaderSettings && <button type="button" className={`tool-btn${readerPanelOpen ? " on" : ""}`}
-                  title="阅读设置：字号、字体、行距与栏宽" aria-label="阅读设置" aria-expanded={readerPanelOpen}
-                  onClick={() => setReaderPanelOpen(open => !open)}>Aa</button>}
+                  title="外观：阅读主题、字体、字号、行距与栏宽" aria-label="外观" aria-expanded={readerPanelOpen}
+                  onClick={() => { setBilingualPanelOpen(false); setReaderPanelOpen(open => !open); }}>Aa</button>}
+                {SPLIT_KINDS.includes(probe.kind) && <button type="button" className={`tool-btn${split ? " on" : ""}`} aria-pressed={Boolean(split)}
+                  title={split ? "关闭分屏" : "分屏对照：右边打开同一篇的另一处，可在右上角换成别的文档"}
+                  onClick={() => { if (split) setSplit(null); else void openSplit(probe.path); }}>分屏</button>}
+                {supportsBilingual && <button type="button" className={`tool-btn${bilingualPanelOpen || bilingualMode !== "original" ? " on" : ""}`}
+                  title={`双语对照：${MODE_LABELS[bilingualMode]}`} aria-label="双语对照" aria-expanded={bilingualPanelOpen}
+                  onClick={() => { setReaderPanelOpen(false); setBilingualPanelOpen(open => !open); }}>译</button>}
                 {probe.size <= 64 * 1024 * 1024 && (["markdown", "code", "data", "csv", "html"] satisfies ViewerKind[]).some(kind => kind === probe.kind) && <button className="tool-btn" onClick={() => void startEditing()}>编辑</button>}
                 {(["image", "svg", "docx", "pptx", "xlsx"] as ViewerKind[]).includes(probe.kind) && <span className="toolbar-zoom" role="group" aria-label="缩放"><button className="tool-btn" title="缩小" onClick={() => zoomByRef.current?.(0.8)}>−</button><button className="tool-btn" onClick={() => zoomFitRef.current?.()}>适应</button><button className="tool-btn" title="放大" onClick={() => zoomByRef.current?.(1.25)}>＋</button></span>}
                 <details className="toolbar-more">
@@ -1470,8 +1574,8 @@ export default function App() {
             )}
             <button className={`tool-btn${focusMode ? " on" : ""}`} onClick={toggleFocusMode} title={`专注阅读 (${shortcutLabel("⌘⇧F")})`}>{focusMode ? "退出专注" : "专注"}</button>
             <button className={`tool-btn${fullscreen ? " on" : ""}`} aria-pressed={fullscreen}
-              title={fullscreen ? "退出全屏（Esc）" : "全屏显示（Esc 退出）"}
-              onClick={toggleFullscreen}>全屏</button>
+              title={fullscreen ? "退出沉浸阅读（Esc）" : "沉浸阅读：只留正文，鼠标移到上下边缘显示进度（Esc 退出）"}
+              onClick={toggleFullscreen}>沉浸</button>
             <button className="tool-btn" onClick={() => setVerFor("sidebar.json")} title="版本历史">
               历史
             </button>
@@ -1480,12 +1584,34 @@ export default function App() {
           {/* 阅读设置面板挂在工具栏下方：入口在工具栏，位置也跟着入口走，
               不会再出现「按钮在正文里、面板却是另一块区域」的对不上。 */}
           {readerPanelOpen && supportsReaderSettings && (
-            <div className="reader-settings-popover" role="dialog" aria-label="阅读设置">
-              <ReaderSettingsPanel reader={reader} epub={probe?.kind === "epub"} />
+            <div className="reader-settings-popover" role="dialog" aria-label="外观">
+              <ReaderSettingsPanel reader={reader} profile={readerProfile} typography={probe?.kind !== "pdf"} theme />
+            </div>
+          )}
+          {bilingualPanelOpen && supportsBilingual && probe && (
+            <div className="reader-settings-popover" role="dialog" aria-label="双语对照">
+              <BilingualPanel path={probe.path} pdf={probe.kind === "pdf"} />
             </div>
           )}
 
-          <div className="viewer-stage" ref={viewerStageRef} key={editor ? "editor" : probe?.path ?? dir?.path ?? "home"}>{renderViewer()}</div>
+          <div className={`viewer-split${split && probe && !editor ? " is-split" : ""}`}>
+            <div className="viewer-stage" ref={viewerStageRef} key={editor ? "editor" : probe?.path ?? dir?.path ?? "home"}>{renderViewer()}</div>
+            {split && probe && !editor && (
+              <SplitPane
+                file={split}
+                options={tabs}
+                sync={splitSync}
+                bodyRef={splitBodyRef}
+                onChoose={(target) => { if (target !== split.path) void openSplit(target); }}
+                onPickOther={() => void pickSplitFile()}
+                onPage={async (next) => { updateSplit(split.path, { page: next }); return true; }}
+                onSync={setSplitSync}
+                onClose={() => setSplit(null)}
+              >
+                {renderSplitViewer(split)}
+              </SplitPane>
+            )}
+          </div>
         </main>
 
         <RightPane
@@ -1584,8 +1710,11 @@ export default function App() {
         />
 
         {fullscreen && (
-          <div className={`fullscreen-hint${fullscreenHint ? " show" : ""}`}>
-            <button className="tool-btn" onClick={() => setFullscreen(false)}>退出全屏<kbd>Esc</kbd></button>
+          <div className={`immersive-edge${fullscreenHint ? " show" : ""}`} role="status" aria-label="阅读位置">
+            {probe && <span className="immersive-title">{probe.name}</span>}
+            {immersive.text && <span className="immersive-position">{immersive.text}</span>}
+            {immersive.ratio !== null && <span className="immersive-track" aria-hidden="true"><span style={{ width: `${immersive.ratio * 100}%` }} /></span>}
+            <button className="tool-btn" onClick={() => setFullscreen(false)}>退出沉浸<kbd>Esc</kbd></button>
           </div>
         )}
 
