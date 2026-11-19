@@ -206,8 +206,10 @@ export function AgentSetupWizard({ onClose, onConnected }: Props) {
                   onClick={() => setAgent(name)}
                 >
                   <span className="agent-setup-radio" aria-hidden="true" />
-                  <strong>{AGENT_LABELS[name]}</strong>
-                  <AgentGuardBadge agent={name} compact />
+                  <span className="agent-setup-agent-name">
+                    <strong>{AGENT_LABELS[name]}</strong>
+                    <AgentGuardBadge agent={name} compact />
+                  </span>
                   <small>{AGENT_NOTES[name]}</small>
                 </button>
               ))}

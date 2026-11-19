@@ -99,10 +99,47 @@
         agent_status: () => ({ online: false, info: null }),
         agent_host_status: () => ({ running: false, agentName: null }),
         agent_tasks: () => ({ tasks: [] }),
+        // 对话框：模型设置、数据导出与恢复、版本历史、Agent 接入、更新。
+        model_settings_get: () => ({
+          settings: {
+            version: 1,
+            profiles: [
+              { id: "p1", label: "DeepSeek", kind: "openaiCompatible", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat", proxy: null, requiresKey: true },
+              { id: "p2", label: "本机 Ollama", kind: "openaiCompatible", baseUrl: "http://127.0.0.1:11434/v1", model: "qwen2.5:14b", proxy: null, requiresKey: false },
+            ],
+            assignments: { reading: "p1", knowledgeCheck: "codex" },
+          },
+          keys: { p1: true, p2: false },
+        }),
+        data_migration_status: () => ({ version: 3, appVersion: 3, applied: [], backup: null, error: null, newerThanApp: false }),
+        list_versions: () => ({ versions: [
+          { id: "v3", at: now - 36e5, size: 2140, reason: "auto" },
+          { id: "v2", at: now - 864e5, size: 1980, reason: "auto" },
+          { id: "v1", at: now - 864e5 * 6, size: 1420, reason: "manual" },
+        ] }),
+        versions_usage: () => ({ files: 42, bytes: 318000, filesTracked: 6 }),
+        agent_setup_status: ({ agentName }) => ({ agentName, nodeAvailable: true, nodeVersion: "v24.1.0", nodeSupported: true, cliAvailable: true, cliPath: "/usr/local/bin/oneomi", command: "oneomi watch --agent " + agentName, online: false, info: null, codexCliAvailable: true, agentCliAvailable: agentName !== "gemini" }),
+        // PDF：示例路径对应仓库里的 examples/PDF阅读与标注.pdf，由开发服务器提供。
+        open_file_reader: async ({ path }) => {
+          const url = REAL_FILES[path];
+          if (!url) throw new Error(`预览页没有这份文件：${path}`);
+          const buffer = await (await fetch(url)).arrayBuffer();
+          const id = "r" + (++callbackId);
+          readers.set(id, buffer);
+          return { id, size: buffer.byteLength, fingerprint: "fp-" + buffer.byteLength };
+        },
+        read_file_chunk: ({ id, offset, length }) => readers.get(id).slice(offset, offset + length),
+        hash_file_reader: async ({ id }) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", readers.get(id))), (v) => v.toString(16).padStart(2, "0")).join(""),
+        close_file_reader: ({ id }) => { readers.delete(id); },
+        update_check: () => ({ configured: true, current: "2.0.0", platform: "darwin-aarch64", update: { version: "2.0.1", notes: "修复若干问题。", pubDate: new Date(now).toISOString(), size: 48_000_000 } }),
       };
+      const REAL_FILES = { [PDF]: "/examples/" + encodeURIComponent("PDF阅读与标注.pdf") };
+      const readers = new Map();
       window.__mock = MOCK;
       window.__calls = [];
       let callbackId = 0;
+      // 应用用 isTauri() 判断要不要读侧栏、标签这些本机数据；不设它，左栏永远是空的。
+      window.isTauri = true;
       window.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
         transformCallback: () => ++callbackId,
