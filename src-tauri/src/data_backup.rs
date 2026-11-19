@@ -8,6 +8,8 @@
 //! 恢复：先完整校验（格式版本、文件名、大小、SHA-256、数据版本），全部通过才改数据目录。
 //! 改之前把当前数据按同一格式导出到 `backups/pre-restore-<时间>/`，所以恢复本身也可以撤销：
 //! 在同一个界面里选那个目录再恢复一次。只覆盖备份里有的文件；数据目录里备份没有的文件不动。
+//! 例外是恢复会**新建**的文件：恢复前的副本在清单的 `removes` 里记下它们，撤销时删除，
+//! 数据目录（包括数据版本）因此回到恢复前的样子。
 //!
 //! 不在范围内：`knowledge.sqlite3`（知识库索引，可以从原文件重建）、翻译与 OCR 缓存
 //! （`pdf-ocr-*`）、agent 任务目录与审阅副本。
@@ -46,9 +48,14 @@ pub struct Manifest {
     pub format: String,
     pub format_version: u32,
     pub app_version: String,
+    /// 导出时数据目录**实际**的数据版本（不是应用支持的版本）。
     pub data_version: u32,
     pub created_at: u64,
     pub files: Vec<ManifestFile>,
+    /// 只出现在恢复前自动保存的副本里：这些文件在恢复前不存在、是恢复新建的。
+    /// 用这份副本撤销恢复时删除它们，数据目录才回到恢复前的样子。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removes: Vec<String>,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -78,12 +85,16 @@ pub struct BackupInfo {
     pub current_data_version: u32,
     pub bytes: u64,
     pub files: Vec<BackupEntry>,
+    /// 撤销恢复时要删除的文件里，数据目录现在确实有的那些。
+    pub removes: Vec<String>,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RestoreResult {
     pub restored: usize,
+    /// 删除的文件数（撤销恢复时删除恢复新建的文件）。
+    pub removed: usize,
     /// 恢复前的数据另存在这里（绝对路径），选它再恢复一次即可撤销。
     pub backup: String,
     /// 备份的数据版本比当前旧：版本号已退回，重启后迁移。
@@ -150,7 +161,17 @@ fn candidates(data: &Path) -> Result<Vec<String>, String> {
 
 /// 把数据目录的当前数据写进一个**新建**的目录。任何一步失败都删掉这个目录：
 /// 半份导出没有 manifest，留着只会让人误以为备份成功。
-fn write_snapshot(data: &Path, target: &Path, now: u64) -> Result<Manifest, String> {
+///
+/// 清单记下数据目录实际的数据版本。比应用新的数据拒绝导出：标成当前版本会让旧版应用
+/// 把新格式的数据当成自己的格式恢复。`removes` 见 [`Manifest::removes`]。
+fn write_snapshot(data: &Path, target: &Path, now: u64, removes: Vec<String>) -> Result<Manifest, String> {
+    let data_version = crate::migrate::data_version_of(data).map_err(|e| format!("无法确认数据版本：{e}"))?;
+    let current = crate::migrate::CURRENT_DATA_VERSION;
+    if data_version > current {
+        return Err(format!(
+            "数据目录来自更新版本的 OneOmi（数据版本 {data_version}），当前版本只支持到 {current}；请用更新的 OneOmi 导出"
+        ));
+    }
     std::fs::create_dir(target).map_err(|e| format!("创建导出目录失败：{e}"))?;
     let result = (|| {
         let mut files = Vec::new();
@@ -178,9 +199,10 @@ fn write_snapshot(data: &Path, target: &Path, now: u64) -> Result<Manifest, Stri
             format: FORMAT.into(),
             format_version: FORMAT_VERSION,
             app_version: env!("CARGO_PKG_VERSION").into(),
-            data_version: crate::migrate::CURRENT_DATA_VERSION,
+            data_version,
             created_at: now,
             files,
+            removes,
         };
         let raw = serde_json::to_vec_pretty(&manifest).map_err(|_| "序列化 manifest 失败".to_string())?;
         crate::store::atomic_write(&target.join(MANIFEST_FILE), &raw)?;
@@ -227,7 +249,7 @@ fn export_to(data: &Path, parent: &Path, stamp: Option<&str>, now: u64) -> Resul
         return Err("不能导出到 OneOmi 的数据目录里，请选择其他目录".into());
     }
     let target = unused_dir(parent, &export_name(stamp, now))?;
-    let manifest = write_snapshot(data, &target, now)?;
+    let manifest = write_snapshot(data, &target, now, Vec::new())?;
     Ok(ExportResult {
         dir: target.display().to_string(),
         files: manifest.files.len(),
@@ -297,7 +319,23 @@ fn read_backup(source: &Path) -> Result<(Manifest, Vec<(String, Vec<u8>)>), Stri
         }
         out.push((file.name.clone(), bytes));
     }
+    if manifest.removes.len() > MAX_FILES {
+        return Err("备份清单里要删除的文件太多".into());
+    }
+    for name in &manifest.removes {
+        if !is_exportable(name) {
+            return Err(format!("备份清单里有不允许删除的文件名：{name}"));
+        }
+        if !seen.insert(name.as_str()) {
+            return Err(format!("备份清单里有重复的文件：{name}"));
+        }
+    }
     Ok((manifest, out))
+}
+
+/// 撤销恢复时要删除的文件里，数据目录现在确实有的那些。
+fn present_removes(data: &Path, manifest: &Manifest) -> Vec<String> {
+    manifest.removes.iter().filter(|name| std::fs::symlink_metadata(data.join(name)).is_ok()).cloned().collect()
 }
 
 fn inspect(data: &Path, source: &Path) -> Result<BackupInfo, String> {
@@ -319,27 +357,35 @@ fn inspect(data: &Path, source: &Path) -> Result<BackupInfo, String> {
         current_data_version: crate::migrate::CURRENT_DATA_VERSION,
         bytes: manifest.files.iter().map(|file| file.bytes).sum(),
         files,
+        removes: present_removes(data, &manifest),
     })
 }
 
 fn restore(data: &Path, source: &Path, now: u64) -> Result<RestoreResult, String> {
     let (manifest, files) = read_backup(source)?;
-    if files.is_empty() {
+    // 撤销「恢复到空数据目录」的那份副本没有文件、只有要删除的文件，照样可以恢复。
+    if files.is_empty() && manifest.removes.is_empty() {
         return Err("备份里没有数据文件，未做任何修改".into());
     }
     let backups = data.join(BACKUPS_DIR);
     std::fs::create_dir_all(&backups).map_err(|e| format!("创建备份目录失败：{e}"))?;
     let pre = unused_dir(&backups, &format!("{PRE_RESTORE_PREFIX}{now}"))?;
-    write_snapshot(data, &pre, now).map_err(|e| format!("恢复前保存当前数据失败，未做任何修改：{e}"))?;
+    // 恢复会新建的文件记进副本的 removes：用副本撤销时删掉它们。
+    let created: Vec<String> = files
+        .iter()
+        .map(|(name, _)| name.clone())
+        .filter(|name| std::fs::symlink_metadata(data.join(name)).is_err())
+        .collect();
+    let before_version = crate::migrate::data_version_of(data).map_err(|e| format!("无法确认数据版本，未做任何修改：{e}"))?;
+    write_snapshot(data, &pre, now, created).map_err(|e| format!("恢复前保存当前数据失败，未做任何修改：{e}"))?;
     let pre_text = pre.display().to_string();
-    // 版本号先退回：后面写文件失败时，下次启动照样迁移，不会把旧格式当新格式读。
-    let rewound_to = if manifest.data_version < crate::migrate::CURRENT_DATA_VERSION {
+    // 版本号先改成备份的版本：后面写文件失败时，下次启动按备份的版本迁移，
+    // 不会把旧格式当新格式读。撤销一次旧版本恢复时，版本号也随之改回。
+    if manifest.data_version != before_version {
         crate::migrate::rewind_version(data, manifest.data_version)
-            .map_err(|e| format!("退回数据版本失败，未恢复任何文件：{e}；当前数据另存在 {pre_text}"))?;
-        Some(manifest.data_version)
-    } else {
-        None
-    };
+            .map_err(|e| format!("修改数据版本失败，未恢复任何文件：{e}；当前数据另存在 {pre_text}"))?;
+    }
+    let rewound_to = (manifest.data_version < crate::migrate::CURRENT_DATA_VERSION).then_some(manifest.data_version);
     for (index, (name, bytes)) in files.iter().enumerate() {
         let path = data.join(name);
         let written = crate::store::lock_app_data(&path).and_then(|_lock| crate::store::atomic_write(&path, bytes));
@@ -349,8 +395,26 @@ fn restore(data: &Path, source: &Path, now: u64) -> Result<RestoreResult, String
             ));
         }
     }
+    let mut removed = 0;
+    for name in &manifest.removes {
+        let path = data.join(name);
+        let deleted = crate::store::lock_app_data(&path).and_then(|_lock| match std::fs::remove_file(&path) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.to_string()),
+        });
+        match deleted {
+            Ok(true) => removed += 1,
+            Ok(false) => {}
+            Err(e) => {
+                return Err(format!(
+                    "删除 {name} 失败：{e}。文件已全部恢复；恢复前的数据在 {pre_text}，选它再恢复一次即可回到恢复前"
+                ))
+            }
+        }
+    }
     prune_pre_restore(&backups, KEEP_PRE_RESTORE);
-    Ok(RestoreResult { restored: files.len(), backup: pre_text, rewound_to })
+    Ok(RestoreResult { restored: files.len(), removed, backup: pre_text, rewound_to })
 }
 
 /// 恢复前的副本按名字里的时间排序，只留最近 `keep` 份。
@@ -550,6 +614,147 @@ mod tests {
 
         std::fs::remove_file(&manifest_path).unwrap();
         expect_rejected("没有 manifest.json");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 用户数据文件的「名字 → SHA-256」：比较撤销前后的数据目录。
+    fn state(data: &Path) -> std::collections::BTreeMap<String, String> {
+        candidates(data)
+            .unwrap()
+            .into_iter()
+            .map(|name| {
+                let hash = sha256_hex(&std::fs::read(data.join(&name)).unwrap());
+                (name, hash)
+            })
+            .collect()
+    }
+
+    fn version_of(data: &Path) -> u64 {
+        let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(data.join("data-version.json")).unwrap()).unwrap();
+        raw["version"].as_u64().unwrap()
+    }
+
+    /// QA-02：撤销恢复后，文件集合与内容和恢复前完全一致，包括恢复新建的文件。
+    #[test]
+    fn undoing_a_restore_removes_files_the_restore_created() {
+        let root = temp("undo");
+        let (source, data, out) = (root.join("source"), root.join("data"), root.join("out"));
+        for dir in [&source, &data, &out] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(source.join("annotations.json"), r#"{"items":["来自备份"]}"#).unwrap();
+        std::fs::write(source.join("cards.json"), r#"["备份的卡片"]"#).unwrap();
+        let exported = PathBuf::from(export_to(&source, &out, None, 10).unwrap().dir);
+
+        // 非空目录：只有 cards.json。
+        std::fs::write(data.join("data-version.json"), r#"{"version":2,"history":[]}"#).unwrap();
+        std::fs::write(data.join("cards.json"), r#"["我的卡片"]"#).unwrap();
+        let before = state(&data);
+        let result = restore(&data, &exported, 20).unwrap();
+        assert_eq!((result.restored, result.removed), (2, 0));
+        assert!(data.join("annotations.json").exists());
+        let pre = PathBuf::from(&result.backup);
+        let info = inspect(&data, &pre).unwrap();
+        assert_eq!(info.removes, ["annotations.json"], "撤销前的检查列出要删除的文件");
+        let undo = restore(&data, &pre, 30).unwrap();
+        assert_eq!((undo.restored, undo.removed), (1, 1));
+        assert_eq!(state(&data), before, "撤销后与恢复前一致");
+        // 撤销本身也能撤销：回到恢复后的状态。
+        restore(&data, &PathBuf::from(&undo.backup), 40).unwrap();
+        assert_eq!(state(&data), state(&source));
+
+        // 空目录：恢复前什么数据都没有。
+        let empty = root.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::write(empty.join("data-version.json"), r#"{"version":2,"history":[]}"#).unwrap();
+        let result = restore(&empty, &exported, 50).unwrap();
+        assert_eq!(state(&empty), state(&source));
+        let undo = restore(&empty, &PathBuf::from(&result.backup), 60).unwrap();
+        assert_eq!((undo.restored, undo.removed), (0, 2));
+        assert!(state(&empty).is_empty(), "撤销后回到空目录");
+
+        // 普通备份覆盖已有文件的恢复照常进行，不删除任何文件。
+        let result = restore(&data, &exported, 70).unwrap();
+        assert_eq!(result.removed, 0);
+        assert_eq!(state(&data), state(&source));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// removes 里的文件名同样校验，不能借它删除数据目录以外或不归备份管的文件。
+    #[test]
+    fn removes_list_is_validated() {
+        let root = temp("removes-guard");
+        let (data, out) = (root.join("data"), root.join("out"));
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        seed(&data);
+        let exported = PathBuf::from(export_to(&data, &out, None, 10).unwrap().dir);
+        let manifest_path = exported.join(MANIFEST_FILE);
+        let original: Manifest = serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+        for (bad, needle) in [
+            ("../x.json", "不允许删除"),
+            ("knowledge.sqlite3", "不允许删除"),
+            ("data-version.json", "不允许删除"),
+            ("cards.json", "重复"),
+        ] {
+            let mut manifest = original.clone();
+            manifest.removes = vec![bad.into()];
+            std::fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+            let error = restore(&data, &exported, 20).unwrap_err();
+            assert!(error.contains(needle), "{bad}: {error}");
+        }
+        assert!(data.join("knowledge.sqlite3").exists() && data.join("data-version.json").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// QA-06：清单记下数据目录实际的数据版本；比应用新、或读不出来时拒绝导出。
+    #[test]
+    fn export_records_the_actual_data_version() {
+        let root = temp("export-version");
+        let (data, out) = (root.join("data"), root.join("out"));
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        seed(&data);
+        let manifest_of = |dir: &str| -> Manifest {
+            serde_json::from_slice(&std::fs::read(PathBuf::from(dir).join(MANIFEST_FILE)).unwrap()).unwrap()
+        };
+        let current = crate::migrate::CURRENT_DATA_VERSION;
+        assert_eq!(manifest_of(&export_to(&data, &out, None, 1).unwrap().dir).data_version, current);
+
+        std::fs::write(data.join("data-version.json"), r#"{"version":1,"history":[]}"#).unwrap();
+        let old = export_to(&data, &out, None, 2).unwrap();
+        assert_eq!(manifest_of(&old.dir).data_version, 1, "旧版本的数据标成旧版本");
+
+        std::fs::remove_file(data.join("data-version.json")).unwrap();
+        assert_eq!(manifest_of(&export_to(&data, &out, None, 3).unwrap().dir).data_version, 1, "没有版本文件的数据按 1.x 处理");
+
+        let exports_before = names(&out);
+        std::fs::write(data.join("data-version.json"), r#"{"version":99,"history":[]}"#).unwrap();
+        let error = export_to(&data, &out, None, 4).unwrap_err();
+        assert!(error.contains("更新版本") && error.contains("99"), "{error}");
+        std::fs::write(data.join("data-version.json"), "不是 JSON").unwrap();
+        assert!(export_to(&data, &out, None, 5).unwrap_err().contains("无法确认数据版本"));
+        assert_eq!(names(&out), exports_before, "拒绝时不留下半份导出");
+        // 新版数据也不能借恢复前的副本混进来。
+        assert!(restore(&data, &PathBuf::from(&old.dir), 6).unwrap_err().contains("无法确认数据版本"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 撤销一次旧版本恢复时，数据版本也改回恢复前的版本。
+    #[test]
+    fn undoing_an_older_version_restore_restores_the_version_too() {
+        let root = temp("undo-version");
+        let (data, out) = (root.join("data"), root.join("out"));
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        seed(&data);
+        std::fs::write(data.join("data-version.json"), r#"{"version":1,"history":[]}"#).unwrap();
+        let old = PathBuf::from(export_to(&data, &out, None, 1).unwrap().dir);
+        std::fs::write(data.join("data-version.json"), r#"{"version":2,"history":[]}"#).unwrap();
+        let result = restore(&data, &old, 2).unwrap();
+        assert_eq!((result.rewound_to, version_of(&data)), (Some(1), 1));
+        let undo = restore(&data, &PathBuf::from(&result.backup), 3).unwrap();
+        assert_eq!((undo.rewound_to, version_of(&data)), (None, 2));
         let _ = std::fs::remove_dir_all(&root);
     }
 

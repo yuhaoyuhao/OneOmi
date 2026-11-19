@@ -579,6 +579,7 @@ mod tests {
             indexed_documents: 1,
             semantic: false,
             estimated_tokens: 40,
+            evidence_tokens: vec![20, 20],
         }
     }
 

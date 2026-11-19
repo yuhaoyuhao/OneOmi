@@ -41,7 +41,7 @@ export const COMMANDS = {
       type: "object",
       properties: {
         file: { type: "string", description: "文件绝对路径" },
-        page: { type: "integer", minimum: 1, description: "只看第几页（仅 kind=paged 有效）" },
+        page: { type: "integer", minimum: 1, description: "只看第几页（PDF 与其他有页数的文档有效；超出总页数时报错）" },
         png: { type: "boolean", description: "出真实渲染图。贵——先看文字不够用了再开" },
         out: { type: "string", description: "PNG 落到哪个目录，不给则落临时目录" },
       },

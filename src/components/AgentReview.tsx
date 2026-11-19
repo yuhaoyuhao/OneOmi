@@ -74,6 +74,8 @@ export function buildDecision(
     ...base,
     action: "accept",
     ...(change.originalStamp ? { expected: change.originalStamp } : {}),
+    // 写回时后端核对副本仍是这一版；副本在审阅期间又变了就拒绝，要求刷新。
+    ...(change.stagedStamp ? { expectedStaged: change.stagedStamp } : {}),
     ...(options.force ? { force: true } : {}),
   };
   if (choice.mode === "accept") return accept;

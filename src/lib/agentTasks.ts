@@ -100,6 +100,8 @@ export interface TaskDecision {
   action: "accept" | "reject";
   content?: string;
   expected?: FileStamp;
+  /** 审阅时看到的副本状态；副本已删除时不传。 */
+  expectedStaged?: FileStamp;
   force?: boolean;
 }
 

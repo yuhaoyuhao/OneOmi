@@ -188,9 +188,10 @@ fn split_url(url: &str) -> Option<(&str, &str)> {
     Some((scheme, host))
 }
 
+/// 只认 `localhost` 与真正的回环 IP；`127.docs.example` 这类域名不算本机。
 fn is_loopback_host(host: &str) -> bool {
-    let host = host.to_ascii_lowercase();
-    host == "localhost" || host == "::1" || host.starts_with("127.")
+    host.eq_ignore_ascii_case("localhost")
+        || host.parse::<std::net::IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(false)
 }
 
 pub fn validate_base_url(url: &str) -> Result<(), String> {
@@ -421,6 +422,7 @@ impl HttpSession {
             schema_text: self.schema_text.clone(),
             prompt: prompt.to_owned(),
             timeout,
+            state: Arc::clone(state),
         };
         std::thread::Builder::new()
             .name("oneomi-model-http".into())
@@ -467,6 +469,8 @@ struct PreparedRequest {
     schema_text: String,
     prompt: String,
     timeout: Duration,
+    /// 网络线程也要看取消标记：取消之后不得再发降级重试，否则资料会再发一次。
+    state: Arc<RequestState>,
 }
 
 /// 结构化输出不被接受时，退回「只在提示里给 schema」再试一次。
@@ -479,6 +483,7 @@ enum OutputMode {
 impl PreparedRequest {
     fn execute(&self) -> Result<CodexExecution, String> {
         match self.attempt(OutputMode::Structured) {
+            Err(HttpFailure::Rejected(_)) if self.state.is_cancelled() => Err("请求已取消".into()),
             Err(HttpFailure::Rejected(_)) => self.attempt(OutputMode::PromptOnly).map_err(HttpFailure::into_message),
             other => other.map_err(HttpFailure::into_message),
         }
@@ -1060,6 +1065,97 @@ mod tests {
         server.join().unwrap();
     }
 
+    /// 第一个请求先挂起，等测试放行后回 `first_status`；之后再等 800ms，数还来了几个请求。
+    /// 返回 (地址, 「已收到第一个请求」信号, 放行开关, 句柄 → (后续请求数, 后续请求体))。
+    fn serve_held_then_count(
+        first_status: u16,
+    ) -> (String, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>, std::thread::JoinHandle<(usize, Vec<String>)>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        fn read_request(stream: &std::net::TcpStream) -> String {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0usize;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line.to_ascii_lowercase().starts_with("content-length:") {
+                    length = line[15..].trim().parse().unwrap();
+                }
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0u8; length];
+            reader.read_exact(&mut body).unwrap();
+            String::from_utf8(body).unwrap()
+        }
+        fn reply(mut stream: std::net::TcpStream, status: u16, body: &str) {
+            let _ = stream.write_all(
+                format!("HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes(),
+            );
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let (got_first, got_first_rx) = std::sync::mpsc::channel();
+        let (release_tx, release) = std::sync::mpsc::channel::<()>();
+        let handle = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            read_request(&stream);
+            got_first.send(()).unwrap();
+            release.recv().unwrap();
+            reply(stream, first_status, r#"{"error":{"message":"response_format not supported"}}"#);
+            listener.set_nonblocking(true).unwrap();
+            let deadline = Instant::now() + Duration::from_millis(800);
+            let mut later = Vec::new();
+            while Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        stream.set_nonblocking(false).unwrap();
+                        later.push(read_request(&stream));
+                        reply(stream, 200, r#"{"choices":[{"message":{"content":"{\"answer\":\"好\"}"},"finish_reason":"stop"}]}"#);
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(20)),
+                }
+            }
+            (later.len(), later)
+        });
+        (address, got_first_rx, release_tx, handle)
+    }
+
+    /// QA-04：取消之后，第一个请求回 400/422 也不得再发降级重试。
+    #[test]
+    fn cancelled_request_never_sends_the_fallback_retry() {
+        for status in [400u16, 422] {
+            let (base, got_first, release, server) = serve_held_then_count(status);
+            let session = HttpSession::new(profile(ProfileKind::OpenaiCompatible, &format!("{base}/v1")), None, SCHEMA).unwrap();
+            let state = Arc::new(RequestState::new());
+            let running = {
+                let state = Arc::clone(&state);
+                std::thread::spawn(move || session.run("SYNTHETIC SOURCE", &state, Duration::from_secs(10)))
+            };
+            got_first.recv_timeout(Duration::from_secs(5)).unwrap();
+            state.cancel();
+            assert!(running.join().unwrap().unwrap_err().contains("取消"));
+            release.send(()).unwrap();
+            let (later, _) = server.join().unwrap();
+            assert_eq!(later, 0, "HTTP {status}：取消后又发了 {later} 个请求");
+        }
+    }
+
+    /// 没有取消时，400 仍按兼容性降级：去掉结构化输出再试一次。
+    #[test]
+    fn rejected_structured_output_retries_in_prompt_mode() {
+        let (base, got_first, release, server) = serve_held_then_count(400);
+        let session = HttpSession::new(profile(ProfileKind::OpenaiCompatible, &format!("{base}/v1")), None, SCHEMA).unwrap();
+        let running = std::thread::spawn(move || session.run("SYNTHETIC SOURCE", &Arc::new(RequestState::new()), Duration::from_secs(10)));
+        got_first.recv_timeout(Duration::from_secs(5)).unwrap();
+        release.send(()).unwrap();
+        assert_eq!(running.join().unwrap().unwrap().answer, r#"{"answer":"好"}"#);
+        let (later, bodies) = server.join().unwrap();
+        assert_eq!(later, 1);
+        let retry: Value = serde_json::from_str(&bodies[0]).unwrap();
+        assert!(retry.get("response_format").is_none());
+    }
+
     #[test]
     fn cancelled_request_returns_immediately() {
         let state = Arc::new(RequestState::new());
@@ -1074,7 +1170,14 @@ mod tests {
         assert!(validate_base_url("http://127.0.0.1:11434/v1").is_ok());
         assert!(validate_base_url("http://localhost:1234/v1").is_ok());
         assert!(validate_base_url("http://[::1]:8080").is_ok());
+        assert!(validate_base_url("http://127.255.0.9/v1").is_ok());
+        assert!(validate_base_url("http://LOCALHOST:1234").is_ok());
         assert!(validate_base_url("http://api.example.com/v1").unwrap_err().contains("https"));
+        // 以 127. 开头的域名、看着像回环的非法地址都不是本机。
+        for remote in ["http://127.docs.example/v1", "http://127.0.0.1.example/v1", "http://127.1/v1", "http://[::2]:80", "http://0.0.0.0:80", "http://localhost.example/v1"] {
+            assert!(validate_base_url(remote).is_err(), "{remote}");
+        }
+        assert!(validate_base_url("https://127.docs.example/v1").is_ok());
         assert!(validate_base_url("https://user:pass@example.com").is_err());
         assert!(validate_base_url("https://example.com/v1?key=1").is_err());
         assert!(validate_base_url("ftp://example.com").is_err());

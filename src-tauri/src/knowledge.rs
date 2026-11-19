@@ -1411,6 +1411,9 @@ mod tests {
         assert!(!packet.semantic);
         assert!(packet.gaps.iter().any(|gap| matches!(gap, RetrievalGap::NoIndex { library_id, .. } if library_id == "semantic")));
         assert!(packet.estimated_tokens > 0);
+        // 逐条估算与证据一一对应，合计等于全部候选的估算：界面据此按勾选范围求和（QA-08）。
+        assert_eq!(packet.evidence_tokens.len(), packet.evidence.len());
+        assert_eq!(packet.evidence_tokens.iter().sum::<usize>(), packet.estimated_tokens);
 
         let unrelated = QuestionRetrievalRequest {
             question: "量子纠缠".into(),

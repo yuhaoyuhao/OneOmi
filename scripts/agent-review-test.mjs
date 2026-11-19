@@ -83,6 +83,13 @@ console.log("\nAgent 任务与改动审阅\n");
   ok("逐块接受但内容没读出来时不提交", review.buildDecision(change, { mode: "hunks", accepted: [1] }, { force: false, texts: null, hunks: [] }) === null);
   const added = { root: 1, rel: "n.md", kind: "added", conflict: false, originalStamp: null };
   ok("新建文件没有原文件状态，不带 expected", JSON.stringify(review.buildDecision(added, { mode: "accept" }, { force: false })) === JSON.stringify({ root: 1, rel: "n.md", action: "accept" }));
+  // QA-01：接受时带上审阅时的副本状态，后端据此拒绝审阅后又变过的副本。
+  const seen = { size: 7, mtimeMs: 9 };
+  const withCopy = { ...change, stagedStamp: seen };
+  ok("整份接受带上副本状态", JSON.stringify(review.buildDecision(withCopy, { mode: "accept" }, { force: false }).expectedStaged) === JSON.stringify(seen));
+  ok("逐块接受同样带上副本状态", JSON.stringify(review.buildDecision(withCopy, { mode: "hunks", accepted: [1] }, { force: false, texts, hunks }).expectedStaged) === JSON.stringify(seen));
+  ok("拒绝不带副本状态", review.buildDecision(withCopy, { mode: "reject" }, { force: false }).expectedStaged === undefined);
+  ok("副本已删除时不带副本状态", review.buildDecision({ ...withCopy, kind: "deleted", stagedStamp: null }, { mode: "accept" }, { force: false }).expectedStaged === undefined);
 }
 
 // 两边内容：新建文件原文按空，删除的文件副本按空；二进制和超长的不逐行比较。

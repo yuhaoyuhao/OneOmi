@@ -49,11 +49,20 @@ const info = {
     { name: "cards.json", bytes: 1024, exists: false },
     { name: "chat-user-s1.jsonl", bytes: 1024, exists: true },
   ],
+  removes: [],
+};
+// 恢复前自动保存的副本：撤销时要删掉上次恢复新建的文件（QA-02）。
+const undoInfo = {
+  ...info,
+  dir: "/home/.oneomi/backups/pre-restore-1",
+  dataVersion: 2,
+  files: [{ name: "cards.json", bytes: 10, exists: true }],
+  removes: ["annotations.json", "reviews.json"],
 };
 const panelApi = {
   dataExport: async (dir, stamp) => { calls.export.push({ dir, stamp }); return { dir: `${dir}/OneOmi-备份-${stamp}`, files: 5, bytes: 4096 }; },
-  dataBackupInspect: async (dir) => { calls.inspect.push(dir); if (dir === "/not-a-backup") throw "这个目录里没有 manifest.json：它不是 OneOmi 导出的备份，或者导出没有完成"; return info; },
-  dataRestore: async (dir) => { calls.restore.push(dir); if (restoreError) throw new Error(restoreError); return { restored: 3, backup: "/home/.oneomi/backups/pre-restore-1", rewoundTo: 1 }; },
+  dataBackupInspect: async (dir) => { calls.inspect.push(dir); if (dir === "/not-a-backup") throw "这个目录里没有 manifest.json：它不是 OneOmi 导出的备份，或者导出没有完成"; return dir === undoInfo.dir ? undoInfo : info; },
+  dataRestore: async (dir) => { calls.restore.push(dir); if (restoreError) throw new Error(restoreError); return { restored: 3, removed: 2, backup: "/home/.oneomi/backups/pre-restore-1", rewoundTo: 1 }; },
 };
 const { DataBackupPanel } = loadTs("src/components/DataBackupPanel.tsx", {
   "@tauri-apps/plugin-dialog": { open: async () => picks.shift() ?? null },
@@ -100,6 +109,12 @@ ok("选择备份不会直接恢复", calls.restore.length === 0);
 await click("取消");
 ok("取消后收起确认区", !container.querySelector('[data-testid="data-backup-review"]') && calls.restore.length === 0);
 
+picks = [undoInfo.dir];
+await click("选择备份目录…");
+const undoReview = container.querySelector('[data-testid="data-backup-review"]')?.textContent ?? "";
+ok("撤销副本写明要删除上次恢复新建的文件", /恢复会覆盖 1 个现有文件，并删除上次恢复新建的 2 个文件（annotations\.json、reviews\.json）；备份里没有的其他文件保持不变/.test(undoReview), undoReview);
+await click("取消");
+
 picks = [info.dir];
 await click("选择备份目录…");
 restoreError = "恢复 cards.json 失败：磁盘已满";
@@ -110,7 +125,7 @@ restoreError = null;
 await click("恢复这份备份");
 ok("确认后按所选目录恢复", calls.restore.at(-1) === info.dir && calls.restore.length === 2);
 const done = container.querySelector('[role="status"]:last-of-type');
-ok("恢复后写明撤销方法与迁移提示", /已恢复 3 个文件/.test(container.textContent) && container.textContent.includes("/home/.oneomi/backups/pre-restore-1") && /重新打开 OneOmi，完成数据迁移/.test(container.textContent), done?.textContent);
+ok("恢复后写明撤销方法与迁移提示", /已恢复 3 个文件，删除上次恢复新建的 2 个文件/.test(container.textContent) && container.textContent.includes("/home/.oneomi/backups/pre-restore-1") && /重新打开 OneOmi，完成数据迁移/.test(container.textContent), done?.textContent);
 ok("恢复后不再显示选择备份按钮", !button("选择备份目录…"));
 ok("恢复后关闭按钮改为重新载入", button("×")?.getAttribute("aria-label") === "关闭并重新载入");
 await click("×");

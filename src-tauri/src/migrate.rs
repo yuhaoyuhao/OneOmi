@@ -204,6 +204,16 @@ pub(crate) fn is_user_data_name(name: &str) -> bool {
         && !is_lock_or_marker(name)
 }
 
+/// 数据目录实际的数据版本，规则与启动迁移相同：没有版本文件时，有数据算 1，空目录算当前版本。
+/// 版本文件读不出来时返回错误，调用方不得猜一个版本。
+pub(crate) fn data_version_of(dir: &Path) -> Result<u32, String> {
+    match read_version(&dir.join(DATA_VERSION_FILE))? {
+        Some(file) => Ok(file.version),
+        None if has_user_data(dir) => Ok(1),
+        None => Ok(CURRENT_DATA_VERSION),
+    }
+}
+
 /// 恢复了旧数据版本的导出之后调用：版本号退回到备份的版本，
 /// 下次启动按正常流程先备份、再迁移。迁移必须可以重复执行，所以退回是安全的。
 pub(crate) fn rewind_version(dir: &Path, version: u32) -> Result<(), String> {

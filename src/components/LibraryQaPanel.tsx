@@ -4,7 +4,7 @@ import type { Evidence, Library } from "../lib/knowledgeTypes";
 import type { ReadingAiStatus, ReadingSource, ReadingSourceOpenOptions } from "../lib/readingAiTypes";
 import { describeAnswerSource, describeDestination, type ModelSettingsView } from "../lib/modelSettings";
 import { sourceFromEvidence } from "../lib/evidenceSource";
-import { citationNumber, citedSentenceCount, evidenceLabel, type LibraryAnswer, type LibraryQaPacket } from "../lib/libraryQa";
+import { citationNumber, citedSentenceCount, evidenceLabel, evidenceTokensNote, type LibraryAnswer, type LibraryQaPacket } from "../lib/libraryQa";
 import "./knowledge.css";
 import "./library-qa.css";
 
@@ -213,7 +213,7 @@ export function LibraryQaPanel({ onClose, onOpenSource, onOpenModelSettings, onO
               <div>
                 <h3>{offline ? "本机检索到的证据" : "拟发送的证据"}</h3>
                 <p>{packet.evidence.length} 条候选 · 已勾选 {selectedEvidence.length} 条 · 索引文档 {packet.indexedDocuments} 篇 · {packet.semantic ? "关键词 + 语义检索" : "仅关键词检索"}</p>
-                {!offline && <small>证据输入估算约 {packet.estimatedTokens.toLocaleString()} tokens。取消勾选的片段不会发送。</small>}
+                {!offline && <small>{evidenceTokensNote(packet, selected)}</small>}
               </div>
             </div>
             {packet.gaps.length > 0 && <div className="omi-knowledge-coverage-note">{packet.gaps.map((gap, index) => <span key={`${gap.kind}-${index}`}>{gap.detail}</span>)}</div>}

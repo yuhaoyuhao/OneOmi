@@ -186,12 +186,27 @@ async function main() {
       }
       await new Promise((r) => setTimeout(r, 250));
     }
+    // 要跳页时先等文档加载完：PDF 的总页数在加载完之后才有。
+    if (opts.page) {
+      const loadDeadline = Date.now() + 8_000;
+      while (snap.context?.loading && Date.now() < loadDeadline) {
+        await new Promise((r) => setTimeout(r, 200));
+        snap = await submitControlRequest({ op: "snapshot", path: file });
+      }
+    }
     const kind = snap.context?.kind ?? "unknown";
+    // 能不能跳页看 App 报的总页数，不看类型名：PDF 的 kind 是 "pdf"，同样有页。
+    const pageCount = Number(snap.context?.pageCount) || 0;
     const warnings = [];
-    if (opts.page && kind !== "paged") {
+    if (opts.page && pageCount === 0) {
       warnings.push(`.${file.split(".").pop()} 是「${kind}」类，没有分页，--page 已忽略`);
     }
-    if (opts.page && kind === "paged" && snap.context?.page !== opts.page) {
+    if (opts.page && pageCount > 0 && opts.page > pageCount) {
+      const e = new Error(`第 ${opts.page} 页超出范围：${file} 共 ${pageCount} 页`);
+      e.code = 1;
+      throw e;
+    }
+    if (opts.page && pageCount > 0 && snap.context?.page !== opts.page) {
       const moved = await submitAppRequest({ op: "goto", page: opts.page });
       if (!moved.ok) throw new Error(moved.detail || `无法跳到第 ${opts.page} 页`);
       const pageDeadline = Date.now() + 8_000;

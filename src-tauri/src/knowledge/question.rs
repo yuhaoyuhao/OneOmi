@@ -36,7 +36,12 @@ pub struct QuestionRetrievalPacket {
     pub indexed_documents: usize,
     /// 本次是否用上了本地语义检索。
     pub semantic: bool,
+    /// 全部候选证据的输入估算。
     pub estimated_tokens: usize,
+    /// 每条证据的输入估算，与 `evidence` 一一对应。界面按用户勾选的证据求和，
+    /// 不得把全部候选的估算当成勾选范围的估算显示。
+    #[serde(default)]
+    pub evidence_tokens: Vec<usize>,
 }
 
 pub(crate) fn validate_question_request(request: &QuestionRetrievalRequest) -> Result<(), String> {
@@ -214,6 +219,7 @@ impl KnowledgeDb {
                 indexed_documents: 0,
                 semantic: false,
                 estimated_tokens: 0,
+                evidence_tokens: Vec::new(),
             });
         }
 
@@ -247,6 +253,7 @@ impl KnowledgeDb {
         let mut evidence: Vec<Evidence> = Vec::new();
         let mut seen = HashSet::new();
         let mut estimated_tokens = 0usize;
+        let mut evidence_tokens = Vec::new();
         let mut budget_noted = false;
         for candidate in ranked {
             if evidence.len() >= max_evidence {
@@ -273,6 +280,7 @@ impl KnowledgeDb {
                 }
             }
             estimated_tokens = estimated_tokens.saturating_add(tokens);
+            evidence_tokens.push(tokens);
             evidence.push(next);
         }
         if evidence.is_empty() {
@@ -288,6 +296,7 @@ impl KnowledgeDb {
             indexed_documents,
             semantic,
             estimated_tokens,
+            evidence_tokens,
         })
     }
 }

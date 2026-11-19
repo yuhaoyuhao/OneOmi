@@ -144,7 +144,12 @@ export function DataBackupPanel({ onClose, onReload = () => window.location.relo
               {info.dataVersion < info.currentDataVersion && (
                 <p className="data-backup-note">这份备份来自较旧的数据版本（{info.dataVersion}）。恢复后请退出并重新打开 OneOmi，完成数据迁移。</p>
               )}
-              <p className="data-backup-warn">恢复会覆盖 {overwrites} 个现有文件；备份里没有的文件保持不变。</p>
+              <p className="data-backup-warn">
+                恢复会覆盖 {overwrites} 个现有文件
+                {info.removes.length > 0
+                  ? `，并删除上次恢复新建的 ${info.removes.length} 个文件（${info.removes.join("、")}）；备份里没有的其他文件保持不变。`
+                  : "；备份里没有的文件保持不变。"}
+              </p>
               <div className="data-backup-actions">
                 <button type="button" className="data-backup-danger" onClick={() => void restore()} disabled={busy !== null}>
                   {busy === "restore" ? "正在恢复…" : "恢复这份备份"}
@@ -155,7 +160,7 @@ export function DataBackupPanel({ onClose, onReload = () => window.location.relo
           )}
           {restored && (
             <div className="data-backup-done" role="status">
-              <p>已恢复 {restored.restored} 个文件。恢复前的数据另存在 <code>{restored.backup}</code>，选它再恢复一次即可撤销。</p>
+              <p>已恢复 {restored.restored} 个文件{restored.removed > 0 ? `，删除上次恢复新建的 ${restored.removed} 个文件` : ""}。恢复前的数据另存在 <code>{restored.backup}</code>，选它再恢复一次即可撤销。</p>
               {restored.rewoundTo !== null && <p>请退出并重新打开 OneOmi，完成数据迁移。</p>}
               <div className="data-backup-actions">
                 <button type="button" className="data-backup-primary" onClick={onReload}>重新载入</button>

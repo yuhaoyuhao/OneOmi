@@ -752,7 +752,7 @@ console.log("\nChatPanel 行为回归\n");
   await act(async () => { Simulate.click(writeBack()); await wait(20); });
   const request = applied[0];
   ok("写回请求带上会话授权目录（不是当前文件目录）", JSON.stringify(request?.authorized) === JSON.stringify(["/Users/test/notes"]), JSON.stringify(request?.authorized));
-  ok("整份接受带上审阅时看到的原文件状态", JSON.stringify(request?.decisions[0]) === JSON.stringify({ root: 0, rel: "a.md", action: "accept", expected: stamp }), JSON.stringify(request?.decisions[0]));
+  ok("整份接受带上审阅时看到的原文件与副本状态", JSON.stringify(request?.decisions[0]) === JSON.stringify({ root: 0, rel: "a.md", action: "accept", expected: stamp, expectedStaged: stamp }), JSON.stringify(request?.decisions[0]));
   ok("拒绝的文件只记录，不带内容", JSON.stringify(request?.decisions[1]) === JSON.stringify({ root: 0, rel: "b.md", action: "reject" }));
   ok("全部处理完后关闭弹窗并提示结果", dialog() === null && /写回 1 个文件，拒绝 1 个/.test(view.container.querySelector(".chat-reply-notice")?.textContent ?? ""));
   await settle(1600);

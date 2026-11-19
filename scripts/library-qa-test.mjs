@@ -55,7 +55,7 @@ const fakeApi = {
   modelSettingsGet: async () => ({ settings: { version: 1, profiles: [{ id: "spark", label: "讯飞星火", kind: "openaiCompatible", baseUrl: "https://maas-api.example.com/v2", model: "spark-x2.6", proxy: null, requiresKey: true }], assignments: { reading: "spark", knowledgeCheck: "spark" } }, keys: { spark: true } }),
   libraryQaRetrieve: async (requestId, input) => {
     state.retrieves.push({ requestId, input });
-    return { requestId, question: input.question, evidence: [E1, E2], gaps: [], indexedDocuments: 2, semantic: false, estimatedTokens: 120 };
+    return { requestId, question: input.question, evidence: [E1, E2], gaps: [], indexedDocuments: 2, semantic: false, estimatedTokens: 120, evidenceTokens: [90, 30] };
   },
   libraryQaAsk: async (task) => {
     state.asks.push(task);
@@ -115,9 +115,14 @@ ok("检索只带勾选的知识库", state.retrieves.length === 1 && JSON.string
 ok("列出证据与位置", text().includes("E1") && text().includes("周报.md · 第三周") && text().includes("会议纪要.pdf · 第 4 页"));
 ok("默认全部勾选，发送按钮写出条数", button("确认发送")?.textContent === "确认发送 2 条证据");
 ok("检索阶段不调用模型", state.asks.length === 0);
+ok("用量估算按勾选范围计算", text().includes("已勾选证据的输入估算约 120 tokens（全部候选约 120）"));
 const evidenceBoxes = [...host.querySelectorAll(".omi-library-qa-evidence-list input[type=checkbox]")];
 await click(evidenceBoxes[1]);
 ok("取消勾选后条数减少", button("确认发送")?.textContent === "确认发送 1 条证据");
+ok("取消勾选后估算随之减少（QA-08）", text().includes("已勾选证据的输入估算约 90 tokens（全部候选约 120）"), text());
+await click(evidenceBoxes[0]);
+ok("全不选：估算为 0，不能发送", text().includes("已勾选证据的输入估算约 0 tokens") && button("确认发送")?.disabled === true);
+await click(evidenceBoxes[0]);
 await click(button("确认发送"));
 ok("只发送勾选的证据，沿用检索的 requestId", state.asks.length === 1 && JSON.stringify(state.asks[0].selectedEvidenceIds) === JSON.stringify(["e1"]) && state.asks[0].requestId === state.retrieves[0].requestId);
 ok("回答逐句显示", text().includes("延期主要因为接口联调晚了。") && text().includes("其他原因资料里没有提到。"));

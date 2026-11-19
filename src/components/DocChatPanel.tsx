@@ -5,7 +5,7 @@ import type { Evidence } from "../lib/knowledgeTypes";
 import type { ReadingAiLaunch, ReadingAiStatus, ReadingSource, ReadingSourceOpenOptions } from "../lib/readingAiTypes";
 import { describeAnswerSource, describeDestination, type ModelSettingsView } from "../lib/modelSettings";
 import { sourceFromEvidence } from "../lib/evidenceSource";
-import { citationNumber, citedSentenceCount, evidenceLabel, type AnswerCitation, type LibraryQaPacket } from "../lib/libraryQa";
+import { citationNumber, citedSentenceCount, evidenceLabel, evidenceTokensNote, type AnswerCitation, type LibraryQaPacket } from "../lib/libraryQa";
 import { historyForPrompt, loadDocChat, saveDocChat, SELECTION_EVIDENCE_ID, type DocChatContext, type DocChatTurn } from "../lib/docChat";
 import { knowledgeEnsureDocument } from "../lib/knowledgeService";
 import { useReadingPresets } from "../lib/readingPresets";
@@ -364,7 +364,7 @@ export function DocChatPanel({ launch, onClose, onOpenSource, onOpenModelSetting
                   <div className="omi-knowledge-evidence-heading"><div>
                     <h3>拟发送的片段</h3>
                     <p>{pending.packet.evidence.length} 段候选 · 已勾选 {selectedCount} 段 · {pending.packet.semantic ? "关键词 + 语义检索" : "仅关键词检索"}</p>
-                    <small>证据输入估算约 {pending.packet.estimatedTokens.toLocaleString()} tokens。取消勾选的片段不会发送。</small>
+                    <small>{evidenceTokensNote(pending.packet, selected)}</small>
                   </div></div>
                   {pending.packet.gaps.length > 0 && <div className="omi-knowledge-coverage-note">{pending.packet.gaps.map((gap, index) => <span key={`${gap.kind}-${index}`}>{gap.detail}</span>)}</div>}
                   {pending.packet.evidence.length === 0

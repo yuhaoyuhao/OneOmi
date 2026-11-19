@@ -332,4 +332,3 @@ PDF 页面上的浮层始终为浅色。
 | `--sans` | `-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif` | 无衬线字体族 |
 
 组件内部的局部变量（`--chat-*`、`--omi-*`、`--lb-*` 在各自组件的选择器上定义，`--reader-*` 由 `src/lib/readerSettings.ts` 在运行时写入，`--scale-factor` 由 PDF 缩放写入）不属于全局 token。其中 `--chat-*` 与 `--lb-*` 的颜色值已改为引用上面的全局颜色 token。
-

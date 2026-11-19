@@ -19,7 +19,29 @@ export interface LibraryQaPacket {
   gaps: RetrievalPacket["gaps"];
   indexedDocuments: number;
   semantic: boolean;
+  /** 全部候选证据的输入估算。 */
   estimatedTokens: number;
+  /** 每条证据的输入估算，与 evidence 一一对应。 */
+  evidenceTokens?: number[];
+}
+
+/**
+ * 勾选证据的输入估算。缺少逐条估算（或与证据对不上）时返回 null：
+ * 界面这时只能显示全部候选的估算，并写明它的范围。
+ */
+export function selectedEvidenceTokens(packet: Pick<LibraryQaPacket, "evidence" | "evidenceTokens">, selected: ReadonlySet<string>): number | null {
+  const tokens = packet.evidenceTokens;
+  if (!tokens || tokens.length !== packet.evidence.length) return null;
+  return packet.evidence.reduce((sum, evidence, index) => (selected.has(evidence.id) ? sum + tokens[index] : sum), 0);
+}
+
+/** 确认区里的输入估算说明；范围与「已勾选」标签一致。 */
+export function evidenceTokensNote(packet: Pick<LibraryQaPacket, "evidence" | "evidenceTokens" | "estimatedTokens">, selected: ReadonlySet<string>): string {
+  const chosen = selectedEvidenceTokens(packet, selected);
+  const all = packet.estimatedTokens.toLocaleString();
+  return chosen === null
+    ? `全部候选的证据输入估算约 ${all} tokens。取消勾选的片段不会发送。`
+    : `已勾选证据的输入估算约 ${chosen.toLocaleString()} tokens（全部候选约 ${all}）。取消勾选的片段不会发送。`;
 }
 
 export interface LibraryAskTask {

@@ -28,10 +28,14 @@ export interface BackupInfo {
   currentDataVersion: number;
   bytes: number;
   files: BackupEntry[];
+  /** 这份是恢复前自动保存的副本时：恢复会删除的文件（上次恢复新建、数据目录里现在还有的）。 */
+  removes: string[];
 }
 
 export interface DataRestoreResult {
   restored: number;
+  /** 删除的文件数：撤销恢复时删掉上次恢复新建的文件。 */
+  removed: number;
   /** 恢复前的数据另存在这里；选它再恢复一次即可撤销。 */
   backup: string;
   /** 备份的数据版本比当前旧：版本号已退回，重启后迁移。 */

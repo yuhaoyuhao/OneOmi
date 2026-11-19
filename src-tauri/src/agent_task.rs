@@ -321,21 +321,42 @@ pub struct Change {
     pub staged_stamp: Option<FileStamp>,
 }
 
-/// 副本相对原目录的全部改动。
-pub fn compute_changes(id: &str) -> Result<(Vec<Change>, Vec<Root>), String> {
+/// 副本相对原目录的改动，及「还有没列出的未决改动」。
+///
+/// `decided` 是 review.json 里已经处理过的改动。上限只数未决的改动：已处理的改动
+/// 另有自己的上限，不占未决的名额。否则拒绝掉的改动一直留在前 `MAX_CHANGES` 项里，
+/// 后面的改动永远列不出来，审阅也会在还有未决改动时提前结束（QA-05）。
+pub fn compute_changes(id: &str, decided: &Map<String, Value>) -> Result<(Vec<Change>, Vec<Root>, bool), String> {
     let dir = task_dir(id)?;
     let task = read_task(id)?;
     let roots = write_roots(&task, &dir);
     let base = read_base(&dir, &task);
     let mut changes = Vec::new();
+    let (mut open, mut done) = (0usize, 0usize);
+    // 收下一项改动；返回 true 表示未决改动超出上限，停止扫描。
+    let mut take = |changes: &mut Vec<Change>, change: Change| -> bool {
+        if decided.contains_key(&decision_key(change.root, &change.rel)) {
+            if done < MAX_CHANGES {
+                done += 1;
+                changes.push(change);
+            }
+            return false;
+        }
+        if open == MAX_CHANGES {
+            return true;
+        }
+        open += 1;
+        changes.push(change);
+        false
+    };
     for root in &roots {
         let before = base.get(&root.index).cloned().unwrap_or_default();
         let now = scan_tree(&root.staged);
         for (rel, staged_stamp) in &now {
             let original = join_rel(&root.original, rel);
             let original_stamp = stamp(&original);
-            match before.get(rel) {
-                None => changes.push(Change {
+            let change = match before.get(rel) {
+                None => Change {
                     root: root.index,
                     rel: rel.clone(),
                     kind: "added",
@@ -344,7 +365,7 @@ pub fn compute_changes(id: &str) -> Result<(Vec<Change>, Vec<Root>), String> {
                     staged: join_rel(&root.staged, rel),
                     original_stamp,
                     staged_stamp: Some(*staged_stamp),
-                }),
+                },
                 Some(entry) => {
                     if entry.0 == *staged_stamp {
                         continue;
@@ -353,7 +374,7 @@ pub fn compute_changes(id: &str) -> Result<(Vec<Change>, Vec<Root>), String> {
                     if same_bytes(&staged, &original) {
                         continue;
                     }
-                    changes.push(Change {
+                    Change {
                         root: root.index,
                         rel: rel.clone(),
                         kind: "modified",
@@ -362,11 +383,11 @@ pub fn compute_changes(id: &str) -> Result<(Vec<Change>, Vec<Root>), String> {
                         staged,
                         original_stamp,
                         staged_stamp: Some(*staged_stamp),
-                    });
+                    }
                 }
-            }
-            if changes.len() >= MAX_CHANGES {
-                return Ok((changes, roots));
+            };
+            if take(&mut changes, change) {
+                return Ok((changes, roots, true));
             }
         }
         for (rel, entry) in &before {
@@ -379,7 +400,7 @@ pub fn compute_changes(id: &str) -> Result<(Vec<Change>, Vec<Root>), String> {
                 // 原文件也已经不在了：没有可写回的东西。
                 continue;
             }
-            changes.push(Change {
+            let change = Change {
                 root: root.index,
                 rel: rel.clone(),
                 kind: "deleted",
@@ -388,13 +409,13 @@ pub fn compute_changes(id: &str) -> Result<(Vec<Change>, Vec<Root>), String> {
                 staged: join_rel(&root.staged, rel),
                 original_stamp,
                 staged_stamp: None,
-            });
-            if changes.len() >= MAX_CHANGES {
-                return Ok((changes, roots));
+            };
+            if take(&mut changes, change) {
+                return Ok((changes, roots, true));
             }
         }
     }
-    Ok((changes, roots))
+    Ok((changes, roots, false))
 }
 
 fn stamp_json(stamp: Option<FileStamp>) -> Value {
@@ -415,8 +436,8 @@ fn read_review(dir: &Path) -> Map<String, Value> {
 #[tauri::command(async)]
 pub fn agent_task_changes(id: String) -> Result<Value, String> {
     let dir = task_dir(&id)?;
-    let (changes, roots) = compute_changes(&id)?;
     let decisions = read_review(&dir);
+    let (changes, roots, truncated) = compute_changes(&id, &decisions)?;
     let list: Vec<Value> = changes
         .iter()
         .map(|change| {
@@ -437,7 +458,7 @@ pub fn agent_task_changes(id: String) -> Result<Value, String> {
         .iter()
         .map(|root| json!({ "index": root.index, "original": root.original.to_string_lossy(), "staged": root.staged.to_string_lossy() }))
         .collect();
-    Ok(json!({ "changes": list, "roots": roots, "truncated": changes.len() >= MAX_CHANGES, "closed": is_closed(&dir) }))
+    Ok(json!({ "changes": list, "roots": roots, "truncated": truncated, "closed": is_closed(&dir) }))
 }
 
 fn read_side(path: &Path) -> Value {
@@ -478,6 +499,9 @@ pub struct Decision {
     pub content: Option<String>,
     /// 审阅时看到的原文件大小与修改时间；写回前核对，原文件又变了就不写。
     pub expected: Option<ExpectedStamp>,
+    /// 审阅时看到的副本大小与修改时间（副本已删除时不传）。接受时必须与写回那一刻的副本一致：
+    /// 写回的只能是用户看过的那一版，副本在审阅期间又被改过就拒绝。
+    pub expected_staged: Option<ExpectedStamp>,
     /// 原文件在任务期间被改过（冲突）时，用户确认仍然覆盖。
     #[serde(default)]
     pub force: bool,
@@ -537,6 +561,14 @@ fn apply_one(dir: &Path, change: &Change, decision: &Decision) -> Result<&'stati
             return Err("原文件在审阅期间又被改过，请刷新后重新审阅".into());
         }
     }
+    let staged_now = stamp(&change.staged).map(|s| (s.size, s.mtime_ms));
+    if staged_now != decision.expected_staged.map(|s| (s.size, s.mtime_ms)) {
+        return Err(if decision.expected_staged.is_none() && staged_now.is_some() {
+            "缺少审阅时的副本版本，请刷新后重新审阅".into()
+        } else {
+            "副本在审阅期间又被改过，请刷新后重新审阅".into()
+        });
+    }
     let root_path = change.original.ancestors().nth(change.rel.split('/').count()).ok_or("目标路径不对")?.to_path_buf();
     check_target(&root_path, &change.original)?;
     match change.kind {
@@ -593,8 +625,8 @@ pub fn agent_task_apply(id: String, decisions: Vec<Decision>, authorized: Vec<St
         return Err("这个任务已经结束审阅".into());
     }
     let allowed = canonical_set(&authorized);
-    let (changes, _) = compute_changes(&id)?;
     let mut review = read_review(&dir);
+    let (changes, _, _) = compute_changes(&id, &review)?;
     let mut applied = Vec::new();
     let mut failed = Vec::new();
     for decision in &decisions {
@@ -628,9 +660,10 @@ pub fn agent_task_apply(id: String, decisions: Vec<Decision>, authorized: Vec<St
     let body = json!({ "version": 1, "decisions": review });
     crate::store::atomic_write(&dir.join("review.json"), serde_json::to_string_pretty(&body).unwrap_or_default().as_bytes())?;
     // 接受后副本与原文件一致，不再算改动；拒绝的改动按记录算已处理。
-    let (left, _) = compute_changes(&id)?;
+    let (left, _, more) = compute_changes(&id, &review)?;
     let pending = left.iter().filter(|c| !review.contains_key(&decision_key(c.root, &c.rel))).count();
-    let closed = pending == 0;
+    // 还有没列出的未决改动时不结束，pending 至少是已列出的那些。
+    let closed = pending == 0 && !more;
     if closed {
         let note = json!({ "at": crate::agent::chrono_now(), "by": "app", "reason": "reviewed" });
         crate::store::atomic_write(&dir.join("closed.json"), note.to_string().as_bytes())?;
@@ -727,8 +760,112 @@ mod tests {
         Fixture { user, docs, id, session, staged }
     }
 
-    fn accept(root: usize, rel: &str) -> Decision {
-        Decision { root, rel: rel.into(), action: "accept".into(), content: None, expected: None, force: false }
+    /// 接受副本的当前版本：按审阅界面的做法带上副本状态（副本已删除时为 None）。
+    fn accept(f: &Fixture, root: usize, rel: &str) -> Decision {
+        let seen = stamp(&join_rel(&f.staged, rel)).map(|s| ExpectedStamp { size: s.size, mtime_ms: s.mtime_ms });
+        Decision { root, rel: rel.into(), action: "accept".into(), content: None, expected: None, expected_staged: seen, force: false }
+    }
+
+    /// QA-05：上限只数未决改动；已处理的改动不挤掉后面的改动，最后一项处理完才结束审阅。
+    #[test]
+    fn large_reviews_list_the_rest_and_close_only_after_the_last_change() {
+        let decide = |f: &Fixture, action: &str, rels: &[String]| -> Vec<Decision> {
+            rels.iter()
+                .map(|rel| if action == "accept" { accept(f, 0, rel) } else { Decision { action: "reject".into(), ..accept(f, 0, rel) } })
+                .collect()
+        };
+        let open_rels = |id: &str| -> (Vec<String>, bool) {
+            let listed = agent_task_changes(id.to_string()).unwrap();
+            let rels = listed["changes"].as_array().unwrap().iter()
+                .filter(|item| item["decision"].is_null())
+                .map(|item| item["rel"].as_str().unwrap().to_string())
+                .collect();
+            (rels, listed["truncated"].as_bool().unwrap())
+        };
+        for total in [MAX_CHANGES - 1, MAX_CHANGES, MAX_CHANGES + 1] {
+            let f = fixture();
+            let authorized = vec![f.docs.to_string_lossy().to_string()];
+            for index in 0..total {
+                fs::create_dir_all(f.staged.join("bulk")).unwrap();
+                fs::write(f.staged.join(format!("bulk/f{index:05}.txt")), format!("{index}\n")).unwrap();
+            }
+            let (first, truncated) = open_rels(&f.id);
+            assert_eq!(first.len(), total.min(MAX_CHANGES), "{total}");
+            assert_eq!(truncated, total > MAX_CHANGES, "{total}：正好 {MAX_CHANGES} 项时不算截断");
+
+            // 混合的一批：拒绝 1000 项、接受 500 项，其余留着不决定。
+            let mut batch = decide(&f, "reject", &first[..1000]);
+            batch.extend(decide(&f, "accept", &first[1000..1500]));
+            let result = agent_task_apply(f.id.clone(), batch, authorized.clone()).unwrap();
+            assert_eq!(result["failed"].as_array().unwrap().len(), 0, "{total}");
+            assert_eq!(result["pending"], json!(total - 1500), "{total}");
+            assert_eq!(result["closed"], json!(false), "{total}");
+
+            // 已处理的改动不占名额：剩下的（包括第一次没列出的）全部列出来。
+            let (rest, truncated) = open_rels(&f.id);
+            assert_eq!(rest.len(), total - 1500, "{total}");
+            assert!(!truncated, "{total}");
+            if total > MAX_CHANGES {
+                assert!(rest.iter().any(|rel| !first.contains(rel)), "第一次没列出的改动出现了");
+            }
+            let result = agent_task_apply(f.id.clone(), decide(&f, "reject", &rest), authorized).unwrap();
+            assert_eq!(result["pending"], json!(0), "{total}");
+            assert_eq!(result["closed"], json!(true), "{total}：最后一项处理完才结束");
+            assert!(f.docs.join("bulk/f01200.txt").exists(), "{total}：接受的文件写回了");
+            assert!(!f.docs.join("bulk/f00000.txt").exists(), "{total}：拒绝的文件没有写回");
+        }
+    }
+
+    /// 只拒绝前 2000 项时，第 2001 项还在：不得结束审阅（报告里的复现）。
+    #[test]
+    fn rejecting_the_first_window_does_not_close_a_larger_review() {
+        let f = fixture();
+        fs::create_dir_all(f.staged.join("bulk")).unwrap();
+        for index in 0..=MAX_CHANGES {
+            fs::write(f.staged.join(format!("bulk/f{index:05}.txt")), "x\n").unwrap();
+        }
+        let listed = agent_task_changes(f.id.clone()).unwrap();
+        let rejects: Vec<Decision> = listed["changes"].as_array().unwrap().iter()
+            .map(|item| Decision { action: "reject".into(), ..accept(&f, 0, item["rel"].as_str().unwrap()) })
+            .collect();
+        assert_eq!(rejects.len(), MAX_CHANGES);
+        let result = agent_task_apply(f.id.clone(), rejects, vec![]).unwrap();
+        assert_eq!((result["pending"].clone(), result["closed"].clone()), (json!(1), json!(false)), "{}", result["pending"]);
+        let next = agent_task_changes(f.id.clone()).unwrap();
+        let open: Vec<&Value> = next["changes"].as_array().unwrap().iter().filter(|item| item["decision"].is_null()).collect();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0]["rel"], json!(format!("bulk/f{MAX_CHANGES:05}.txt")));
+    }
+
+    /// QA-01：写回的只能是审阅时看到的那一版副本。
+    #[test]
+    fn staged_copy_changed_after_review_is_not_written() {
+        let f = fixture();
+        let authorized = vec![f.docs.to_string_lossy().to_string()];
+        write(&f.staged.join("late.txt"), "displayed during review\n");
+        write(&f.staged.join("a.md"), "审阅时的版本\n");
+        let late = accept(&f, 0, "late.txt");
+        let modified = accept(&f, 0, "a.md");
+        let merged = Decision { content: Some("合成的内容\n".into()), ..accept(&f, 0, "a.md") };
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        write(&f.staged.join("late.txt"), "different bytes after review\n");
+        write(&f.staged.join("a.md"), "审阅之后又改的版本\n");
+        let result = agent_task_apply(f.id.clone(), vec![late, modified], authorized.clone()).unwrap();
+        let errors: Vec<&str> = result["failed"].as_array().unwrap().iter().map(|item| item["error"].as_str().unwrap()).collect();
+        assert_eq!(errors.len(), 2, "{result}");
+        assert!(errors.iter().all(|error| error.contains("副本在审阅期间又被改过")), "{result}");
+        let partial = agent_task_apply(f.id.clone(), vec![merged], authorized.clone()).unwrap();
+        assert!(partial["failed"][0]["error"].as_str().unwrap().contains("副本在审阅期间又被改过"), "逐块接受同样核对：{partial}");
+        assert!(!f.docs.join("late.txt").exists(), "新增文件没有写入");
+        assert_eq!(fs::read_to_string(f.docs.join("a.md")).unwrap(), "第一行\n第二行\n", "修改的文件没有写入");
+        let missing = Decision { expected_staged: None, ..accept(&f, 0, "a.md") };
+        let missing = agent_task_apply(f.id.clone(), vec![missing], authorized.clone()).unwrap();
+        assert!(missing["failed"][0]["error"].as_str().unwrap().contains("缺少审阅时的副本版本"));
+        // 刷新后看到新版本再接受：写回的就是这一版。
+        let result = agent_task_apply(f.id.clone(), vec![accept(&f, 0, "late.txt"), accept(&f, 0, "a.md")], authorized).unwrap();
+        assert_eq!(result["failed"].as_array().unwrap().len(), 0, "{result}");
+        assert_eq!(fs::read_to_string(f.docs.join("late.txt")).unwrap(), "different bytes after review\n");
+        assert_eq!(fs::read_to_string(f.docs.join("a.md")).unwrap(), "审阅之后又改的版本\n");
     }
 
     /// 规则的唯一出处是 resources/agent-contract.json；CLI 侧由
@@ -770,14 +907,14 @@ mod tests {
     #[test]
     fn changes_list_added_modified_deleted_and_skip_untouched() {
         let f = fixture();
-        assert!(compute_changes(&f.id).unwrap().0.is_empty(), "刚建好的副本没有改动");
+        assert!(compute_changes(&f.id, &Map::new()).unwrap().0.is_empty(), "刚建好的副本没有改动");
         write(&f.staged.join("a.md"), "第一行\n改过的第二行\n");
         write(&f.staged.join("new.md"), "新文件\n");
         fs::remove_file(f.staged.join("old.md")).unwrap();
         // 改了修改时间但内容没变：不算改动。
         let same = f.staged.join("sub/b.txt");
         fs::File::options().write(true).open(&same).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
-        let (changes, _) = compute_changes(&f.id).unwrap();
+        let (changes, _, _) = compute_changes(&f.id, &Map::new()).unwrap();
         let mut kinds: Vec<(String, &str, bool)> = changes.iter().map(|c| (c.rel.clone(), c.kind, c.conflict)).collect();
         kinds.sort();
         assert_eq!(kinds, vec![
@@ -794,8 +931,8 @@ mod tests {
         write(&f.staged.join("new.md"), "新文件\n");
         fs::remove_file(f.staged.join("old.md")).unwrap();
         let authorized = vec![f.docs.to_string_lossy().to_string()];
-        let reject = Decision { action: "reject".into(), ..accept(0, "new.md") };
-        let result = agent_task_apply(f.id.clone(), vec![accept(0, "a.md"), reject, accept(0, "old.md")], authorized).unwrap();
+        let reject = Decision { action: "reject".into(), ..accept(&f, 0, "new.md") };
+        let result = agent_task_apply(f.id.clone(), vec![accept(&f, 0, "a.md"), reject, accept(&f, 0, "old.md")], authorized).unwrap();
         assert_eq!(result["failed"].as_array().unwrap().len(), 0, "{result}");
         assert_eq!(fs::read_to_string(f.docs.join("a.md")).unwrap(), "第一行\n改过的第二行\n");
         assert!(!f.docs.join("new.md").exists(), "拒绝的新文件不写回");
@@ -804,7 +941,7 @@ mod tests {
         assert_eq!(fs::read_to_string(backup.join("a.md")).unwrap(), "第一行\n第二行\n", "写回前备份原文件");
         assert_eq!(fs::read_to_string(backup.join("old.md")).unwrap(), "要删\n", "删除的文件可以从备份找回");
         assert_eq!(result["closed"], json!(true), "全部改动处理完后结束审阅");
-        let again = agent_task_apply(f.id.clone(), vec![accept(0, "new.md")], vec![]).unwrap_err();
+        let again = agent_task_apply(f.id.clone(), vec![accept(&f, 0, "new.md")], vec![]).unwrap_err();
         assert!(again.contains("已经结束审阅"));
     }
 
@@ -812,7 +949,7 @@ mod tests {
     fn partial_accept_writes_merged_content() {
         let f = fixture();
         write(&f.staged.join("a.md"), "改过的第一行\n改过的第二行\n");
-        let merged = Decision { content: Some("改过的第一行\n第二行\n".into()), ..accept(0, "a.md") };
+        let merged = Decision { content: Some("改过的第一行\n第二行\n".into()), ..accept(&f, 0, "a.md") };
         let result = agent_task_apply(f.id.clone(), vec![merged], vec![f.docs.to_string_lossy().to_string()]).unwrap();
         assert_eq!(result["applied"][0]["result"], json!("partial"));
         assert_eq!(fs::read_to_string(f.docs.join("a.md")).unwrap(), "改过的第一行\n第二行\n");
@@ -825,18 +962,18 @@ mod tests {
         write(&f.staged.join("a.md"), "agent 的版本\n");
         std::thread::sleep(std::time::Duration::from_millis(5));
         write(&f.docs.join("a.md"), "用户在任务期间改的版本\n");
-        let (changes, _) = compute_changes(&f.id).unwrap();
+        let (changes, _, _) = compute_changes(&f.id, &Map::new()).unwrap();
         assert!(changes.iter().any(|c| c.rel == "a.md" && c.conflict), "原文件被改过时标为冲突");
         let authorized = vec![f.docs.to_string_lossy().to_string()];
-        let result = agent_task_apply(f.id.clone(), vec![accept(0, "a.md")], authorized.clone()).unwrap();
+        let result = agent_task_apply(f.id.clone(), vec![accept(&f, 0, "a.md")], authorized.clone()).unwrap();
         assert!(result["failed"][0]["error"].as_str().unwrap().contains("确认覆盖"));
         assert_eq!(fs::read_to_string(f.docs.join("a.md")).unwrap(), "用户在任务期间改的版本\n");
-        let unauthorized = agent_task_apply(f.id.clone(), vec![Decision { force: true, ..accept(0, "a.md") }], vec![]).unwrap();
+        let unauthorized = agent_task_apply(f.id.clone(), vec![Decision { force: true, ..accept(&f, 0, "a.md") }], vec![]).unwrap();
         assert!(unauthorized["failed"][0]["error"].as_str().unwrap().contains("授权目录"));
-        let stale = Decision { force: true, expected: Some(ExpectedStamp { size: 1, mtime_ms: 1 }), ..accept(0, "a.md") };
+        let stale = Decision { force: true, expected: Some(ExpectedStamp { size: 1, mtime_ms: 1 }), ..accept(&f, 0, "a.md") };
         let stale = agent_task_apply(f.id.clone(), vec![stale], authorized.clone()).unwrap();
         assert!(stale["failed"][0]["error"].as_str().unwrap().contains("审阅期间又被改过"));
-        let forced = agent_task_apply(f.id.clone(), vec![Decision { force: true, ..accept(0, "a.md") }], authorized).unwrap();
+        let forced = agent_task_apply(f.id.clone(), vec![Decision { force: true, ..accept(&f, 0, "a.md") }], authorized).unwrap();
         assert_eq!(forced["applied"].as_array().unwrap().len(), 1, "{forced}");
         assert_eq!(fs::read_to_string(f.docs.join("a.md")).unwrap(), "agent 的版本\n");
     }
@@ -850,7 +987,7 @@ mod tests {
             "roots": [{ "original": f.docs.to_string_lossy(), "staged": f.docs.to_string_lossy(), "mode": "write", "active": true }],
         });
         fs::write(dir.join("task.json"), task.to_string()).unwrap();
-        assert!(compute_changes(&f.id).unwrap().1.is_empty(), "副本不在任务的 work 目录里时不认");
+        assert!(compute_changes(&f.id, &Map::new()).unwrap().1.is_empty(), "副本不在任务的 work 目录里时不认");
     }
 
     #[test]

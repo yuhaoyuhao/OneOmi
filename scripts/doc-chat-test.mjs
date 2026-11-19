@@ -49,7 +49,7 @@ const fakeApi = {
   modelSettingsGet: async () => ({ settings: { version: 1, profiles: [{ id: "spark", label: "讯飞星火", kind: "openaiCompatible", baseUrl: "https://maas-api.example.com/v2", model: "spark-x2.6", proxy: null, requiresKey: true }], assignments: { reading: "spark", knowledgeCheck: "codex" } }, keys: { spark: true } }),
   docChatRetrieve: async (requestId, input) => {
     state.retrieves.push({ requestId, input });
-    return { requestId, question: input.question, evidence: [E1, E2], gaps: [], indexedDocuments: 1, semantic: false, estimatedTokens: 80 };
+    return { requestId, question: input.question, evidence: [E1, E2], gaps: [], indexedDocuments: 1, semantic: false, estimatedTokens: 80, evidenceTokens: [50, 30] };
   },
   docChatAsk: async (task) => {
     state.asks.push(structuredClone(task));
@@ -156,6 +156,7 @@ ok("检索范围只有当前文档", state.retrieves.length === 1 && JSON.string
 ok("检索后先列出拟发送的片段，不调用模型", text().includes("拟发送的片段") && text().includes("灯塔用闪光周期区分不同航道。") && state.asks.length === 0);
 await click(host.querySelectorAll(".omi-library-qa-evidence-list input[type=checkbox]")[1]);
 ok("取消勾选后条数减少", button("确认发送")?.textContent === "确认发送 1 段");
+ok("用量估算按勾选范围计算（QA-08）", text().includes("已勾选证据的输入估算约 50 tokens（全部候选约 80）"), text());
 await click(button("确认发送"));
 ok("只发送勾选的片段，沿用检索的 requestId", state.asks.length === 1 && state.asks[0].context.kind === "passages" && JSON.stringify(state.asks[0].context.selectedEvidenceIds) === JSON.stringify(["c1"]) && state.asks[0].requestId === state.retrieves[0].requestId);
 ok("第一轮没有历史", state.asks[0].history.length === 0);
