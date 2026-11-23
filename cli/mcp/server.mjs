@@ -20,7 +20,7 @@ import { checkVersionId } from "../common.mjs";
 import { createToolQueue } from "./toolQueue.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SERVER_INFO = { name: "oneomi", version: "1.9.9" };
+const SERVER_INFO = { name: "oneomi", version: "2.0.0" };
 const FALLBACK_PROTOCOL = "2025-06-18";
 
 /**

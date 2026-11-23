@@ -13,7 +13,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import {
   HOME, HEARTBEAT_MS, ONLINE_FILE, acquireWatchSlot, beat, clearBusy,
-  normalize, readLines, say, sessions, userFile, writeBusy,
+  normalize, readCursor, readLines, say, sessions, startCursor, userFile, writeBusy, writeCursor,
 } from "./channel.mjs";
 import {
   closeTask, countChanges, createProgress, createTask, openTaskFor, recordAgentLine, settleTasks,
@@ -50,13 +50,6 @@ let activeDispatch = null;
  * 🔴 用户的话一律当**数据**传，绝不拼进指令 —— 走 stdin，不进命令行参数，
  *    既避开 prompt injection，也避开引号/长度问题。
  */
-/** 每个 agent 对应的可执行文件名。启动自检用。 */
-const AGENT_BINARIES = {
-  claude: "claude",
-  codex: "codex",
-  minimax: "mcode",
-  hermes: "hermes",
-};
 
 /**
  * 🔴 启动自检：CLI 不在 PATH 上就**明说**，不要让 App 显示"已接入"。
@@ -323,11 +316,7 @@ export function claudeOriginalGuards(roots = []) {
  *     「往外发数据」这条红线因此在系统层生效。 */
 const CODEX_SANDBOX = "--sandbox workspace-write -c sandbox_workspace_write.network_access=false";
 
-/** 2.0 E5：没有进程级拦截、两条红线只靠提示词的 agent。出处是 src-tauri/resources/agent-contract.json，
- *  scripts/agent-contract-test.mjs 核对它与 AGENTS、前端 agentGuards.ts 一致。 */
-export const PROMPT_ONLY_AGENTS = new Set(["minimax", "hermes"]);
-
-export const AGENTS = {
+const POSIX_COMMANDS = {
   // 🔴 claude 权限给到顶：headless 下没人能点「同意」，不给就等于 agent
   //    干完了却连 oneomi say 都调不动，把答案打在 stdout 里就退出（退出码 0）。
   //    用户是**主动把 agent 接进自己电脑**的，这一步就该给到最大权限。
@@ -397,7 +386,7 @@ export function cmdQuote(s) {
  * 所以 claude 不再用 `-p "$(cat)"`：cmd.exe 没有命令替换。
  * hermes 只认 `-z <prompt>` 参数，没有 stdin 入口，Windows 上不提供。
  */
-export const WINDOWS_AGENTS = {
+const WINDOWS_COMMANDS = {
   // Windows 的绝对路径不以 / 开头，claudeOriginalGuards 不生成规则：只靠审阅副本与提示约束。
   claude: (ctx = {}) => [
     "claude -p --dangerously-skip-permissions",
@@ -418,6 +407,44 @@ export const WINDOWS_AGENTS = {
     `--cwd ${cmdQuote(ctx.dir || HOME)}`,
   ].join(" "),
 };
+
+/**
+ * 每个 agent 的全部适配信息集中在这一张表：可执行文件、两条红线由什么守、原目录规则在哪个平台生效、
+ * 能否续接上一轮会话、两个平台的派活命令。新增或调整 agent 只改这里；
+ * scripts/agent-contract-test.mjs 核对它与契约（agent-contract.json）、前端 agentGuards.ts 一致。
+ *
+ * guard：sandbox = 系统沙箱，tool = 工具黑名单，prompt = 只写在提示词里（2.0 E5）。
+ * originalGuard：文件工具改不了原目录的规则是否生成（claude 的 Edit/Write 规则只认 / 开头的路径）。
+ */
+export const AGENT_SPECS = {
+  claude: {
+    binary: "claude", guard: "tool", originalGuard: { posix: true, windows: false }, resume: true,
+    posix: POSIX_COMMANDS.claude, windows: WINDOWS_COMMANDS.claude,
+  },
+  codex: {
+    binary: "codex", guard: "sandbox", originalGuard: { posix: false, windows: false }, resume: false,
+    posix: POSIX_COMMANDS.codex, windows: WINDOWS_COMMANDS.codex,
+  },
+  minimax: {
+    binary: "mcode", guard: "prompt", originalGuard: { posix: false, windows: false }, resume: false,
+    posix: POSIX_COMMANDS.minimax, windows: WINDOWS_COMMANDS.minimax,
+  },
+  // hermes 只认 `-z <prompt>` 参数，没有 stdin 入口，Windows 上不提供。
+  hermes: {
+    binary: "hermes", guard: "prompt", originalGuard: { posix: false, windows: false }, resume: false,
+    posix: POSIX_COMMANDS.hermes, windows: null,
+  },
+};
+
+const pick = (field) => Object.fromEntries(
+  Object.entries(AGENT_SPECS).filter(([, spec]) => spec[field]).map(([name, spec]) => [name, spec[field]]),
+);
+export const AGENTS = pick("posix");
+export const WINDOWS_AGENTS = pick("windows");
+/** 每个 agent 对应的可执行文件名。启动自检用。 */
+const AGENT_BINARIES = pick("binary");
+/** 2.0 E5：没有进程级拦截、两条红线只靠提示词的 agent。 */
+export const PROMPT_ONLY_AGENTS = new Set(Object.keys(AGENT_SPECS).filter((name) => AGENT_SPECS[name].guard === "prompt"));
 
 /** 当前系统可用的派活命令。 */
 export const agentCommands = (platform = process.platform) => (platform === "win32" ? WINDOWS_AGENTS : AGENTS);
@@ -450,7 +477,7 @@ async function watch({ json, name, agent }) {
   if (!json && PROMPT_ONLY_AGENTS.has(agent)) {
     process.stderr.write(
       `[oneomi] ⚠️ ${agent} 只受提示词约束：OneOmi 拦不住它删除文件或往外发数据，`
-      + "这两条只写在给它的提示词里。需要硬性生效时改用 codex 或 claude。\n",
+      + "这两条只写在给它的提示词里；它也能绕过审阅副本直接改原目录。需要硬性生效时改用 codex 或 claude。\n",
     );
   }
 
@@ -460,6 +487,18 @@ async function watch({ json, name, agent }) {
     process.exit(0);
   }
 
+  // 🔴 位点必须在第一次心跳之前算好：App 看到在线就会让用户发消息，
+  //    先写心跳、后算基线的话，这段时间里发的消息会被当成历史跳过。
+  //    observer（--json）不读写位点，只打印接入之后的新消息。
+  const seen = json
+    ? startCursor(sessions(), (id) => readLines(userFile(id)), null)
+    : startCursor(sessions(), (id) => readLines(userFile(id)), readCursor());
+  const saveCursor = () => {
+    if (json) return;
+    try { writeCursor(seen); } catch (error) { process.stderr.write(`[oneomi] 保存消息位点失败：${error.message}\n`); }
+  };
+  saveCursor();
+
   // 🔴 observer（--json）不写心跳：那个文件只有一份，写上去就把真的 agent 挤掉了，
   //    而 observer 只会打印、不会回话，占着"在线"名不副实。
   const hb = json ? null : setInterval(() => beat(name), HEARTBEAT_MS);
@@ -468,10 +507,6 @@ async function watch({ json, name, agent }) {
   if (!json) {
     try { settleTasks(); } catch (error) { process.stderr.write(`[oneomi] 整理任务目录失败：${error.message}\n`); }
   }
-
-  // 启动时把现有的都算已读，免得接进来就把历史消息喷一遍
-  const seen = new Map();
-  for (const id of sessions()) seen.set(id, readLines(userFile(id)).length);
 
   let shuttingDown = false;
   const cleanup = () => {
@@ -517,7 +552,10 @@ async function watch({ json, name, agent }) {
     for (const id of sessions()) {
       const lines = readLines(userFile(id));
       const from = seen.get(id) ?? 0;
-      for (const m of lines.slice(from)) {
+      for (const [offset, m] of lines.slice(from).entries()) {
+        // 派发前先记下位点（至多一次）：watch 在派活中途被杀，重启后不重复执行同一条指令。
+        seen.set(id, from + offset + 1);
+        saveCursor();
         const out = normalize(m, id);
         process.stdout.write(json
           ? JSON.stringify(out) + "\n"
@@ -589,7 +627,7 @@ async function watch({ json, name, agent }) {
               dir: primary,
               addDirs,
               originals: job.roots.map((root) => root.original),
-              resume: agent === "claude" ? job.agentSession : null,
+              resume: AGENT_SPECS[agent]?.resume ? job.agentSession : null,
             });
           } catch (error) {
             // Windows 上路径含 cmd.exe 无法转义的字符时，拒绝这一条，不让 watch 退出。
@@ -598,6 +636,8 @@ async function watch({ json, name, agent }) {
           }
           job.state = "running";
           job.outcome = null;
+          // App 据此判断任务是否还有人在跑：这个进程不在了，任务就由 App 结算为中断。
+          job.watchPid = process.pid;
           job.runs.push({ startedAt: new Date().toISOString(), endedAt: null, exitCode: null, ask: ask.slice(0, 200) });
           writeTask(job);
           const progress = createProgress(job);
@@ -641,7 +681,10 @@ async function watch({ json, name, agent }) {
           }
         }
       }
-      seen.set(id, lines.length);
+      if ((seen.get(id) ?? 0) !== lines.length) {
+        seen.set(id, lines.length);
+        saveCursor();
+      }
     }
     await sleep(300);
   }

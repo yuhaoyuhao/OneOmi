@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { api } from "../lib/api";
 import createDOMPurify from "dompurify";
 import { useReadingPalette, type ReaderSettingsApi } from "../lib/readerSettings";
 import { reportReadingPosition } from "../lib/readingPosition";
+import { fileNameOf, useReadingProgress } from "../lib/readingProgress";
 import { registerBilingualSurface } from "../lib/bilingual";
 import bilingualDomUrl from "../lib/bilingual-dom.js?url";
 import { useSecondaryViewer } from "../lib/viewerRole";
@@ -78,7 +79,13 @@ function safeStorageSet(key: string, value: string): void {
   try { window.localStorage.setItem(key, value); } catch { /* private mode */ }
 }
 
-function safePosition(path: string, count: number): number | null {
+/**
+ * 上次读到的章节。先看阅读进度（`reading-progress.json`，随备份导出、进「最近阅读」），
+ * 没有时再看旧版本存在 localStorage 里的位置。
+ * 🔴 以前只存 localStorage：不进阅读进度、不进备份，换机器或清缓存就没了。
+ */
+function savedPosition(path: string, count: number, recordedPage: number | undefined): number | null {
+  if (recordedPage != null && Number.isFinite(recordedPage) && recordedPage >= 1) return clampPage(recordedPage, count);
   const saved = Number(safeStorageGet(`${POSITION_PREFIX}${path}`));
   return Number.isFinite(saved) && saved >= 1 ? clampPage(saved, count) : null;
 }
@@ -302,6 +309,11 @@ export function EpubViewer({
 
   // 2.0 G1：分屏右边的副视图不保存位置、不上报进度、不登记双语，也不响应工具栏命令。
   const secondary = useSecondaryViewer();
+  const reading = useReadingProgress();
+  const recordReading = reading.record;
+  // 打开书时读最新的记录，但记录变化不应该重新打开书，所以放进 ref。
+  const readingRecordsRef = useRef(reading.records);
+  readingRecordsRef.current = reading.records;
 
   useEffect(() => {
     if (secondary) return;
@@ -320,9 +332,12 @@ export function EpubViewer({
     pendingFragmentRef.current = fragment;
     if (next === currentPage) frameRef.current?.contentWindow?.postMessage({ type: "oneomi-epub-locate", token: frameToken, fragment }, "*");
     setCurrentPage(next);
-    if (!secondary) safeStorageSet(`${POSITION_PREFIX}${path}`, String(next));
+    if (!secondary) {
+      const count = meta.chapters.length;
+      recordReading({ path, title: fileNameOf(path), kind: "document", progress: count > 0 ? next / count : 0, page: next, pageCount: count });
+    }
     onPageChangeRef.current?.(next);
-  }, [meta, path, currentPage, frameToken, secondary]);
+  }, [meta, path, currentPage, frameToken, secondary, recordReading]);
 
   const chooseHref = useCallback((href: string) => {
     if (!meta) return;
@@ -352,14 +367,15 @@ export function EpubViewer({
     frameReadyRef.current = false;
     void (async () => {
       try {
-        const result = await invoke<EpubMeta>("epub_open", { path });
+        const result: EpubMeta = await api.epubOpen(path);
         if (generationRef.current !== generation) return;
         if (!result || !Array.isArray(result.chapters) || result.chapters.length === 0) {
           throw new Error("EPUB 没有可阅读的章节");
         }
         setMeta(result);
         const requestedPage = pagePropRef.current;
-        const restored = requestedPage == null ? safePosition(path, result.chapters.length) : null;
+        const recorded = readingRecordsRef.current.find(record => record.path === path)?.page;
+        const restored = requestedPage == null ? savedPosition(path, result.chapters.length, recorded) : null;
         setCurrentPage(clampPage(restored ?? requestedPage, result.chapters.length));
         onPageCountRef.current?.(result.chapters.length);
       } catch (cause) {
@@ -384,7 +400,7 @@ export function EpubViewer({
     setChapterLoading(true);
     void (async () => {
       try {
-        const result = await invoke<EpubChapterResult>("epub_chapter", { path, href: currentChapter.href });
+        const result: EpubChapterResult = await api.epubChapter(path, currentChapter.href);
         if (generationRef.current !== generation || chapterRequestRef.current !== request) return;
         setChapter(result);
       } catch (cause) {
@@ -438,7 +454,7 @@ export function EpubViewer({
       if (!("token" in data) || data.token !== frameToken) return;
       if (data.type === "oneomi-epub-link" && "href" in data && typeof data.href === "string") chooseHref(data.href);
       else if (data.type === "oneomi-epub-external" && "url" in data && typeof data.url === "string" && /^https?:\/\//i.test(data.url)) {
-        void invoke<void>("open_url", { url: data.url }).catch((cause) => setChapterError(`外链打开失败：${errorText(cause)}`));
+        void api.openUrl(data.url).catch((cause) => setChapterError(`外链打开失败：${errorText(cause)}`));
       } else if (data.type === "oneomi-epub-scroll" && "top" in data && typeof data.top === "number" && Number.isFinite(data.top) && data.top >= 0 && currentChapter) {
         const saved: SavedScroll = {
           top: Math.round(data.top),
@@ -520,7 +536,7 @@ export function EpubViewer({
     setSearchBusy(true);
     setSearchError(null);
     try {
-      const result = await invoke<EpubSearchResult>("epub_search", { path, query: value });
+      const result: EpubSearchResult = await api.epubSearch(path, value);
       if (generationRef.current !== generation) return;
       setSubmittedQuery(value);
       setHits(Array.isArray(result?.hits) ? result.hits : []);
@@ -575,11 +591,11 @@ export function EpubViewer({
           <button type="button" className="tb-btn primary" onClick={() => setReloadKey((value) => value + 1)}>重试</button>
           <button type="button" className="tb-btn" onClick={() => {
             setActionError(null);
-            void invoke<void>("open_external", { path }).catch((cause) => setActionError(`用默认程序打开失败：${errorText(cause)}`));
+            void api.openExternal(path).catch((cause) => setActionError(`用默认程序打开失败：${errorText(cause)}`));
           }}>用默认程序打开</button>
           <button type="button" className="tb-btn" onClick={() => {
             setActionError(null);
-            void invoke<void>("reveal_in_finder", { path }).catch((cause) => setActionError(`在访达中显示失败：${errorText(cause)}`));
+            void api.revealInFinder(path).catch((cause) => setActionError(`在访达中显示失败：${errorText(cause)}`));
           }}>在访达中显示</button>
         </div>
         {actionError && <p className="hint" role="status">{actionError}</p>}
@@ -711,7 +727,7 @@ export function EpubViewer({
                   <button type="button" className="tb-btn primary" onClick={() => setChapterReloadKey((value) => value + 1)}>重试本章</button>
                   <button type="button" className="tb-btn" onClick={() => {
                     setActionError(null);
-                    void invoke<void>("open_external", { path }).catch((cause) => setActionError(`用默认程序打开失败：${errorText(cause)}`));
+                    void api.openExternal(path).catch((cause) => setActionError(`用默认程序打开失败：${errorText(cause)}`));
                   }}>用默认程序打开</button>
                 </div>
                 {actionError && <p className="hint" role="status">{actionError}</p>}

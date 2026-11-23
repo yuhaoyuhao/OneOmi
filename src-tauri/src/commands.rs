@@ -222,7 +222,8 @@ fn validate_editor_path(path: &Path) -> Result<(), String> {
     if !EDITOR_TEXT_EXTENSIONS.contains(&ext.as_str()) {
         return Err(format!("不允许编辑 .{ext} 文本以外的文件"));
     }
-    Ok(())
+    // 与 write_output、copy_file 同一条规则：数据目录只能经 write_app_data 等专门命令修改。
+    paths::reject_data_dir(path)
 }
 
 /// 编辑器安全保存：现有文件必须携带打开时的原文，新文件严格 create-new。
@@ -411,9 +412,19 @@ pub fn read_app_data(name: String) -> Result<Value, String> {
     }))
 }
 
+const RESERVED_DATA_FILES: &[&str] = &[
+    crate::model::SETTINGS_FILE,
+    crate::migrate::DATA_VERSION_FILE,
+    crate::knowledge::CONFIG_FILE,
+];
+
 /// 写数据文件。🔴 **前端传进来的永远是文件内容，不是路径。**
 #[tauri::command(async)]
 pub fn write_app_data(name: String, content: String, expected_fingerprint: Option<String>) -> Result<Value, String> {
+    // 这些文件各有专门的命令负责校验后写入；通用写口不能绕过校验改它们。
+    if RESERVED_DATA_FILES.contains(&name.as_str()) {
+        return Err(format!("{name} 只能通过对应的设置命令修改"));
+    }
     let path = paths::data_path(&name)?;
     let bytes = content.as_bytes();
     if bytes.len() as u64 > MAX_APP_DATA_BYTES {

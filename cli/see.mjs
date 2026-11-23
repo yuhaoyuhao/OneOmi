@@ -55,6 +55,11 @@ function saveImage(result, outDir) {
   return { ...rest, png: [path] };
 }
 
+function switchedAway(file, snap) {
+  const got = snap.context?.path;
+  return new Error(`OneOmi 中途切到了别的文件（${got ?? "没有打开文件"}），不是 ${file}；可能有别的 agent 或用户同时在操作，请重试。`);
+}
+
 async function main() {
   // 自身文件名即默认子命令：open.mjs / goto.mjs / ui.mjs / see.mjs 共用本实现。
   //
@@ -211,7 +216,8 @@ async function main() {
       if (!moved.ok) throw new Error(moved.detail || `无法跳到第 ${opts.page} 页`);
       const pageDeadline = Date.now() + 8_000;
       for (;;) {
-        snap = await submitControlRequest({ op: "snapshot" });
+        snap = await submitControlRequest({ op: "snapshot", path: file });
+        if (snap.context?.path !== file) throw switchedAway(file, snap);
         if (snap.context?.page === opts.page) break;
         if (Date.now() > pageDeadline) {
           throw new Error(`已请求跳到第 ${opts.page} 页，但 8 秒内没有切到该页`);
@@ -219,7 +225,12 @@ async function main() {
         await new Promise((r) => setTimeout(r, 200));
       }
     }
-    if (opts.png) snap = await submitControlRequest({ op: "snapshot", png: true });
+    if (opts.png) {
+      snap = await submitControlRequest({ op: "snapshot", path: file, png: true });
+      // 🔴 open、翻页、截图是几次独立的通道请求，中间别的 agent 或用户可能切走了文件；
+      //    截图前后不是同一个文件时报错，不把别的文件的画面当成这个文件交出去。
+      if (snap.context?.path !== file) throw switchedAway(file, snap);
+    }
     const out = {
       file,
       kind: snap.context?.kind ?? kind,

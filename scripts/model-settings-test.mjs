@@ -11,6 +11,14 @@ ok("profile id 规则与 Rust 一致", model.isValidProfileId("my-claude-2") && 
 ok("由名称生成 id 并避开重复与 codex", model.uniqueProfileId("My Claude", ["my-claude"]) === "my-claude-2" && model.uniqueProfileId("Codex", []) === "codex-2");
 ok("全中文名称退回 model", model.uniqueProfileId("我的模型", []) === "model");
 ok("用量缺失写未知，不当成零", model.formatUsage(null) === "用量未知" && model.formatUsage(undefined) === "用量未知");
+{
+  const okStatus = { version: 2, appVersion: 2, applied: [], backup: null, error: null, newerThanApp: false };
+  ok("迁移正常时不提示", model.migrationNotice(okStatus) === null);
+  const failed = model.migrationNotice({ ...okStatus, version: 1, error: "磁盘已满", backup: "backups/migrate-1" });
+  ok("迁移失败时提示原因与备份位置", !!failed && failed.includes("磁盘已满") && failed.includes("backups/migrate-1"), failed);
+  const newer = model.migrationNotice({ ...okStatus, version: 3, newerThanApp: true });
+  ok("数据来自更新版本时提示升级", !!newer && newer.includes("升级"), newer);
+}
 ok("用量写出输入与输出", model.formatUsage({ inputTokens: 12, outputTokens: 3, cachedInputTokens: 0, cacheWriteInputTokens: null, reasoningOutputTokens: null, totalTokens: 15 }) === "输入 12 · 输出 3 tokens");
 const base = {
   version: 1,
@@ -106,5 +114,24 @@ ok("删除配置后阅读任务退回 Codex，key 一并删除", afterDelete.ass
 await act(async () => { host.querySelector(".model-settings-close")?.click(); });
 ok("关闭按钮调用 onClose", closed === 1);
 await act(async () => { root.unmount(); });
+
+{
+  // 配置文件坏了：后端返回默认配置和原因，面板仍然能打开并说明怎么办。
+  const brokenApi = { ...fakeApi, modelSettingsGet: async () => ({ ...view(), loadError: "模型配置文件格式无效" }) };
+  const { ModelSettingsPanel: BrokenPanel } = loadTs("src/components/ModelSettingsPanel.tsx", {
+    "../lib/api": { api: brokenApi },
+    "../lib/modelSettings": model,
+    "../lib/useFocusTrap": loadTs("src/lib/useFocusTrap.ts"),
+    "@tauri-apps/plugin-dialog": { confirm: async () => true },
+  });
+  const brokenHost = dom.window.document.createElement("div");
+  dom.window.document.body.appendChild(brokenHost);
+  const brokenRoot = createRoot(brokenHost);
+  await act(async () => { brokenRoot.render(React.createElement(BrokenPanel, { onClose: () => {} })); });
+  await settle();
+  const shown = brokenHost.textContent ?? "";
+  ok("配置文件损坏时面板仍可打开，并写出原因与另存位置", shown.includes("模型配置文件格式无效") && shown.includes("model-settings.broken-") && shown.includes("Codex CLI"), shown.slice(0, 200));
+  await act(async () => { brokenRoot.unmount(); });
+}
 
 finish();

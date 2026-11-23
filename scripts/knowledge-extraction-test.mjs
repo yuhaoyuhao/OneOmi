@@ -26,6 +26,11 @@ const textFixtures = join(ROOT, "examples/knowledge-validation/materials");
 
 const { ok, finish } = createChecks();
 
+// 前端写入的提取版本必须是后端认作「当前」的版本，否则后端无法判断哪些旧结果要重建。
+const rustCurrentVersion = readFileSync(join(ROOT, "src-tauri/src/knowledge.rs"), "utf8")
+  .match(/const CURRENT_EXTRACTION_VERSION: &str = "([^"]+)"/)?.[1];
+ok("前端 EXTRACTION_VERSION 与 Rust CURRENT_EXTRACTION_VERSION 一致", extraction.EXTRACTION_VERSION === rustCurrentVersion, `${extraction.EXTRACTION_VERSION} / ${rustCurrentVersion}`);
+
 async function waitFor(label, predicate, timeoutMs = 2_000) {
   const deadline = Date.now() + timeoutMs;
   while (!predicate()) {

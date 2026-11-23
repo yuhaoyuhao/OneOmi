@@ -12,6 +12,7 @@ import { useReadingPresets } from "../lib/readingPresets";
 import "./knowledge.css";
 import "./library-qa.css";
 import "./reading-assistant.css";
+import { CitationButton } from "./CitationButton";
 import "./doc-chat.css";
 
 export interface DocChatPanelProps {
@@ -272,12 +273,12 @@ export function DocChatPanel({ launch, onClose, onOpenSource, onOpenModelSetting
     if (citation.evidenceId === SELECTION_EVIDENCE_ID) {
       if (!turn.selection) return null;
       const source = turn.selection;
-      return <button type="button" key={key} className="omi-library-qa-cite" title={`选区\n「${citation.quote}」`} aria-label="出处：选区" onClick={() => void openSelection(source)}>选区</button>;
+      return <CitationButton key={key} number={null} label="选区" quote={citation.quote} onOpen={() => void openSelection(source)} />;
     }
     const evidence = turn.answer.evidence.find((item) => item.id === citation.evidenceId);
     if (!evidence) return null;
     const number = citationNumber(turn.answer.evidence, citation);
-    return <button type="button" key={key} className="omi-library-qa-cite" title={`${evidenceLabel(evidence)}\n「${citation.quote}」`} aria-label={`出处 E${number}：${evidenceLabel(evidence)}`} onClick={() => void openEvidence(evidence, citation.quote)}>E{number}</button>;
+    return <CitationButton key={key} number={number} label={evidenceLabel(evidence)} quote={citation.quote} onOpen={() => void openEvidence(evidence, citation.quote)} />;
   };
 
   const renderQuestion = (text: string, source: ReadingSource | null) => (

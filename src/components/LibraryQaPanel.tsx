@@ -6,6 +6,7 @@ import { describeAnswerSource, describeDestination, type ModelSettingsView } fro
 import { sourceFromEvidence } from "../lib/evidenceSource";
 import { citationNumber, citedSentenceCount, evidenceLabel, evidenceTokensNote, type LibraryAnswer, type LibraryQaPacket } from "../lib/libraryQa";
 import "./knowledge.css";
+import { CitationButton } from "./CitationButton";
 import "./library-qa.css";
 
 export interface LibraryQaPanelProps {
@@ -263,7 +264,7 @@ export function LibraryQaPanel({ onClose, onOpenSource, onOpenModelSettings, onO
                     const evidence = evidenceById.get(citation.evidenceId);
                     const number = citationNumber(packet && packet.requestId === answer.requestId ? packet.evidence : answer.evidence, citation);
                     return evidence
-                      ? <button type="button" key={`${citation.evidenceId}-${citeIndex}`} className="omi-library-qa-cite" title={`${evidenceLabel(evidence)}\n「${citation.quote}」`} aria-label={`出处 E${number}：${evidenceLabel(evidence)}`} onClick={() => void openEvidence(evidence, citation.quote)}>E{number}</button>
+                      ? <CitationButton key={`${citation.evidenceId}-${citeIndex}`} number={number} label={evidenceLabel(evidence)} quote={citation.quote} onOpen={() => void openEvidence(evidence, citation.quote)} />
                       : null;
                   })}
               </p>

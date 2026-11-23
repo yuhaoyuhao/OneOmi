@@ -8,6 +8,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { api, formatSize, store } from "./lib/api";
 import { basename, dirname, isAbsolute, stripVerbatimPrefix } from "./lib/paths";
 import { shortcutLabel } from "./lib/platform";
+import { migrationNotice } from "./lib/modelSettings";
 import type { DirEntry, FileProbe, SidebarFolder, SidebarState, TagsState, ViewerKind } from "./lib/types";
 import { Sidebar, FolderGrid, attachFolder } from "./components/Sidebar";
 import { flushReadingProgress, isPdfPath, restoreWorkspaceReading, useReadingProgress } from "./lib/readingProgress";
@@ -182,8 +183,13 @@ export default function App() {
   const [libraryQaKey, setLibraryQaKey] = useState<number | null>(null);
   // 工作室（2.0 C1–C4）的摘要、测验与闪卡也在右栏「工作室」，与上面两者互斥。
   const [studio, setStudio] = useState<{ key: number; artifactId?: string } | null>(null);
+  /**
+   * 右栏「工作室」里是否开着一个面板（阅读 AI、全库问答、工作室三者之一）。
+   * 🔴 三个面板都把忙碌状态报给 guard 的 readingAi；以前这里只看阅读 AI，
+   *    全库问答或生成摘要运行中点「问这段」，面板被直接卸载、请求被取消，没有任何提示。
+   */
   const readingAiOpenRef = useRef(false);
-  readingAiOpenRef.current = readingAi !== null;
+  readingAiOpenRef.current = readingAi !== null || libraryQaKey !== null || studio !== null;
   const docChatOpen = readingAi !== null && isDocChatLaunch(readingAi.launch);
   const studioBusy = (readingAi !== null && !docChatOpen) || libraryQaKey !== null || studio !== null;
   const [focusSource, setFocusSource] = useState<ReadingSource>();
@@ -280,7 +286,7 @@ export default function App() {
   const zoomRegRef = useRef<Map<string, (z: number) => void>>(new Map());
   const zoomReg = zoomRegRef;
 
-  const { onDirtyChange, onSavingChange, onAnnotationDraftChange, onAnnotationSavingChange, onCardDraftChange, onCardBusyChange, onReadingDraftChange, onReadingBusyChange, onReaderNoteDraftChange, onReaderNoteBusyChange } = useMemo(() => ({
+  const { onDirtyChange, onSavingChange, onAnnotationDraftChange, onAnnotationSavingChange, onCardDraftChange, onCardBusyChange, onReadingDraftChange, onReadingBusyChange, onReaderNoteDraftChange, onReaderNoteBusyChange, onSplitAnnotationDraftChange, onSplitAnnotationSavingChange } = useMemo(() => ({
     onDirtyChange: (dirty: boolean) => { guard.report("editor", { dirty }); setEditorDirty(dirty); },
     onSavingChange: (busy: boolean) => guard.report("editor", { busy }),
     onAnnotationDraftChange: (dirty: boolean) => guard.report("annotations", { dirty }),
@@ -291,6 +297,8 @@ export default function App() {
     onReadingBusyChange: (busy: boolean) => guard.report("readingAi", { busy }),
     onReaderNoteDraftChange: (dirty: boolean) => guard.report("readerNotes", { dirty }),
     onReaderNoteBusyChange: (busy: boolean) => guard.report("readerNotes", { busy }),
+    onSplitAnnotationDraftChange: (dirty: boolean) => guard.report("splitAnnotations", { dirty }),
+    onSplitAnnotationSavingChange: (busy: boolean) => guard.report("splitAnnotations", { busy }),
   }), [guard]);
   /** 把 guard 的决定显示出来：notice 或确认框。 */
   const resolveLeave = useCallback(async (decision: LeaveDecision): Promise<boolean> => {
@@ -344,6 +352,17 @@ export default function App() {
     setPage(clamped);
   }, []);
 
+  /**
+   * 回到文件页：右栏只在文件页显示，打开右栏面板的入口都必须先回到这里。
+   * 🔴 整页视图由三个布尔值推出（见 `view`），以前各入口各清各的：
+   *    `openLibraryQa` 不清 showReview，在复习页点「全库问答」时面板开在被隐藏的右栏里。
+   */
+  const showFilesPage = useCallback(() => {
+    setShowCards(false);
+    setShowKnowledge(false);
+    setShowReview(false);
+  }, []);
+
   const dismissReadingAi = useCallback(async () => {
     if (!readingAiOpenRef.current) return true;
     if (!await resolveLeave(guard.evaluateReadingAiDismiss())) return false;
@@ -353,8 +372,9 @@ export default function App() {
 
   const launchReadingAi = useCallback((launch: ReadingAiLaunch) => {
     void (async () => {
+      if (!await leaveNotes()) return;
       if (!await dismissReadingAi()) return;
-      setShowCards(false);
+      showFilesPage();
       setAiMenuOpen(false);
       setLibraryQaKey(null);
       if (!isDocChatLaunch(launch)) setStudio(null);
@@ -366,35 +386,34 @@ export default function App() {
         showRight("studio");
       }
     })();
-  }, [dismissReadingAi, showRight]);
+  }, [leaveNotes, dismissReadingAi, showRight, showFilesPage]);
 
   const openLibraryQa = useCallback(() => {
     void (async () => {
+      if (!await leaveNotes()) return;
       if (!await dismissReadingAi()) return;
-      setShowCards(false);
-      setShowKnowledge(false);
+      showFilesPage();
       setAiMenuOpen(false);
       setReadingAi(null);
       setStudio(null);
       setLibraryQaKey(Date.now());
       showRight("studio");
     })();
-  }, [dismissReadingAi, showRight]);
+  }, [leaveNotes, dismissReadingAi, showRight, showFilesPage]);
 
   /** 工作室：生成摘要、测验与闪卡；给了产物 id 时直接打开那份产物。 */
   const openStudio = useCallback((artifactId?: string) => {
     void (async () => {
+      if (!await leaveNotes()) return;
       if (!await dismissReadingAi()) return;
-      setShowCards(false);
-      setShowKnowledge(false);
-      setShowReview(false);
+      showFilesPage();
       setAiMenuOpen(false);
       setReadingAi(null);
       setLibraryQaKey(null);
       setStudio({ key: Date.now(), ...(artifactId ? { artifactId } : {}) });
       showRight("studio");
     })();
-  }, [dismissReadingAi, showRight]);
+  }, [leaveNotes, dismissReadingAi, showRight, showFilesPage]);
 
   const openKnowledge = useCallback(() => {
     void (async () => {
@@ -607,6 +626,45 @@ export default function App() {
 
   useEffect(() => { if (isTauri()) void reloadStore().catch(e => setNotice(`读取工作台失败：${String(e)}`)); }, [reloadStore]);
 
+  /* `oneomi folder` / `oneomi pin`（用户或 agent 在终端里跑）直接改 sidebar.json。
+     以前界面只在启动时读一次，CLI 改完要重启才看得到。窗口可见时每 5 秒、
+     以及切回窗口时比一次文件指纹，变了才重读。 */
+  const sidebarFingerprintRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isTauri()) return;
+    let dead = false;
+    const check = async () => {
+      if (document.visibilityState === "hidden") return;
+      try {
+        const snapshot = await store.readSidebarSnapshot();
+        if (dead) return;
+        const previous = sidebarFingerprintRef.current;
+        sidebarFingerprintRef.current = snapshot.fingerprint;
+        if (previous !== null && previous !== snapshot.fingerprint) applySidebar(snapshot.value);
+      } catch { /* 读不出来时由正常的读写路径报错，这里不重复提示 */ }
+    };
+    void check();
+    const timer = setInterval(() => void check(), 5_000);
+    const onVisible = () => void check();
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      dead = true;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [applySidebar]);
+
+  /* 启动迁移失败或数据来自更新版本时，必须让用户看到。 */
+  useEffect(() => {
+    if (!isTauri()) return;
+    void api.dataMigrationStatus().then(status => {
+      const text = migrationNotice(status);
+      if (text) setNotice(text);
+    }).catch(e => setNotice(`读取数据迁移状态失败：${String(e)}`));
+  }, []);
+
   /* ── 原生菜单事件 ── */
   useEffect(() => {
     if (!isTauri()) return;
@@ -651,6 +709,8 @@ export default function App() {
     if (!isTauri()) return;
     let dead = false;
     const tick = async () => {
+      // 窗口不可见时不轮询；切回来时 visibilitychange 立刻补一次。
+      if (document.visibilityState === "hidden") return;
       const r = await api.agentStatus().catch(() => null);
       if (!dead && r) {
         setAgentOnline(r.online);
@@ -660,7 +720,9 @@ export default function App() {
     };
     tick();
     const h = setInterval(tick, 2000);
-    return () => { dead = true; clearInterval(h); };
+    const onVisible = () => { if (document.visibilityState !== "hidden") void tick(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { dead = true; clearInterval(h); document.removeEventListener("visibilitychange", onVisible); };
   }, []);
 
   /* ── 应用内连接（2.0 E1）：用户勾选过「启动时自动连接」才启动 watch ── */
@@ -1134,8 +1196,21 @@ export default function App() {
     await openPaths(Array.isArray(picked) ? picked : [picked]);
   }, [openPaths]);
 
+  /**
+   * 关闭分屏前问一声：副视图里可以新建标注，卸载时草稿会丢。
+   * 🔴 以前副视图不上报草稿，关闭或换文件时标注直接丢掉。
+   */
+  const closeSplit = useCallback(async () => {
+    if (!await resolveLeave(guard.evaluateSplitDismiss())) return false;
+    guard.report("splitAnnotations", { dirty: false });
+    setSplit(null);
+    return true;
+  }, [guard, resolveLeave]);
+
   /** 2.0 G1：在右边打开一篇文档（或同一篇的另一处）。 */
   const openSplit = useCallback(async (target: string) => {
+    if (!await resolveLeave(guard.evaluateSplitDismiss())) return;
+    guard.report("splitAnnotations", { dirty: false });
     try {
       const file = await api.probeFile(target);
       if (!SPLIT_KINDS.includes(file.kind)) {
@@ -1147,7 +1222,7 @@ export default function App() {
     } catch (error) {
       setNotice(`分屏打开失败：${error instanceof Error ? error.message : String(error)}`);
     }
-  }, []);
+  }, [guard, resolveLeave]);
   const pickSplitFile = useCallback(async () => {
     const picked = await openDialog({ multiple: false, title: "选择要在右边打开的文件" });
     if (typeof picked === "string") await openSplit(picked);
@@ -1484,15 +1559,17 @@ export default function App() {
     const extension = file.path.split(".").pop()?.toLowerCase() ?? "";
     switch (file.kind) {
       case "pdf":
-        return <PdfViewer key={file.path} path={file.path} page={file.page} onPageCount={setPageCount} onPageChange={setPage} onVisiblePageChange={setPage} />;
+        return <PdfViewer key={file.path} path={file.path} page={file.page} onPageCount={setPageCount} onPageChange={setPage} onVisiblePageChange={setPage}
+          onDraftChange={onSplitAnnotationDraftChange} onSavingChange={onSplitAnnotationSavingChange} />;
       case "epub":
         return <EpubViewer key={file.path} path={file.path} page={file.page} onPageCount={setPageCount} onPageChange={setPage}
-          reader={reader} fontStack={fontById(reader.settings.mdFontFamily).stack} />;
+          reader={reader} fontStack={fontById(reader.settings.mdFontFamily).stack}
+          onAnnotationDraftChange={onSplitAnnotationDraftChange} onAnnotationSavingChange={onSplitAnnotationSavingChange} />;
       case "code":
         if (extension !== "txt" && extension !== "text") return <CodeViewer key={file.path} path={file.path} />;
-        return <DocViewer key={file.path} path={file.path} />;
+        return <DocViewer key={file.path} path={file.path} onAnnotationDraftChange={onSplitAnnotationDraftChange} onAnnotationSavingChange={onSplitAnnotationSavingChange} />;
       default:
-        return <DocViewer key={file.path} path={file.path} />;
+        return <DocViewer key={file.path} path={file.path} onAnnotationDraftChange={onSplitAnnotationDraftChange} onAnnotationSavingChange={onSplitAnnotationSavingChange} />;
     }
   };
 
@@ -1641,7 +1718,7 @@ export default function App() {
                   onClick={() => { setBilingualPanelOpen(false); setReaderPanelOpen(open => !open); }}>Aa</button>}
                 {SPLIT_KINDS.includes(probe.kind) && <button type="button" className={`tool-btn${split ? " on" : ""}`} aria-pressed={Boolean(split)}
                   title={split ? "关闭分屏" : "分屏对照：右边打开同一篇的另一处，可在右上角换成别的文档"}
-                  onClick={() => { if (split) setSplit(null); else void openSplit(probe.path); }}>分屏</button>}
+                  onClick={() => { if (split) void closeSplit(); else void openSplit(probe.path); }}>分屏</button>}
                 {supportsBilingual && <button type="button" className={`tool-btn${bilingualPanelOpen || bilingualMode !== "original" ? " on" : ""}`}
                   title={`双语对照：${MODE_LABELS[bilingualMode]}`} aria-label="双语对照" aria-expanded={bilingualPanelOpen}
                   onClick={() => { setReaderPanelOpen(false); setBilingualPanelOpen(open => !open); }}>译</button>}
@@ -1694,7 +1771,7 @@ export default function App() {
                 onPickOther={() => void pickSplitFile()}
                 onPage={async (next) => { updateSplit(split.path, { page: next }); return true; }}
                 onSync={setSplitSync}
-                onClose={() => setSplit(null)}
+                onClose={() => void closeSplit()}
               >
                 {renderSplitViewer(split)}
               </SplitPane>

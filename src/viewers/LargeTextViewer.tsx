@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { api } from "../lib/api";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 const TEXT_PAGE_BYTES = 256 * 1024;
@@ -159,11 +159,7 @@ export function LargeTextViewer({ path }: LargeTextViewerProps) {
 
     void (async () => {
       try {
-        const raw = await invoke<unknown>("text_page", {
-          path,
-          offset,
-          maxBytes: TEXT_PAGE_BYTES,
-        });
+        const raw: unknown = await api.textPage(path, offset, TEXT_PAGE_BYTES);
         const next = parseTextPage(raw);
         if (dead || generation !== requestGeneration.current) return;
         if (fingerprint.current && fingerprint.current !== next.fingerprint) {

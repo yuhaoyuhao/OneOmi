@@ -117,6 +117,32 @@ mod registry_tests {
     ///    只会在那一刻报 "command not found"，功能静默失灵（PPTX 字体包
     ///    的空 catch 还会把错误一起吞掉）。这里把「定义了」和「注册了」
     ///    两件事绑在一张表上，新增命令忘了登记就会红。
+    /// src 下所有 .rs 文件，**含子目录**（`knowledge/`）。
+    /// 🔴 以前两条守卫测试用非递归的 read_dir：在 `src/knowledge/*.rs` 里新加的命令
+    ///    没注册、或在主线程跑，测试都不会报错。
+    fn rust_sources(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(dir).expect("读 src 目录失败") {
+            let path = entry.expect("目录项读取失败").path();
+            if path.is_dir() {
+                out.extend(rust_sources(&path));
+            } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+                out.push(path);
+            }
+        }
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn source_scan_reaches_submodules() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        assert!(
+            rust_sources(&src).iter().any(|path| path.ends_with("knowledge/question.rs")),
+            "守卫测试的源码扫描没有进入 src/knowledge/"
+        );
+    }
+
     #[test]
     fn every_command_is_registered() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -153,11 +179,7 @@ mod registry_tests {
         );
 
         let mut declared: Vec<(String, String)> = Vec::new();
-        for entry in std::fs::read_dir(&src).expect("读 src 目录失败") {
-            let path = entry.expect("目录项读取失败").path();
-            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
-                continue;
-            }
+        for path in rust_sources(&src) {
             let file = path
                 .file_stem()
                 .and_then(|s| s.to_str())
@@ -223,11 +245,7 @@ mod registry_tests {
         ];
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut on_main_thread: Vec<String> = Vec::new();
-        for entry in std::fs::read_dir(&src).expect("读 src 目录失败") {
-            let path = entry.expect("目录项读取失败").path();
-            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
-                continue;
-            }
+        for path in rust_sources(&src) {
             let body = std::fs::read_to_string(&path).expect("读 .rs 失败");
             let mut plain_attribute = false;
             for line in body.lines() {

@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { api } from "../lib/api";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 const ROW_PAGE_SIZE = 200;
@@ -217,13 +217,7 @@ export function PagedTableViewer({ path, formulaPath }: PagedTableViewerProps) {
 
     void (async () => {
       try {
-        const raw = await invoke<unknown>("table_page", {
-          path: activePath,
-          startRow: rowStart,
-          rowCount: ROW_PAGE_SIZE,
-          startCol: colStart,
-          colCount: COLUMN_PAGE_SIZE,
-        });
+        const raw: unknown = await api.tablePage(activePath, rowStart, ROW_PAGE_SIZE, colStart, COLUMN_PAGE_SIZE);
         const next = parseTablePage(raw);
         if (dead || generation !== requestGeneration.current) return;
         const previousFingerprint = fingerprints.current.get(activePath);
@@ -315,11 +309,7 @@ export function PagedTableViewer({ path, formulaPath }: PagedTableViewerProps) {
     setSearchTruncated(false);
     void (async () => {
       try {
-        const raw = await invoke<unknown>("table_search", {
-          path: searchPath,
-          query: value,
-          delimiter: searchDelimiter,
-        });
+        const raw: unknown = await api.tableSearch(searchPath, value, searchDelimiter);
         const result = parseTableSearch(raw);
         if (generation !== searchGeneration.current || searchPath !== activePathRef.current) return;
         const previousFingerprint = fingerprints.current.get(searchPath);

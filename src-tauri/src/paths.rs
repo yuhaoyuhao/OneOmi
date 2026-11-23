@@ -119,10 +119,11 @@ fn canonicalize_candidate(path: &Path) -> Option<PathBuf> {
 /// the app's own state directory.  Keeping this check here makes command
 /// entry points use the same canonical-path boundary instead of each growing
 /// a subtly different variant.
-pub fn validate_external_path(path: &Path) -> Result<(), String> {
-    if !path.is_absolute() {
-        return Err("只接受绝对路径".into());
-    }
+/// 所有「前端给路径、后端写文件」的命令共用的数据目录闸门。
+///
+/// 数据目录里的文件只能经专门命令（write_app_data、模型设置等）带校验地修改；
+/// 通用写口（编辑器保存、导出、复制）一律拒绝。
+pub fn reject_data_dir(path: &Path) -> Result<(), String> {
     let data = data_dir()?;
     // This lexical check is intentionally local to the external-write gate.
     // `is_within` is also used as a positive sandbox check for reads; treating
@@ -131,6 +132,14 @@ pub fn validate_external_path(path: &Path) -> Result<(), String> {
     if path.starts_with(&data) || is_within(&data, path) {
         return Err("不能操作 OneOmi 的数据目录".into());
     }
+    Ok(())
+}
+
+pub fn validate_external_path(path: &Path) -> Result<(), String> {
+    if !path.is_absolute() {
+        return Err("只接受绝对路径".into());
+    }
+    reject_data_dir(path)?;
     let parent = path.parent().ok_or("目标没有父目录")?;
     if !parent.is_dir() {
         return Err(format!("目标目录不存在：{}", parent.display()));

@@ -294,6 +294,21 @@ export function AgentReview({ task, authorized, onClose, onFinished }: Props) {
         </p>
         {loadError && <p className="agent-review-error" role="alert">{loadError} <button type="button" onClick={() => void load()}>重试</button></p>}
         {data?.truncated && <p className="agent-review-warn">改动太多，只列出前一部分。处理完后会列出剩下的。</p>}
+        {data?.outside && data.outside.length > 0 && (
+          <details className="agent-review-warn" role="alert">
+            <summary>
+              原目录里有 {data.outside.length}{data.outsideTruncated ? "+" : ""} 个文件不是通过审阅副本改的，审阅管不到它们。
+              可能是你在任务期间手动改的，也可能是 agent 直接写了原目录。
+            </summary>
+            <ul>
+              {data.outside.map((item) => (
+                <li key={`${item.root}:${item.rel}`}>
+                  {item.kind === "added" ? "新增" : item.kind === "deleted" ? "删除" : "修改"} · {item.rel}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
 
         <div className="agent-review-body">
           <nav className="agent-review-files" aria-label="改动的文件">

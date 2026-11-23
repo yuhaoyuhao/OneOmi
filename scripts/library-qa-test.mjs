@@ -178,4 +178,15 @@ await typeQuestion("任何问题");
 ok("没有知识库时不能检索", button("检索证据")?.disabled === true);
 
 if (root) await act(async () => { root.unmount(); });
+
+{
+  // 方案 6.4：出处按钮只能有一份实现，其他组件都用 CitationButton。
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const dir = join(process.cwd(), "src/components");
+  const copies = readdirSync(dir)
+    .filter((name) => name.endsWith(".tsx") && name !== "CitationButton.tsx")
+    .filter((name) => readFileSync(join(dir, name), "utf8").includes('className="omi-library-qa-cite"'));
+  ok("出处按钮只在 CitationButton 里实现", copies.length === 0, copies.join(", "));
+}
 finish({ exit: true });

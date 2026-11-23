@@ -186,7 +186,9 @@ export const api = {
   agentSetupStatus: (agentName: AgentName = "codex") =>
     invoke<AgentSetupStatus>("agent_setup_status", { agentName }),
   /** 2.0 E1：由 App 启动并管理 watch。 */
-  agentHostStart: (agentName: AgentName) => invoke<AgentHostStatus>("agent_host_start", { agentName }),
+  /** 只受提示词约束的 agent 由后端检查 acknowledgedPromptOnly；值来自用户在接入向导里的确认。 */
+  agentHostStart: (agentName: AgentName, acknowledgedPromptOnly: boolean) =>
+    invoke<AgentHostStatus>("agent_host_start", { agentName, acknowledgedPromptOnly }),
   agentHostStop: () => invoke<AgentHostStatus>("agent_host_stop"),
   agentHostStatus: () => invoke<AgentHostStatus>("agent_host_status"),
   // ── 2.0 E2/E3：agent 任务的进度、控制与改动审阅 ──
@@ -226,6 +228,9 @@ export const api = {
   /** 空字符串表示删除这个配置的 key。 */
   modelKeySet: (profileId: string, key: string) =>
     invoke<ModelSettingsView>("model_key_set", { profileId, key }),
+  /** 用户确认配置文件里的新服务地址可信后，把已保存的 key 换绑到这个地址。 */
+  modelKeyConfirmHost: (profileId: string) =>
+    invoke<ModelSettingsView>("model_key_confirm_host", { profileId }),
   /** 用户主动点击才会调用；会向该配置的服务端发一次最小请求。 */
   modelTest: (profileId: string) => invoke<ModelTestResult>("model_test", { profileId }),
   dataMigrationStatus: () => invoke<DataMigrationStatus>("data_migration_status"),

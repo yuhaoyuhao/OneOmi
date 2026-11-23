@@ -63,7 +63,7 @@ const agentReview = loadTs("src/components/AgentReview.tsx", {
   "./AgentTaskCard": agentTaskCard,
 }, { compilerOptions: { isolatedModules: true } });
 const agentGuardBadge = loadTs("src/components/AgentGuardBadge.tsx", {
-  "../lib/agentGuards": loadPure("src/lib/agentGuards.ts"),
+  "../lib/agentGuards": loadTs("src/lib/agentGuards.ts", { "./platform": { isWindows: () => false } }, { compilerOptions: { isolatedModules: true } }),
 }, { compilerOptions: { isolatedModules: true } });
 const { ChatPanel } = loadTs("src/components/ChatPanel.tsx", {
   "../lib/api": { api: apiBoundary },

@@ -11,6 +11,9 @@
 //! 例外是恢复会**新建**的文件：恢复前的副本在清单的 `removes` 里记下它们，撤销时删除，
 //! 数据目录（包括数据版本）因此回到恢复前的样子。
 //!
+//! 知识库的用户配置（库目录、排除规则、来源标签）在 `knowledge-libraries.json` 里，
+//! 随备份导出；恢复后由 `knowledge::import_config_after_restore` 补回到索引。
+//!
 //! 不在范围内：`knowledge.sqlite3`（知识库索引，可以从原文件重建）、翻译与 OCR 缓存
 //! （`pdf-ocr-*`）、agent 任务目录与审阅副本。
 
@@ -116,7 +119,18 @@ pub fn data_backup_inspect(dir: String) -> Result<BackupInfo, String> {
 #[tauri::command(async)]
 pub fn data_restore(dir: String) -> Result<RestoreResult, String> {
     let data = crate::paths::data_dir()?;
-    restore(&data, &absolute(&dir)?, now_secs())
+    let result = restore(&data, &absolute(&dir)?, now_secs())?;
+    // 备份里的知识库配置（库目录、排除规则、来源标签）要补回到知识库索引里；
+    // 索引本身不在备份里，库补回后由正常扫描重建。
+    match crate::knowledge::import_config_after_restore() {
+        Ok(skipped) => {
+            for item in skipped {
+                eprintln!("[backup] 备份里的知识库没有补回：{item}");
+            }
+        }
+        Err(error) => eprintln!("[backup] 补回知识库配置失败：{error}"),
+    }
+    Ok(result)
 }
 
 fn now_secs() -> u64 {

@@ -113,6 +113,12 @@ let invoke = async (command, args) => {
 
 const purifier = nativeRequire("dompurify");
 const readingPalette = { id: "dark", background: "#1d1f1c", text: "#dadcd4", muted: "#9da296", link: "#a5c391", dark: true };
+// 阅读进度的内存假实现：记下 record 调用，不写盘。
+const readingRecords = [];
+const fakeReading = {
+  records: readingRecords, ready: true, error: null,
+  record: (input) => { readingRecords.push(input); }, flush: () => {}, remove: () => {}, clear: () => {},
+};
 function compileViewer() {
   // 标注层（2.0 B8）另有 epub-annotations-test 覆盖；这里只测阅读器本身。
   return loadTs("src/viewers/EpubViewer.tsx", {
@@ -120,6 +126,7 @@ function compileViewer() {
     dompurify: purifier,
     "./EpubAnnotationLayer": { EpubAnnotationLayer: () => null },
     "../lib/readerSettings": { useReadingPalette: () => readingPalette },
+    "../lib/readingProgress": { useReadingProgress: () => fakeReading, fileNameOf: (path) => path.split("/").pop() },
     ...bilingualModules(),
   });
 }
@@ -248,6 +255,9 @@ assert(nextButton);
 await act(async () => { nextButton.click(); await new Promise((resolve) => setTimeout(resolve, 5)); });
 assert(host.textContent.includes("第一章"));
 assert(calls.some((entry) => entry.command === "pageChange" && entry.value === 2));
+// 翻章写进阅读进度（reading-progress.json），不再只存 localStorage。
+assert(readingRecords.some((entry) => entry.page === 2 && entry.kind === "document" && entry.pageCount > 0), "翻章必须记入阅读进度");
+console.log("✓ Chapter changes are recorded in reading progress");
 
 const searchButton = [...host.querySelectorAll("button")].find((button) => button.textContent === "搜索");
 assert(searchButton);

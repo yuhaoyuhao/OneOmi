@@ -35,7 +35,7 @@ export function writeAutoConnect(enabled: boolean): void {
 
 interface HostApi {
   agentHostStatus: () => Promise<AgentHostStatus>;
-  agentHostStart: (agent: AgentName) => Promise<AgentHostStatus>;
+  agentHostStart: (agent: AgentName, acknowledgedPromptOnly: boolean) => Promise<AgentHostStatus>;
 }
 
 /**
@@ -50,7 +50,7 @@ export async function autoConnectAgent(host: HostApi): Promise<"disabled" | "ski
   try {
     const current = await host.agentHostStatus();
     if (current.online || current.hosted) return "skipped";
-    await host.agentHostStart(agent);
+    await host.agentHostStart(agent, true);
     return "started";
   } catch {
     return "failed";

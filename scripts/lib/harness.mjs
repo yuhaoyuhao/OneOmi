@@ -69,6 +69,14 @@ export function createChecks() {
  */
 let motionModule = null;
 const MOTION_SPECIFIER = /^\.\.?\/(?:lib\/)?motion$/;
+let citationModule = null;
+/** 共用的出处按钮：面板测试用真身，保证三个面板的出处行为被一起测到。 */
+const CITATION_SPECIFIER = /^\.\.?\/(?:components\/)?CitationButton$/;
+/**
+ * 组件经 `api.ts` 调后端。测试只桩了 `@tauri-apps/api/core` 时，用真身 api.ts 并把同一个
+ * invoke 桩传进去：测试照旧按命令名断言，组件也不必为了好测而绕过 api.ts 直接 invoke。
+ */
+const API_SPECIFIER = /^\.\.?\/(?:lib\/)?api$/;
 /**
  * 三种阅读器共用的标注编辑流程（src/components/AnnotationEditor.tsx）默认给真身，
  * 它的依赖沿用阅读器自己的替身：标注存储、确认框、选区工具条必须与阅读器是同一份。
@@ -101,11 +109,16 @@ export function loadTs(path, stubs = {}, options = {}) {
     fileName: sourcePath,
   }).outputText;
   let editorModule = null;
+  let apiModule = null;
   const localRequire = (specifier) => {
     if (Object.hasOwn(stubs, specifier)) return stubs[specifier];
     if (specifier.endsWith(".css")) return {};
     const resolved = options.resolve?.(specifier);
     if (resolved === undefined && MOTION_SPECIFIER.test(specifier)) return (motionModule ??= loadTs("src/lib/motion.ts"));
+    if (resolved === undefined && CITATION_SPECIFIER.test(specifier)) return (citationModule ??= loadTs("src/components/CitationButton.tsx"));
+    if (resolved === undefined && API_SPECIFIER.test(specifier) && Object.hasOwn(stubs, "@tauri-apps/api/core")) {
+      return (apiModule ??= loadTs("src/lib/api.ts", { "@tauri-apps/api/core": stubs["@tauri-apps/api/core"] }));
+    }
     if (resolved === undefined && ANNOTATION_EDITOR_SPECIFIER.test(specifier)) return (editorModule ??= annotationEditorFor(stubs));
     return resolved === undefined ? nativeRequire(specifier) : resolved;
   };

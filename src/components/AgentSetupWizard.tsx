@@ -122,7 +122,7 @@ export function AgentSetupWizard({ onClose, onConnected }: Props) {
     setConnecting(true);
     setError(null);
     try {
-      setHost(await api.agentHostStart(agent));
+      setHost(await api.agentHostStart(agent, readGuardAck(agent)));
     } catch (reason) {
       setError(`连接失败：${message(reason)}`);
       setLogOpen(true);

@@ -159,7 +159,7 @@ function main() {
     for (const p of paths) {
       if (!existsSync(p)) { rejected.push({ path: p, why: "文件不存在" }); continue; }
       if (!known.has(p)) {
-        rejected.push({ path: p, why: "OneOomi 还没见过这个文件（先用 oneomi open 打开一次）" });
+        rejected.push({ path: p, why: "OneOmi 还没见过这个文件（先用 oneomi open 打开一次）" });
         continue;
       }
       accepted.push(p);

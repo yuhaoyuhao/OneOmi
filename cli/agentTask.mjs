@@ -252,6 +252,7 @@ export function createTask({ session, agent, ask, workdirs, limits = DEFAULT_LIM
       state: "running",
       outcome: null,
       note: "",
+      watchPid: process.pid,
       roots,
       scratch: join(dir, "scratch"),
       runs: [],

@@ -248,10 +248,23 @@ fn launch(mut command: Command, agent_name: &str) -> Result<Value, String> {
     Ok(status())
 }
 
-pub(crate) fn start(app: &tauri::AppHandle, agent_name: &str) -> Result<Value, String> {
+/// 进程层面拦不住、两条红线只写在提示词里的 agent。出处同 `AGENT_NAMES`。
+pub(crate) const PROMPT_ONLY_AGENTS: [&str; 2] = ["minimax", "hermes"];
+
+/// 启动前的检查。只受提示词约束的 agent 必须带上用户的确认，
+/// 这条规则在后端执行：前端任何入口（向导、自动连接）漏了确认都启动不了。
+fn check_start(agent_name: &str, acknowledged_prompt_only: bool) -> Result<(), String> {
     if !AGENT_NAMES.contains(&agent_name) {
         return Err("agentName 只支持 claude / codex / minimax / hermes".into());
     }
+    if PROMPT_ONLY_AGENTS.contains(&agent_name) && !acknowledged_prompt_only {
+        return Err(format!("{agent_name} 只受提示词约束，连接前必须在接入向导里确认"));
+    }
+    Ok(())
+}
+
+pub(crate) fn start(app: &tauri::AppHandle, agent_name: &str, acknowledged_prompt_only: bool) -> Result<Value, String> {
+    check_start(agent_name, acknowledged_prompt_only)?;
     {
         let mut state = state().lock();
         reap(&mut state);
@@ -355,8 +368,13 @@ pub fn shutdown() {
 }
 
 #[tauri::command]
-pub async fn agent_host_start(app: tauri::AppHandle, agent_name: String) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || start(&app, &agent_name))
+pub async fn agent_host_start(
+    app: tauri::AppHandle,
+    agent_name: String,
+    acknowledged_prompt_only: Option<bool>,
+) -> Result<Value, String> {
+    let acknowledged = acknowledged_prompt_only.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || start(&app, &agent_name, acknowledged))
         .await
         .map_err(|error| format!("后台任务失败：{error}"))?
 }
@@ -382,6 +400,17 @@ mod tests {
         let contract: Value = serde_json::from_str(include_str!("../resources/agent-contract.json")).unwrap();
         let names: Vec<&str> = contract["agents"]["all"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
         assert_eq!(names, AGENT_NAMES);
+        let prompt_only: Vec<&str> = contract["agents"]["promptOnly"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+        assert_eq!(prompt_only, PROMPT_ONLY_AGENTS);
+    }
+
+    #[test]
+    fn prompt_only_agents_need_an_acknowledgement_to_start() {
+        assert!(check_start("minimax", false).unwrap_err().contains("确认"));
+        assert!(check_start("hermes", false).is_err());
+        assert!(check_start("hermes", true).is_ok());
+        assert!(check_start("codex", false).is_ok());
+        assert!(check_start("nobody", true).is_err());
     }
 
     #[test]

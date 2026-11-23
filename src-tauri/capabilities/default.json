@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "OneOmi 的权限面，刻意收窄。\n\n🔴 应用的所有文件 IO 都走 Rust 后端的 #[tauri::command]，那里有路径闸门\n   与大小上限。所以这里**不注册 fs 插件** —— 前端拿不到任意文件读写能力，\n   只能调那几个被审查过的命令。\n\n🔴 不注册 shell 插件，也不注册任何网络客户端插件：OneOmi 完全离线运行。\n   （主 webview 的内容安全策略在 tauri.conf.json 的 app.security.csp 里另行收窄。）\n\n🔴 opener 的三项权限是**被真实使用**的，不要按「前端看起来没 import」删掉：\n   · allow-open-url    —— 文档预览里点链接要交给系统浏览器（后端 open_url\n                          只放行 http/https 并按 RFC 3986 解析协议）；\n   · allow-open-path   —— 用系统默认程序打开本地文件；\n   · allow-reveal-item-in-dir —— 在访达中显示。\n   后两项走的是后端 open_external / reveal_in_finder 命令，插件权限保留在\n   这里是为了让前端直接调用插件时同样可用。",
+  "description": "OneOmi 的权限面，刻意收窄。\n\n🔴 应用的所有文件 IO 都走 Rust 后端的 #[tauri::command]，这里**不注册 fs 插件**。\n   读：OneOmi 是文件阅读器，读命令（read_text_file、read_binary_file、list_dir）\n   只限大小、不限路径，前端能读用户有权读的任何文件。\n   写：编辑器保存、导出、复制共用 paths::reject_data_dir，不能写数据目录；\n   数据目录只经 write_app_data（文件名白名单，模型配置等保留文件除外）与专门命令修改。\n\n🔴 不注册 shell 插件，也不注册任何网络客户端插件：OneOmi 完全离线运行。\n   （主 webview 的内容安全策略在 tauri.conf.json 的 app.security.csp 里另行收窄。）\n\n🔴 opener 的三项权限是**被真实使用**的，不要按「前端看起来没 import」删掉：\n   · allow-open-url    —— 文档预览里点链接要交给系统浏览器（后端 open_url\n                          只放行 http/https 并按 RFC 3986 解析协议）；\n   · allow-open-path   —— 用系统默认程序打开本地文件；\n   · allow-reveal-item-in-dir —— 在访达中显示。\n   后两项走的是后端 open_external / reveal_in_finder 命令，插件权限保留在\n   这里是为了让前端直接调用插件时同样可用。",
   "windows": ["main"],
   "permissions": [
     "core:default",

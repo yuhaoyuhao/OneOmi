@@ -19,6 +19,7 @@ import {
 import { createStudyCards, readStudyCards } from "../lib/studyCards";
 import "./knowledge.css";
 import "./library-qa.css";
+import { CitationButton } from "./CitationButton";
 import "./studio.css";
 
 export interface StudioPanelProps {
@@ -548,7 +549,7 @@ function ArtifactView({ artifact, saved, onOpenSource, onError }: ArtifactViewPr
     : citations.map((citation, index) => {
       const ref = resolveCitation(context, citation);
       return ref
-        ? <button type="button" key={`${citation.evidenceId}-${index}`} className="omi-library-qa-cite" title={`${ref.label}\n「${citation.quote}」`} aria-label={`出处 E${ref.number}：${ref.label}`} onClick={() => void onOpenSource(ref.source, ref.expectedHash)}>E{ref.number}</button>
+        ? <CitationButton key={`${citation.evidenceId}-${index}`} number={ref.number} label={ref.label} quote={citation.quote} onOpen={() => void onOpenSource(ref.source, ref.expectedHash)} />
         : null;
     });
 

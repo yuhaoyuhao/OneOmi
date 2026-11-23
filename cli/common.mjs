@@ -14,6 +14,14 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
+/**
+ * 数据锁超过这个时长算陈旧。与 channel.mjs 的 LOCK_STALE_MS、Rust 的 store::LOCK_STALE 相同，
+ * 出处是 resources/agent-channel.json 的 lockStaleMs（cli-selftest-test 核对）。
+ * 🔴 不从 channel.mjs 导入：channel.mjs 在加载时就按 ONEOMI_HOME 定下数据目录，
+ *    从这里导入会让它提前加载。
+ */
+export const DATA_LOCK_STALE_MS = 60_000;
+
 // ─────────────────────────── HTML ───────────────────────────
 
 /**
@@ -296,9 +304,9 @@ export function acquireDataFileLock(file, { timeout = 5_000 } = {}) {
       try {
         const owner = JSON.parse(readFileSync(join(dir, "owner"), "utf8"));
         const age = Date.now() - Number(owner?.at ?? 0);
-        stale = !pidAlive(Number(owner?.pid)) || !Number.isFinite(age) || age > 60_000;
+        stale = !pidAlive(Number(owner?.pid)) || !Number.isFinite(age) || age > DATA_LOCK_STALE_MS;
       } catch {
-        try { stale = Date.now() - statSync(dir).mtimeMs > 60_000; } catch { stale = true; }
+        try { stale = Date.now() - statSync(dir).mtimeMs > DATA_LOCK_STALE_MS; } catch { stale = true; }
       }
       if (stale) {
         rmSync(dir, { recursive: true, force: true });

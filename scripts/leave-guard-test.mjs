@@ -94,4 +94,16 @@ console.log("\nLeaveGuard\n");
   ok("discardDrafts 不会清掉 busy", g.anyPending() && g.evaluate("file").kind === "blocked");
 }
 
+{
+  // 分屏副视图的标注草稿：关分屏、换副视图文件、关应用时拦；主视图切文件时副视图不卸载，不拦。
+  const g = new LeaveGuard();
+  ok("副视图没有草稿时关分屏直接放行", g.evaluateSplitDismiss().kind === "allow");
+  g.report("splitAnnotations", { dirty: true });
+  ok("副视图有草稿时关分屏要确认", g.evaluateSplitDismiss().kind === "confirm");
+  ok("主视图切文件不受副视图草稿影响", g.evaluate("file").kind === "allow");
+  ok("关闭应用时算上副视图草稿", g.evaluate("app").kind === "confirm" && g.anyPending());
+  g.report("splitAnnotations", { dirty: false, busy: true });
+  ok("副视图标注保存中时关分屏被拦下", g.evaluateSplitDismiss().kind === "blocked");
+}
+
 finish({ exit: true });

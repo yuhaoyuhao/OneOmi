@@ -13,7 +13,7 @@ const { createRoot } = await import("react-dom/client");
 
 const pure = (path, resolve = () => undefined) => loadTs(path, {}, { compilerOptions: { isolatedModules: true }, resolve });
 const agentNames = pure("src/lib/agentNames.ts");
-const guards = pure("src/lib/agentGuards.ts");
+const guards = pure("src/lib/agentGuards.ts", (specifier) => (specifier === "./platform" ? { isWindows: () => false } : undefined));
 const connection = pure("src/lib/agentConnection.ts", (specifier) => (specifier === "./agentNames" ? agentNames : specifier === "./agentGuards" ? guards : specifier === "./api" ? {} : undefined));
 const badge = loadTs("src/components/AgentGuardBadge.tsx", { "../lib/agentGuards": guards }, { compilerOptions: { isolatedModules: true } });
 

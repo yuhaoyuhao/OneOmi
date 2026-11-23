@@ -108,6 +108,7 @@ fn main() {
             oneomi_lib::model::model_settings_get,
             oneomi_lib::model::model_settings_save,
             oneomi_lib::model::model_key_set,
+            oneomi_lib::model::model_key_confirm_host,
             oneomi_lib::model::model_test,
             oneomi_lib::migrate::data_migration_status,
             oneomi_lib::data_backup::data_export,

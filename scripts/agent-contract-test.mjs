@@ -16,7 +16,7 @@ const { ok, finish } = createChecks();
 const contract = JSON.parse(readSource("src-tauri/resources/agent-contract.json"));
 const pure = { compilerOptions: { isolatedModules: true } };
 const names = loadTs("src/lib/agentNames.ts", {}, pure);
-const guards = loadTs("src/lib/agentGuards.ts", { "./agentNames": names }, pure);
+const guards = loadTs("src/lib/agentGuards.ts", { "./agentNames": names, "./platform": { isWindows: () => false } }, pure);
 const sessions = loadTs("src/lib/chatSessions.ts", {}, pure);
 
 const sameSet = (a, b) => a.length === b.length && [...a].sort().join("\n") === [...b].sort().join("\n");
@@ -44,6 +44,21 @@ console.log("\nagent 契约\n");
   ok("CLI 的仅提示词约束名单与契约一致", sameSet([...chat.PROMPT_ONLY_AGENTS], promptOnly));
   const frontPromptOnly = Object.entries(guards.AGENT_GUARDS).filter(([, guard]) => guard.level === "prompt").map(([name]) => name);
   ok("前端的仅提示词约束名单与契约一致", sameSet(frontPromptOnly, promptOnly), frontPromptOnly.join(","));
+  // 界面的护栏级别与说明由 CLI 的 AGENT_SPECS 推出，不再各写各的。
+  for (const windows of [false, true]) {
+    const front = guards.agentGuards(windows);
+    for (const [name, spec] of Object.entries(chat.AGENT_SPECS)) {
+      ok(`${name} 的护栏级别与 CLI 一致（${windows ? "Windows" : "macOS"}）`, front[name].level === spec.guard, `${front[name].level} ≠ ${spec.guard}`);
+      const claimsOriginalGuard = front[name].summary.includes("文件工具不能改原目录");
+      ok(`${name} 的「文件工具不能改原目录」说法与 CLI 一致（${windows ? "Windows" : "macOS"}）`,
+        claimsOriginalGuard === spec.originalGuard[windows ? "windows" : "posix"]);
+    }
+  }
+  // 原目录规则确实出现在 claude 的 macOS 命令里、不出现在 Windows 命令里。
+  const posixClaude = chat.AGENT_SPECS.claude.posix({ originals: ["/Users/u/docs"] });
+  const windowsClaude = chat.AGENT_SPECS.claude.windows({ originals: ["C:\\docs"] });
+  ok("claude 的 macOS 命令带原目录规则", posixClaude.includes("Edit(//Users/u/docs/**)"));
+  ok("claude 的 Windows 命令不带原目录规则", !windowsClaude.includes("Edit("));
 }
 
 // ── 任务目录 ──

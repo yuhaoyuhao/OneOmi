@@ -129,6 +129,18 @@ export function ModelSettingsPanel({ onClose }: Props) {
     setNotice("已删除。");
   });
 
+  const confirmHost = () => run(async () => {
+    if (selection.kind !== "profile") return;
+    const bound = view?.hostChanged?.[selection.id];
+    const confirmed = await confirmDialog(
+      `这个 key 原本用于 ${bound}，配置文件里的服务地址现在是 ${draft.baseUrl}。\n\n只有在你自己改了地址时才确认。地址如果不是你改的，可能被其他程序改写过，请删除这个配置或重新填写地址。`,
+      { title: "确认新的服务地址", kind: "warning" },
+    );
+    if (!confirmed) return;
+    setView(await api.modelKeyConfirmHost(selection.id));
+    setNotice("已确认。key 改为用于新的服务地址。");
+  });
+
   const assign = (task: "reading" | "knowledgeCheck", id: string) => run(async () => {
     if (!settings) return;
     await save({ ...settings, assignments: { ...settings.assignments, [task]: id } });
@@ -151,6 +163,7 @@ export function ModelSettingsPanel({ onClose }: Props) {
   const editing = selection.kind !== "codex";
   const savedId = selection.kind === "profile" ? selection.id : null;
   const hasKey = savedId ? Boolean(view?.keys[savedId]) : false;
+  const boundHost = savedId ? view?.hostChanged?.[savedId] : undefined;
   const testFor = (id: string) => (test?.id === id ? test.result : null);
   const formReady = draft.label.trim().length > 0 && draft.baseUrl.trim().length > 0 && draft.model.trim().length > 0;
 
@@ -168,6 +181,13 @@ export function ModelSettingsPanel({ onClose }: Props) {
 
         {!view && !error && <div className="model-settings-loading">正在读取…</div>}
 
+        {view?.loadError && (
+          <div className="model-settings-test is-failed" role="alert">
+            <strong>模型配置文件读不出来：{view.loadError}</strong>
+            <span>下面显示的是默认配置。重新配置并保存会覆盖它；原文件会先另存为 model-settings.broken-*.json。在那之前，用到自定义模型的 AI 功能会报错。</span>
+          </div>
+        )}
+
         {view && settings && (
           <div className="model-settings-body">
             <nav className="model-settings-list" aria-label="模型配置">
@@ -178,7 +198,7 @@ export function ModelSettingsPanel({ onClose }: Props) {
               {profiles.map((profile) => (
                 <button type="button" key={profile.id} className={`model-settings-item${savedId === profile.id ? " is-active" : ""}`} onClick={() => select({ kind: "profile", id: profile.id })}>
                   <strong>{profile.label}</strong>
-                  <small>{kindLabel(profile.kind)} · {profile.model}{profile.requiresKey && !view.keys[profile.id] ? " · 缺少 key" : ""}</small>
+                  <small>{kindLabel(profile.kind)} · {profile.model}{view.hostChanged?.[profile.id] ? " · 地址已变，待确认" : profile.requiresKey && !view.keys[profile.id] ? " · 缺少 key" : ""}</small>
                 </button>
               ))}
               <h2>添加</h2>
@@ -246,7 +266,14 @@ export function ModelSettingsPanel({ onClose }: Props) {
                       <input type="password" value={keyInput} onChange={(event) => setKeyInput(event.target.value)} autoComplete="off" spellCheck={false} placeholder={hasKey ? "••••••••" : "粘贴 key"} />
                     </label>
                   )}
-                  <p className="model-settings-note">key 只保存在系统钥匙串，不写进配置文件，也不会再显示出来。</p>
+                  {boundHost && (
+                    <div className="model-settings-test is-failed" role="alert">
+                      <strong>服务地址已变，key 已暂停使用</strong>
+                      <span>key 原本用于 {boundHost}。确认地址是你改的之后才能继续使用；也可以重新填写 key。</span>
+                      <button type="button" className="model-settings-secondary" onClick={() => void confirmHost()} disabled={busy}>确认新地址</button>
+                    </div>
+                  )}
+                  <p className="model-settings-note">key 只保存在系统钥匙串，不写进配置文件，也不会再显示出来。key 只发往保存它时的服务地址。</p>
                   <div className="model-settings-actions">
                     <button type="submit" className="model-settings-primary" disabled={busy || !formReady}>保存</button>
                     {savedId && <button type="button" className="model-settings-secondary" onClick={() => void runTest(savedId)} disabled={busy}>测试连接</button>}

@@ -1,13 +1,14 @@
 name: CI
 
-# push 到 main、PR 自动跑测试；"打包" job 只在手动触发时运行。
+# push 到 main 或功能分支（feat/**、fix/**）、PR 自动跑测试；"打包" job 只在手动触发时运行。
+# 功能分支也跑：2.0 的开发全在功能分支上，以前推送不触发 CI，问题要等开 PR 才发现。
 #
 # 计费提醒（私有仓库）：macOS runner 按 10 倍分钟数计入免费额度，
 # Windows 按 2 倍，Linux 按 1 倍。mac 测试 job 是这个工作流里最贵的一项，
 # 所以同一个分支上的新提交会取消旧的运行（见 concurrency）。
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**", "fix/**"]
   pull_request:
   workflow_dispatch:
     inputs:

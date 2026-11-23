@@ -416,7 +416,7 @@ async function main() {
     return;
   }
   if (sub === "--version" || sub === "-v") {
-    process.stdout.write("oneomi 1.9.9\n");
+    process.stdout.write("oneomi 2.0.0\n");
     return;
   }
 

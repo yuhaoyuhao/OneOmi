@@ -54,11 +54,39 @@ fn read_json(path: &Path) -> Option<Value> {
 
 fn read_task(id: &str) -> Result<Value, String> {
     let dir = task_dir(id)?;
-    let task = read_json(&dir.join("task.json")).ok_or("任务不存在或已清理")?;
+    let mut task = read_json(&dir.join("task.json")).ok_or("任务不存在或已清理")?;
     if task.get("version").and_then(Value::as_u64) != Some(TASK_VERSION) || task.get("id").and_then(Value::as_str) != Some(id) {
         return Err("任务文件格式不对".into());
     }
+    settle_orphan(&dir, &mut task, crate::proc::pid_alive, crate::agent::is_agent_online);
     Ok(task)
+}
+
+/// 「运行中」的任务已经没有 watch 在跑（App 崩溃、watch 被杀、电脑重启）时，由 App 结算为中断。
+///
+/// 🔴 以前只有 watch 启动时的 `settleTasks` 会结算，watch 不再启动，任务就永远是「运行中」：
+///    取消没人执行，审阅和放弃又都要求任务已结束，用户无路可走。
+///    task.json 里有 watchPid 时看这个进程；旧任务没有 watchPid，看有没有 agent 在线。
+fn settle_orphan(dir: &Path, task: &mut Value, pid_alive: impl Fn(u32) -> bool, agent_online: impl Fn() -> bool) {
+    let state = task.get("state").and_then(Value::as_str).unwrap_or("");
+    if state != "running" && state != "paused" {
+        return;
+    }
+    let alive = match task.get("watchPid").and_then(Value::as_u64) {
+        Some(pid) => u32::try_from(pid).map(&pid_alive).unwrap_or(false),
+        None => agent_online(),
+    };
+    if alive {
+        return;
+    }
+    let Some(obj) = task.as_object_mut() else { return };
+    obj.insert("state".into(), json!("finished"));
+    obj.insert("outcome".into(), json!("interrupted"));
+    obj.insert("note".into(), json!("运行任务的 watch 已退出，任务中断；副本里的改动仍可审阅"));
+    obj.insert("updatedAt".into(), json!(crate::agent::chrono_now()));
+    if let Ok(bytes) = serde_json::to_vec_pretty(task) {
+        let _ = crate::store::atomic_write(&dir.join("task.json"), &bytes);
+    }
 }
 
 fn is_closed(dir: &Path) -> bool {
@@ -418,6 +446,55 @@ pub fn compute_changes(id: &str, decided: &Map<String, Value>) -> Result<(Vec<Ch
     Ok((changes, roots, false))
 }
 
+/// 审阅最多列出多少个「原目录里绕过副本的改动」。
+const MAX_OUTSIDE_CHANGES: usize = 200;
+
+/// 原目录里不经过审阅副本发生的改动：自建副本以来原文件被改、被删，或多出了新文件，
+/// 而副本里对应的文件没变。
+///
+/// 🔴 审阅副本只对 codex 的沙箱是硬边界。claude 的 Bash、minimax、hermes 都能直接写原目录，
+///    这些改动不会出现在「副本 vs 基线」的列表里。这里把它们列出来，界面据此提醒用户：
+///    审阅范围之外还有改动。用户自己在任务期间改的文件也会出现在这里。
+pub fn outside_changes(id: &str) -> Result<(Vec<Value>, bool), String> {
+    let dir = task_dir(id)?;
+    let task = read_task(id)?;
+    let roots = write_roots(&task, &dir);
+    let base = read_base(&dir, &task);
+    let mut out = Vec::new();
+    let mut push = |root: usize, rel: &str, kind: &str| -> bool {
+        if out.len() == MAX_OUTSIDE_CHANGES {
+            return true;
+        }
+        out.push(json!({ "root": root, "rel": rel, "kind": kind }));
+        false
+    };
+    for root in &roots {
+        let Some(before) = base.get(&root.index) else { continue };
+        let staged_now = scan_tree(&root.staged);
+        let original_now = scan_tree(&root.original);
+        for (rel, entry) in before {
+            // 副本里这个文件也改了：会作为普通改动出现在审阅里，并标冲突。
+            if staged_now.get(rel) != Some(&entry.0) {
+                continue;
+            }
+            let kind = match original_now.get(rel) {
+                None => "deleted",
+                Some(now) if original_changed(Some(*now), entry) => "modified",
+                Some(_) => continue,
+            };
+            if push(root.index, rel, kind) {
+                return Ok((out, true));
+            }
+        }
+        for rel in original_now.keys() {
+            if !before.contains_key(rel) && !staged_now.contains_key(rel) && push(root.index, rel, "added") {
+                return Ok((out, true));
+            }
+        }
+    }
+    Ok((out, false))
+}
+
 fn stamp_json(stamp: Option<FileStamp>) -> Value {
     stamp.map(|s| json!({ "size": s.size, "mtimeMs": s.mtime_ms })).unwrap_or(Value::Null)
 }
@@ -458,7 +535,15 @@ pub fn agent_task_changes(id: String) -> Result<Value, String> {
         .iter()
         .map(|root| json!({ "index": root.index, "original": root.original.to_string_lossy(), "staged": root.staged.to_string_lossy() }))
         .collect();
-    Ok(json!({ "changes": list, "roots": roots, "truncated": truncated, "closed": is_closed(&dir) }))
+    let (outside, outside_truncated) = outside_changes(&id)?;
+    Ok(json!({
+        "changes": list,
+        "roots": roots,
+        "truncated": truncated,
+        "closed": is_closed(&dir),
+        "outside": outside,
+        "outsideTruncated": outside_truncated,
+    }))
 }
 
 fn read_side(path: &Path) -> Value {
@@ -766,6 +851,60 @@ mod tests {
         Decision { root, rel: rel.into(), action: "accept".into(), content: None, expected: None, expected_staged: seen, force: false }
     }
 
+    #[test]
+    fn running_tasks_without_a_live_watch_are_settled_by_the_app() {
+        let f = fixture();
+        let dir = task_dir(&f.id).unwrap();
+        let mut task = read_json(&dir.join("task.json")).unwrap();
+        task["state"] = json!("running");
+        task["watchPid"] = json!(424242);
+        // watch 还活着：保持运行中。
+        let mut live = task.clone();
+        settle_orphan(&dir, &mut live, |_| true, || false);
+        assert_eq!(live["state"], "running");
+        // watch 不在了：结算为中断并落盘，审阅和放弃都能用。
+        settle_orphan(&dir, &mut task, |_| false, || true);
+        assert_eq!(task["state"], "finished");
+        assert_eq!(task["outcome"], "interrupted");
+        assert_eq!(read_json(&dir.join("task.json")).unwrap()["outcome"], "interrupted");
+        // 旧任务没有 watchPid：有 agent 在线就不动。
+        let mut old = json!({ "state": "paused" });
+        settle_orphan(&dir, &mut old, |_| false, || true);
+        assert_eq!(old["state"], "paused");
+        assert!(agent_task_discard(f.id.clone()).is_ok());
+    }
+
+    /// agent 绕过副本直接改原目录时，审阅要能列出来，不能只看副本。
+    #[test]
+    fn writes_that_bypass_the_review_copy_are_listed() {
+        let f = fixture();
+        assert!(outside_changes(&f.id).unwrap().0.is_empty());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        fs::write(f.docs.join("a.md"), "agent 直接改了原文件\n").unwrap();
+        fs::remove_file(f.docs.join("old.md")).unwrap();
+        fs::write(f.docs.join("new.md"), "直接新建\n").unwrap();
+        // 副本里改了的文件属于普通改动，不重复列。
+        fs::write(f.staged.join("sub/b.txt"), "副本里改\n").unwrap();
+        fs::write(f.docs.join("sub/b.txt"), "原文件也改\n").unwrap();
+        let (outside, truncated) = outside_changes(&f.id).unwrap();
+        assert!(!truncated);
+        let mut kinds: Vec<(String, String)> = outside
+            .iter()
+            .map(|item| (item["rel"].as_str().unwrap().to_string(), item["kind"].as_str().unwrap().to_string()))
+            .collect();
+        kinds.sort();
+        assert_eq!(
+            kinds,
+            vec![
+                ("a.md".into(), "modified".into()),
+                ("new.md".into(), "added".into()),
+                ("old.md".into(), "deleted".into()),
+            ]
+        );
+        let listed = agent_task_changes(f.id.clone()).unwrap();
+        assert_eq!(listed["outside"].as_array().unwrap().len(), 3);
+    }
+
     /// QA-05：上限只数未决改动；已处理的改动不挤掉后面的改动，最后一项处理完才结束审阅。
     #[test]
     fn large_reviews_list_the_rest_and_close_only_after_the_last_change() {
@@ -997,6 +1136,8 @@ mod tests {
         assert!(agent_task_control(f.id.clone(), "pause".into()).unwrap_err().contains("已经结束"));
         let mut task = read_task(&f.id).unwrap();
         task["state"] = json!("running");
+        // 运行它的 watch 还活着（用本进程代替），否则 App 会把它结算为中断。
+        task["watchPid"] = json!(std::process::id());
         fs::write(dir.join("task.json"), task.to_string()).unwrap();
         assert!(agent_task_control(f.id.clone(), "rm".into()).is_err());
         agent_task_control(f.id.clone(), "cancel".into()).unwrap();

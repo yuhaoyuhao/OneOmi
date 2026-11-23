@@ -139,7 +139,7 @@ export function useAgentChannel(ctx: UiContext, agentOnline: boolean) {
               await fail(
                 `截图失败：${String(e?.message ?? e)}
 ` +
-                "若是权限问题，请到「系统设置 → 隐私与安全性 → 屏幕录制」允许 OneOomi。",
+                "若是权限问题，请到「系统设置 → 隐私与安全性 → 屏幕录制」允许 OneOmi。",
               );
             }
           } else {

@@ -52,6 +52,9 @@ fn lock_owner_age(owner: &serde_json::Value) -> Option<u64> {
         .map(|now| now.saturating_sub(at))
 }
 
+/// 数据锁超过这个时长就算陈旧。CLI 的 LOCK_STALE_MS 与它相同，见 resources/agent-channel.json。
+pub(crate) const LOCK_STALE: std::time::Duration = std::time::Duration::from_secs(60);
+
 fn data_lock_is_stale(dir: &Path) -> bool {
     let owner = std::fs::read_to_string(dir.join("owner"))
         .ok()
@@ -59,7 +62,7 @@ fn data_lock_is_stale(dir: &Path) -> bool {
     if let Some(owner) = owner {
         if let Some(pid) = owner.get("pid").and_then(|value| value.as_i64()) {
             let alive = u32::try_from(pid).is_ok_and(|pid| pid > 0 && crate::proc::pid_alive(pid));
-            if alive && lock_owner_age(&owner).is_some_and(|age| age < 60_000) {
+            if alive && lock_owner_age(&owner).is_some_and(|age| age < LOCK_STALE.as_millis() as u64) {
                 return false;
             }
             if alive {
@@ -71,7 +74,7 @@ fn data_lock_is_stale(dir: &Path) -> bool {
         .ok()
         .and_then(|metadata| metadata.modified().ok())
         .and_then(|modified| modified.elapsed().ok())
-        .is_some_and(|age| age > std::time::Duration::from_secs(60))
+        .is_some_and(|age| age > LOCK_STALE)
 }
 
 /// CLI（folder/tag）与 App 共用同一把跨进程数据锁，避免 read-modify-write 互相覆盖。

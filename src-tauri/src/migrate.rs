@@ -22,7 +22,8 @@ const BACKUP_DIR: &str = "backups";
 const MAX_BACKUP_BYTES: u64 = 256 * 1024 * 1024;
 
 /// 通道与锁文件是瞬时状态，不备份。
-const TRANSIENT_PREFIXES: &[&str] = &["agent-control-", "app-request", "app-result", "agent-online", "agent-busy"];
+/// 通道文件前缀，不算用户数据。唯一出处是 resources/agent-channel.json 的 transientPrefixes，agent.rs 的测试核对。
+pub(crate) const TRANSIENT_PREFIXES: &[&str] = &["agent-control-", "app-request", "app-result", "agent-online", "agent-busy", "agent-cursor"];
 
 struct Migration {
     from: u32,
@@ -196,10 +197,11 @@ fn is_lock_or_marker(name: &str) -> bool {
     name == DATA_VERSION_FILE || name == "oneomi-instance.lock" || name == BACKUP_DIR
 }
 
-/// 顶层文件名是否属于用户数据：JSON / JSONL，且不是通道、锁或版本标记。
-/// 迁移备份与数据导出（`data_backup`）共用这条规则。
+/// 顶层文件名是否属于用户数据：JSON / JSONL，且不是通道、锁、版本标记或隐藏的临时文件
+/// （例如通道认领时的 `.claim-*.json`）。迁移备份与数据导出（`data_backup`）共用这条规则。
 pub(crate) fn is_user_data_name(name: &str) -> bool {
-    (name.ends_with(".json") || name.ends_with(".jsonl"))
+    !name.starts_with('.')
+        && (name.ends_with(".json") || name.ends_with(".jsonl"))
         && !TRANSIENT_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
         && !is_lock_or_marker(name)
 }

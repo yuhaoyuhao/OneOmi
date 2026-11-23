@@ -1037,12 +1037,49 @@ console.log("\n通道协议自检\n");
     appResult: base(ch.APP_RESULT),
     appRequestPrefix: ch.APP_REQUEST_PREFIX,
     appResultPrefix: ch.APP_RESULT_PREFIX,
+    onlineLock: base(ch.ONLINE_LOCK),
+    cursorFile: base(ch.CURSOR_FILE),
+    heartbeatMs: ch.HEARTBEAT_MS,
+    onlineStaleMs: ch.STALE_MS,
+    lockStaleMs: ch.LOCK_STALE_MS,
+    transientPrefixes: spec.transientPrefixes,
   };
   for (const [key, actual] of Object.entries(expected)) {
-    ok(`通道文件名 ${key} 与共享约定一致`, spec[key] === actual, `spec=${spec[key]} channel.mjs=${actual}`);
+    ok(`通道约定 ${key} 与共享约定一致`, spec[key] === actual, `spec=${spec[key]} channel.mjs=${actual}`);
+  }
+  const { DATA_LOCK_STALE_MS } = await import("../cli/common.mjs");
+  ok("数据锁的陈旧时长与共享约定一致", DATA_LOCK_STALE_MS === spec.lockStaleMs);
+  // 每个由 CLI 写的通道文件都必须落在 transientPrefixes 里，否则会被当成用户数据导出。
+  for (const file of [ch.ONLINE_FILE, ch.BUSY_FILE, ch.CURSOR_FILE, ch.CONTROL_REQUEST, ch.APP_REQUEST]) {
+    const name = base(file);
+    ok(`${name} 属于通道文件`, spec.transientPrefixes.some((prefix) => name.startsWith(prefix)));
   }
   ok("共享约定里没有多出 channel.mjs 不认识的名字",
     Object.keys(spec).filter((k) => !k.startsWith("_")).every((k) => k in expected));
+}
+
+// ── watch 的消费位点 ──
+{
+  const { startCursor, readCursor, writeCursor, MAX_PENDING_AGE_MS } = await import("../cli/channel.mjs");
+  const now = Date.parse("2026-11-23T12:00:00.000Z");
+  const at = (ago) => new Date(now - ago).toISOString();
+  const lines = {
+    a: [{ at: at(1000) }, { at: at(500) }, { at: at(100) }],
+    b: [{ at: at(MAX_PENDING_AGE_MS + 1) }, { at: at(10) }],
+    c: [{ at: at(50) }],
+  };
+  const linesOf = (id) => lines[id];
+  const first = startCursor(["a", "b", "c"], linesOf, null, now);
+  ok("第一次接入：现有消息都算已读", first.get("a") === 3 && first.get("b") === 2 && first.get("c") === 1);
+  const resumed = startCursor(["a", "b", "c"], linesOf, new Map([["a", 1], ["b", 0]]), now);
+  ok("重启：从位点继续，期间发的消息会派发", resumed.get("a") === 1);
+  ok("重启：太旧的未派发消息不补派", resumed.get("b") === 1);
+  ok("重启：位点里没有的新会话从头处理", resumed.get("c") === 0);
+  ok("位点超过实际条数时按实际条数", startCursor(["c"], linesOf, new Map([["c", 9]]), now).get("c") === 1);
+  const file = join(mkdtempSync(join(tmpdir(), "oneomi-cursor-")), "agent-cursor.json");
+  ok("位点文件不存在时返回 null", readCursor(file) === null);
+  writeCursor(new Map([["a", 2]]), file);
+  ok("位点可以写入并读回", readCursor(file)?.get("a") === 2);
 }
 
 // ── E7：用户附件交给 agent ──

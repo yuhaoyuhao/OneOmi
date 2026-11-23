@@ -38,8 +38,12 @@ export type { PdfReaderApi } from "./pdfSource";
  * Change this when the rendered-text rules, segment layout, or OCR merge
  * policy changes. A new version deliberately prevents a stale native snapshot
  * from being presented as the current extraction.
+ *
+ * 🔴 必须与 Rust `knowledge.rs` 的 `CURRENT_EXTRACTION_VERSION` 相同。
+ *    提高版本时还要在 `min_extraction_version` 里写明哪些格式必须重建，
+ *    否则后端不会让已入库的旧结果失效。v4：Markdown 的公式、脚注渲染（G2）。
  */
-export const EXTRACTION_VERSION = "oneomi-knowledge-extraction-v3";
+export const EXTRACTION_VERSION = "oneomi-knowledge-extraction-v4";
 export const OCR_LONG_EDGE = 2_200;
 export const OCR_MAX_PIXELS = 6_000_000;
 export const LOCATOR_CONTEXT_LENGTH = 64;

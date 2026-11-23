@@ -7,7 +7,8 @@
  * （notice 或确认框）。新增一个带草稿的面板 = 加一个 PanelId，不用改调用方。
  */
 
-export type PanelId = "editor" | "annotations" | "cards" | "readingAi" | "readerNotes";
+/** splitAnnotations：分屏右侧副视图里的标注编辑器。它和主视图的标注是两个独立的编辑器。 */
+export type PanelId = "editor" | "annotations" | "cards" | "readingAi" | "readerNotes" | "splitAnnotations";
 
 /** file：切文件/关标签/跳页；app：关闭应用，连卡片与阅读 AI 一起算。 */
 export type LeaveScope = "file" | "app";
@@ -29,7 +30,7 @@ interface PanelState {
   busy: boolean;
 }
 
-const PANELS: PanelId[] = ["editor", "annotations", "cards", "readingAi", "readerNotes"];
+const PANELS: PanelId[] = ["editor", "annotations", "cards", "readingAi", "readerNotes", "splitAnnotations"];
 
 export class LeaveGuard {
   private readonly panels: Record<PanelId, PanelState> = {
@@ -38,6 +39,7 @@ export class LeaveGuard {
     cards: { dirty: false, busy: false },
     readingAi: { dirty: false, busy: false },
     readerNotes: { dirty: false, busy: false },
+    splitAnnotations: { dirty: false, busy: false },
   };
 
   report(panel: PanelId, patch: Partial<PanelState>): void {
@@ -60,10 +62,13 @@ export class LeaveGuard {
     if (includeCards && p.readingAi.busy) {
       return { kind: "blocked", notice: "阅读 AI 仍在处理，请先在面板中取消，再关闭应用。" };
     }
-    if (p.editor.busy || p.annotations.busy || p.cards.busy || p.readerNotes.busy) {
+    // 分屏副视图在主视图切文件时不卸载，所以它的草稿只在关闭应用时算进来；
+    // 关闭分屏或换副视图文件走 evaluateSplitDismiss。
+    if (p.editor.busy || p.annotations.busy || p.cards.busy || p.readerNotes.busy || (includeCards && p.splitAnnotations.busy)) {
       return { kind: "blocked", notice: "正在保存，请稍后再切换文件。" };
     }
-    const dirty = p.editor.dirty || p.annotations.dirty || p.readerNotes.dirty || (includeCards && (p.cards.dirty || p.readingAi.dirty));
+    const dirty = p.editor.dirty || p.annotations.dirty || p.readerNotes.dirty
+      || (includeCards && (p.cards.dirty || p.readingAi.dirty || p.splitAnnotations.dirty));
     if (!dirty) return { kind: "allow" };
     return {
       kind: "confirm",
@@ -75,10 +80,25 @@ export class LeaveGuard {
     };
   }
 
-  /** 关闭或替换阅读 AI 面板前的判断；面板没开时调用方不需要问。 */
+  /** 关闭分屏或在副视图换文件前的判断：副视图的标注草稿会随副视图卸载而丢失。 */
+  evaluateSplitDismiss(): LeaveDecision {
+    const state = this.panels.splitAnnotations;
+    if (state.busy) return { kind: "blocked", notice: "分屏右侧的标注正在保存，请稍后再关闭或切换。" };
+    if (!state.dirty) return { kind: "allow" };
+    return {
+      kind: "confirm",
+      message: "分屏右侧还有没保存的标注。关闭或切换后，这条标注会丢失。",
+      title: "放弃分屏里的标注？",
+      okLabel: "放弃标注",
+      cancelLabel: "继续编辑",
+      dialogKind: "warning",
+    };
+  }
+
+  /** 关闭或替换右栏工作室面板（阅读 AI、全库问答、工作室）前的判断；面板没开时调用方不需要问。 */
   evaluateReadingAiDismiss(): LeaveDecision {
     const state = this.panels.readingAi;
-    if (state.busy) return { kind: "blocked", notice: "请先取消或等待当前阅读 AI 请求完成。" };
+    if (state.busy) return { kind: "blocked", notice: "右栏工作室还有请求在运行。请先取消或等它完成，再打开新的面板。" };
     if (!state.dirty) return { kind: "allow" };
     return {
       kind: "confirm",

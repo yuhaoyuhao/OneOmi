@@ -58,7 +58,7 @@ async function main() {
   if (!snap.image) {
     // 文档类场景 App 侧可能不产 WebGL 截图 —— 明确说出来，别假装成功
     throw new Error(
-      "OneOomi 没有返回截图。当前是 "
+      "OneOmi 没有返回截图。当前是 "
       + `${snap.context?.kind ?? "未知"} 类，`
       + "只有三维/CAD 场景会直接产出 WebGL 画面。文档类请用 oneomi see --png。",
     );

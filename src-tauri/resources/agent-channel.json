@@ -1,14 +1,20 @@
 {
-  "_comment": "agent 通道的文件名约定。Rust（src-tauri/src/agent.rs）与 Node（cli/channel.mjs）各有一份常量，两边的测试都以这份文件为准；改任何名字先改这里。",
+  "_comment": "agent 通道的文件名与时间约定。Rust（src-tauri/src/agent.rs、migrate.rs）与 Node（cli/channel.mjs）各有一份常量，两边的测试都以这份文件为准；改任何名字或时长先改这里。transientPrefixes 是不算用户数据、不进备份的通道文件前缀。",
   "userPrefix": "chat-user-",
   "agentPrefix": "chat-agent-",
   "onlineFile": "agent-online.json",
+  "onlineLock": "agent-online.lock",
   "busyFile": "agent-busy.json",
+  "cursorFile": "agent-cursor.json",
   "controlRequest": "agent-control-request.json",
   "controlLock": "agent-control.lock",
   "controlResultPrefix": "agent-control-result-",
   "appRequest": "app-request.json",
   "appResult": "app-result.json",
   "appRequestPrefix": "app-request-",
-  "appResultPrefix": "app-result-"
+  "appResultPrefix": "app-result-",
+  "heartbeatMs": 5000,
+  "onlineStaleMs": 15000,
+  "lockStaleMs": 60000,
+  "transientPrefixes": ["agent-control-", "app-request", "app-result", "agent-online", "agent-busy", "agent-cursor"]
 }

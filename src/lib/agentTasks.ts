@@ -82,6 +82,9 @@ export interface TaskChanges {
   roots: Array<{ index: number; original: string; staged: string }>;
   truncated: boolean;
   closed: boolean;
+  /** 原目录里不经过审阅副本的改动（agent 直接写了原目录，或用户在任务期间改了文件）。 */
+  outside?: Array<{ root: number; rel: string; kind: ChangeKind }>;
+  outsideTruncated?: boolean;
 }
 
 export interface TaskFileSide {

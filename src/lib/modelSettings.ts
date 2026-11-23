@@ -43,8 +43,12 @@ export interface ModelSettings {
 
 export interface ModelSettingsView {
   settings: ModelSettings;
-  /** profile id → 钥匙串里是否已有 key。 */
+  /** profile id → 钥匙串里是否已有可用的 key。 */
   keys: Record<string, boolean>;
+  /** profile id → key 原本绑定的主机；只列出与当前服务地址不一致的配置。 */
+  hostChanged: Record<string, string>;
+  /** 配置文件读不出来时的原因；此时 settings 是默认配置，重新保存会覆盖坏文件（坏文件先另存）。 */
+  loadError?: string | null;
 }
 
 export interface ModelTestResult {
@@ -61,6 +65,21 @@ export interface DataMigrationStatus {
   backup: string | null;
   error: string | null;
   newerThanApp: boolean;
+}
+
+/**
+ * 启动迁移的结果要告诉用户的话；正常时返回 null。
+ * 迁移失败以前只写 stderr，用户看不到，数据却停在旧版本上。
+ */
+export function migrationNotice(status: DataMigrationStatus): string | null {
+  if (status.newerThanApp) {
+    return `数据目录来自更新版本的 OneOmi（数据版本 ${status.version}，当前应用支持到 ${status.appVersion}）。请升级 OneOmi，否则新版本写下的数据可能被改坏。`;
+  }
+  if (status.error) {
+    const backup = status.backup ? `迁移前的备份在数据目录的 ${status.backup}。` : "";
+    return `数据迁移没有完成：${status.error}。${backup}数据仍是版本 ${status.version}，请重启重试；仍失败时用「数据导出与恢复」恢复备份。`;
+  }
+  return null;
 }
 
 /** 预设只填表单，不会自动保存；用户确认后才写入。 */

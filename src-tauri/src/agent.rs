@@ -23,6 +23,14 @@ use std::path::{Path, PathBuf};
 pub const USER_PREFIX: &str = "chat-user-";
 pub const AGENT_PREFIX: &str = "chat-agent-";
 pub const ONLINE_FILE: &str = "agent-online.json";
+/// watch 在线槽位（mkdir 原子锁），CLI 独占；App 只在契约里核对名字。
+pub const ONLINE_LOCK: &str = "agent-online.lock";
+/// watch 的消费位点，CLI 独占。
+pub const CURSOR_FILE: &str = "agent-cursor.json";
+/// 心跳超过这个时长没刷新就算离线。CLI 的 STALE_MS 与它相同。
+pub const ONLINE_STALE_MS: i64 = 15_000;
+/// CLI 写心跳的间隔，App 不用，只在契约里核对。
+pub const HEARTBEAT_MS: i64 = 5_000;
 pub const BUSY_FILE: &str = "agent-busy.json";
 pub const CONTROL_REQUEST: &str = "agent-control-request.json";
 pub const CONTROL_LOCK: &str = "agent-control.lock";
@@ -169,7 +177,7 @@ pub fn agent_online() -> Option<Value> {
 
 pub fn is_agent_online() -> bool {
     match agent_online().and_then(|v| v["at"].as_str().map(|s| s.to_string())) {
-        Some(at) => chrono_parse_ms(&at).map(|ms| now_ms() - ms < 15_000).unwrap_or(false),
+        Some(at) => chrono_parse_ms(&at).map(|ms| now_ms() - ms < ONLINE_STALE_MS).unwrap_or(false),
         None => false,
     }
 }
@@ -465,6 +473,17 @@ mod tests {
         ];
         for (key, actual) in expected {
             assert_eq!(spec[key].as_str(), Some(actual), "agent-channel.json 的 {key} 与 agent.rs 不一致");
+        }
+        assert_eq!(spec["onlineLock"].as_str(), Some(ONLINE_LOCK));
+        assert_eq!(spec["cursorFile"].as_str(), Some(CURSOR_FILE));
+        assert_eq!(spec["onlineStaleMs"].as_i64(), Some(ONLINE_STALE_MS));
+        assert_eq!(spec["heartbeatMs"].as_i64(), Some(HEARTBEAT_MS));
+        assert_eq!(spec["lockStaleMs"].as_u64(), Some(crate::store::LOCK_STALE.as_millis() as u64));
+        let transient: Vec<&str> = spec["transientPrefixes"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+        assert_eq!(transient, crate::migrate::TRANSIENT_PREFIXES);
+        // 每个通道文件都必须被「不是用户数据」的规则排除，否则会进备份。
+        for name in [ONLINE_FILE, BUSY_FILE, CURSOR_FILE, CONTROL_REQUEST, APP_REQUEST, APP_RESULT] {
+            assert!(!crate::migrate::is_user_data_name(name), "{name} 会被当成用户数据导出");
         }
     }
 

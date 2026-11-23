@@ -137,6 +137,7 @@ export function Onboarding({ onOpenSample, onOpenAgentSetup, practice = false, s
     if (!practice || !open || !samplePath || !loadSignals) return;
     let alive = true;
     const read = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       void loadSignals(samplePath).then((next) => {
         if (!alive) return;
         setSignals((current) => (

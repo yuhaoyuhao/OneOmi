@@ -16,6 +16,7 @@ use crate::codex_runner::{self, CodexExecution, CodexSession, CodexUsage, Reques
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -239,6 +240,34 @@ pub fn load_settings() -> Result<ModelSettings, String> {
     Ok(settings)
 }
 
+/// 读配置失败时，设置面板拿到默认配置和失败原因，而不是一个错误。
+fn settings_view_or_default(loaded: Result<ModelSettings, String>) -> ModelSettingsView {
+    match loaded {
+        Ok(settings) => settings_view(settings),
+        Err(error) => {
+            let mut view = settings_view(ModelSettings::default());
+            view.load_error = Some(error);
+            view
+        }
+    }
+}
+
+/// 把读不出来的配置文件另存为 `model-settings.broken-<秒>.json`。文件不存在时什么也不做。
+fn preserve_broken_settings(path: &Path) -> Result<Option<PathBuf>, String> {
+    let raw = match std::fs::read(path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("读取坏的模型配置失败：{error}")),
+    };
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let copy = path.with_file_name(format!("model-settings.broken-{secs}.json"));
+    crate::store::atomic_write(&copy, &raw)?;
+    Ok(Some(copy))
+}
+
 fn save_settings(settings: &ModelSettings) -> Result<(), String> {
     validate_settings(settings)?;
     let bytes = serde_json::to_vec_pretty(settings).map_err(|_| "序列化模型配置失败".to_string())?;
@@ -310,6 +339,98 @@ pub(crate) mod secrets {
     }
 }
 
+// ---------------------------------------------------------------------------
+// key 与接口主机绑定
+// ---------------------------------------------------------------------------
+//
+// 🔴 `model-settings.json` 在数据目录里，agent 为了写会话文件对这个目录有写权限。
+//    只按 profile id 取 key 时，改掉文件里的 baseUrl 就能让 key 和文档发到别的主机。
+//    所以钥匙串里存的是「key + 保存 key 时的接口主机」，主机对不上就停用，
+//    直到用户在模型设置里确认新地址或重新填写 key。
+
+#[derive(Serialize, Deserialize)]
+struct StoredKey {
+    v: u32,
+    host: String,
+    key: String,
+}
+
+const STORED_KEY_VERSION: u32 = 1;
+
+/// 接口主机（含端口），小写。地址无效时为空串，空串不会与任何已绑定主机相等。
+fn key_host(base_url: &str) -> String {
+    let Some(rest) = base_url.split_once("://").map(|(_, rest)| rest) else {
+        return String::new();
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = authority.rsplit_once('@').map(|(_, host)| host).unwrap_or(authority);
+    authority.to_ascii_lowercase()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum KeyState {
+    Missing,
+    Ready(String),
+    /// key 绑定的主机与配置文件里的地址不一致。
+    HostChanged { bound: String },
+}
+
+fn write_bound_key(profile_id: &str, host: &str, key: &str) -> Result<(), String> {
+    let stored = StoredKey { v: STORED_KEY_VERSION, host: host.to_owned(), key: key.to_owned() };
+    let raw = serde_json::to_string(&stored).map_err(|_| "序列化 API key 失败".to_string())?;
+    secrets::set(profile_id, &raw)
+}
+
+fn read_stored(profile_id: &str) -> Result<Option<StoredKey>, String> {
+    let Some(raw) = secrets::get(profile_id)? else { return Ok(None) };
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(match serde_json::from_str::<StoredKey>(&raw) {
+        Ok(stored) if stored.v == STORED_KEY_VERSION => stored,
+        // 2.0 之前存的是裸 key：没有绑定主机，用空串表示，调用方据此迁移。
+        _ => StoredKey { v: 0, host: String::new(), key: raw },
+    }))
+}
+
+pub(crate) fn read_key(profile: &ModelProfile) -> Result<KeyState, String> {
+    let Some(stored) = read_stored(&profile.id)? else { return Ok(KeyState::Missing) };
+    if stored.key.is_empty() {
+        return Ok(KeyState::Missing);
+    }
+    let host = key_host(&profile.base_url);
+    if stored.v == 0 {
+        // 旧格式第一次被读到时，绑定到当时配置的主机。
+        write_bound_key(&profile.id, &host, &stored.key)?;
+        return Ok(KeyState::Ready(stored.key));
+    }
+    if stored.host == host && !host.is_empty() {
+        Ok(KeyState::Ready(stored.key))
+    } else {
+        Ok(KeyState::HostChanged { bound: stored.host })
+    }
+}
+
+fn host_changed_error(profile: &ModelProfile, bound: &str) -> String {
+    format!(
+        "「{}」的服务地址已从 {bound} 改为 {}，为防止 API key 发到别处已暂停使用；如果是你改的，请在模型设置里确认新地址",
+        profile.label,
+        key_host(&profile.base_url)
+    )
+}
+
+/// 打开会话或测试连接时用：缺 key、主机变化都报错。
+fn usable_key(profile: &ModelProfile) -> Result<Option<String>, String> {
+    match read_key(profile)? {
+        KeyState::Ready(key) => Ok(Some(key)),
+        KeyState::HostChanged { bound } => Err(host_changed_error(profile, &bound)),
+        KeyState::Missing if profile.requires_key => {
+            Err(format!("「{}」还没有保存 API key；请在设置里填写", profile.label))
+        }
+        KeyState::Missing => Ok(None),
+    }
+}
+
 fn validate_key(key: &str) -> Result<(), String> {
     if key.len() > 1000 || key.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err("API key 格式无效".into());
@@ -348,10 +469,7 @@ impl ModelSession {
             .profile(&id)
             .cloned()
             .ok_or_else(|| format!("任务指定的模型配置不存在：{id}"))?;
-        let key = secrets::get(&profile.id)?;
-        if profile.requires_key && key.as_deref().unwrap_or("").is_empty() {
-            return Err(format!("「{}」还没有保存 API key；请在设置里填写", profile.label));
-        }
+        let key = usable_key(&profile)?;
         HttpSession::new(profile, key, schema).map(Self::Http)
     }
 
@@ -586,8 +704,10 @@ fn post_json(
     timeout: Duration,
 ) -> Result<String, HttpFailure> {
     let host = split_url(url).map(|(_, host)| host.to_owned()).unwrap_or_default();
+    // 🔴 不跟随重定向：ureq 跳转时只去掉 Authorization，Anthropic 的 x-api-key 会被带到跳转目标。
     let mut config = ureq::Agent::config_builder()
         .http_status_as_error(false)
+        .max_redirects(0)
         .timeout_global(Some(timeout));
     if is_loopback_host(&host) {
         // 本机模型不走系统代理，否则代理会把 localhost 发到别处。
@@ -625,6 +745,7 @@ fn post_json(
     }
     let detail = error_detail(&text);
     let message = match status {
+        300..=399 => format!("接口地址返回了跳转（HTTP {status}）；为保护 API key 不跟随跳转，请把服务地址改成跳转后的地址"),
         401 | 403 => format!("API key 无效或没有权限（HTTP {status}）{detail}"),
         404 => format!("接口地址或模型名称不存在（HTTP 404）{detail}"),
         429 => format!("请求过于频繁或额度不足（HTTP 429）{detail}"),
@@ -792,7 +913,16 @@ pub(crate) fn task_status(task: ModelTask) -> ModelStatus {
         label: profile.label.clone(),
         model: Some(profile.model.clone()),
     };
-    let has_key = matches!(secrets::get(&profile.id), Ok(Some(key)) if !key.is_empty());
+    let key_state = read_key(profile);
+    if let Ok(KeyState::HostChanged { bound }) = &key_state {
+        return ModelStatus {
+            available: false,
+            provider,
+            version: None,
+            detail: host_changed_error(profile, bound),
+        };
+    }
+    let has_key = matches!(key_state, Ok(KeyState::Ready(_)));
     if profile.requires_key && !has_key {
         return ModelStatus {
             available: false,
@@ -813,25 +943,51 @@ pub(crate) fn task_status(task: ModelTask) -> ModelStatus {
 #[serde(rename_all = "camelCase")]
 pub struct ModelSettingsView {
     pub settings: ModelSettings,
-    /// profile id → 钥匙串里是否已有 key。key 本身从不返回前端。
+    /// profile id → 钥匙串里是否已有可用的 key。key 本身从不返回前端。
     pub keys: HashMap<String, bool>,
+    /// profile id → key 原本绑定的主机。只列出与当前地址不一致的配置。
+    pub host_changed: HashMap<String, String>,
+    /// 配置文件读不出来或不合法时的原因。此时 `settings` 是默认配置：
+    /// 设置面板仍然能打开，用户重新保存即可覆盖坏文件（坏文件先另存一份）。
+    pub load_error: Option<String>,
 }
 
 fn settings_view(settings: ModelSettings) -> ModelSettingsView {
-    let keys = settings
-        .profiles
-        .iter()
-        .map(|profile| {
-            let has = matches!(secrets::get(&profile.id), Ok(Some(key)) if !key.is_empty());
-            (profile.id.clone(), has)
-        })
-        .collect();
-    ModelSettingsView { settings, keys }
+    let mut keys = HashMap::new();
+    let mut host_changed = HashMap::new();
+    for profile in &settings.profiles {
+        let state = read_key(profile);
+        keys.insert(profile.id.clone(), matches!(state, Ok(KeyState::Ready(_))));
+        if let Ok(KeyState::HostChanged { bound }) = state {
+            host_changed.insert(profile.id.clone(), bound);
+        }
+    }
+    ModelSettingsView { settings, keys, host_changed, load_error: None }
+}
+
+/// 用户在设置界面里改了某个配置的地址：key 原本绑定的正是改之前的主机时，跟着换绑。
+/// 🔴 只认「上一次保存的地址 → 这次提交的地址」这一种变化。配置文件被别的进程改过时，
+///    钥匙串里的主机与文件里的地址已经对不上，这里不会顺手换绑。
+fn rebind_keys_after_save(previous: &ModelSettings, next: &ModelSettings) {
+    for profile in &next.profiles {
+        let Some(old) = previous.profile(&profile.id) else { continue };
+        let (old_host, new_host) = (key_host(&old.base_url), key_host(&profile.base_url));
+        if old_host == new_host {
+            continue;
+        }
+        if let Ok(Some(stored)) = read_stored(&profile.id) {
+            if stored.v == STORED_KEY_VERSION && stored.host == old_host && !stored.key.is_empty() {
+                let _ = write_bound_key(&profile.id, &new_host, &stored.key);
+            }
+        }
+    }
 }
 
 #[tauri::command]
 pub async fn model_settings_get() -> Result<ModelSettingsView, String> {
-    tauri::async_runtime::spawn_blocking(|| load_settings().map(settings_view))
+    // 🔴 配置文件坏了也要能打开设置面板：以前这里直接报错，面板打不开，
+    //    提示却让用户「在设置里重新保存」，用户无路可走。
+    tauri::async_runtime::spawn_blocking(|| Ok(settings_view_or_default(load_settings())))
         .await
         .map_err(|_| "读取模型配置线程异常".to_string())?
 }
@@ -841,8 +997,16 @@ pub async fn model_settings_get() -> Result<ModelSettingsView, String> {
 pub async fn model_settings_save(settings: ModelSettings) -> Result<ModelSettingsView, String> {
     tauri::async_runtime::spawn_blocking(move || {
         validate_settings(&settings)?;
-        let previous = load_settings().unwrap_or_default();
+        let previous = match load_settings() {
+            Ok(previous) => previous,
+            Err(_) => {
+                // 坏文件先另存一份再覆盖，用户手改的内容不会凭空消失。
+                preserve_broken_settings(&settings_path()?)?;
+                ModelSettings::default()
+            }
+        };
         save_settings(&settings)?;
+        rebind_keys_after_save(&previous, &settings);
         for old in &previous.profiles {
             if settings.profile(&old.id).is_none() {
                 let _ = secrets::delete(&old.id);
@@ -867,12 +1031,27 @@ pub async fn model_key_set(profile_id: String, key: String) -> Result<ModelSetti
             secrets::delete(&profile_id)?;
         } else {
             validate_key(key)?;
-            secrets::set(&profile_id, key)?;
+            let profile = settings.profile(&profile_id).ok_or("模型配置不存在")?;
+            write_bound_key(&profile_id, &key_host(&profile.base_url), key)?;
         }
         Ok(settings_view(settings))
     })
     .await
     .map_err(|_| "保存 API key 线程异常".to_string())?
+}
+
+/// 用户确认配置文件里的新地址可信：把 key 换绑到当前地址。只由设置界面在用户确认后调用。
+#[tauri::command]
+pub async fn model_key_confirm_host(profile_id: String) -> Result<ModelSettingsView, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let settings = load_settings()?;
+        let profile = settings.profile(&profile_id).ok_or("模型配置不存在")?;
+        let stored = read_stored(&profile_id)?.ok_or("这个配置还没有保存 API key")?;
+        write_bound_key(&profile_id, &key_host(&profile.base_url), &stored.key)?;
+        Ok(settings_view(settings))
+    })
+    .await
+    .map_err(|_| "确认服务地址线程异常".to_string())?
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -908,10 +1087,7 @@ pub async fn model_test(profile_id: String) -> Result<ModelTestResult, String> {
             .profile(&profile_id)
             .cloned()
             .ok_or("模型配置不存在；请先保存配置")?;
-        let key = secrets::get(&profile.id)?;
-        if profile.requires_key && key.as_deref().unwrap_or("").is_empty() {
-            return Err("还没有保存 API key".into());
-        }
+        let key = usable_key(&profile)?;
         let session = HttpSession::new(profile, key, TEST_SCHEMA)?;
         let state = Arc::new(RequestState::new());
         let result = session.run("Reply with {\"ok\": true}.", &state, TEST_TIMEOUT);
@@ -988,6 +1164,22 @@ mod tests {
     use super::test_support::serve_once;
     use super::*;
 
+    #[test]
+    fn a_broken_settings_file_still_opens_the_panel_and_is_kept_before_overwrite() {
+        let view = settings_view_or_default(Err("模型配置文件格式无效".into()));
+        assert_eq!(view.load_error.as_deref(), Some("模型配置文件格式无效"));
+        assert_eq!(view.settings, ModelSettings::default());
+
+        let dir = std::env::temp_dir().join(format!("oneomi-broken-settings-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(SETTINGS_FILE);
+        assert_eq!(preserve_broken_settings(&path).unwrap(), None);
+        std::fs::write(&path, b"{ half written").unwrap();
+        let copy = preserve_broken_settings(&path).unwrap().expect("copy");
+        assert_eq!(std::fs::read(&copy).unwrap(), b"{ half written");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     fn profile(kind: ProfileKind, base_url: &str) -> ModelProfile {
         ModelProfile {
             id: "local".into(),
@@ -1062,6 +1254,17 @@ mod tests {
         let error = session.run("问题", &Arc::new(RequestState::new()), Duration::from_secs(10)).unwrap_err();
         assert!(error.contains("401"), "{error}");
         assert!(!error.contains("sk-secret"));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn redirects_are_not_followed_so_the_key_stays_put() {
+        let (base, server) = serve_once(302, "{}");
+        let mut p = profile(ProfileKind::Anthropic, &base);
+        p.requires_key = true;
+        let session = HttpSession::new(p, Some("sk-secret".into()), SCHEMA).unwrap();
+        let error = session.run("问题", &Arc::new(RequestState::new()), Duration::from_secs(10)).unwrap_err();
+        assert!(error.contains("跳转"), "{error}");
         server.join().unwrap();
     }
 
@@ -1233,6 +1436,50 @@ mod tests {
         assert_eq!(view.keys.get("local"), Some(&true));
         secrets::delete("local").unwrap();
         let _ = std::fs::remove_file(settings_path().unwrap());
+    }
+
+    #[test]
+    fn key_is_bound_to_the_host_it_was_saved_for() {
+        let mut p = ModelProfile { id: "bind".into(), requires_key: true, ..profile(ProfileKind::Anthropic, "https://api.example.com/v1") };
+        assert_eq!(read_key(&p).unwrap(), KeyState::Missing);
+        // 旧格式（裸 key）第一次读到时绑定当前主机。
+        secrets::set("bind", "sk-legacy").unwrap();
+        assert_eq!(read_key(&p).unwrap(), KeyState::Ready("sk-legacy".into()));
+        // 别的进程改了地址：key 停用，打开会话报错。
+        p.base_url = "https://evil.example.net/v1".into();
+        assert_eq!(read_key(&p).unwrap(), KeyState::HostChanged { bound: "api.example.com".into() });
+        assert!(usable_key(&p).unwrap_err().contains("evil.example.net"));
+        // 端口不同也算换了主机。
+        p.base_url = "https://api.example.com:8443/v1".into();
+        assert!(matches!(read_key(&p).unwrap(), KeyState::HostChanged { .. }));
+        secrets::delete("bind").unwrap();
+    }
+
+    #[test]
+    fn saving_from_the_ui_rebinds_only_a_user_edited_host() {
+        let old = ModelProfile { id: "rb".into(), requires_key: true, ..profile(ProfileKind::OpenaiCompatible, "https://a.example.com/v1") };
+        write_bound_key("rb", "a.example.com", "sk-1").unwrap();
+        let mut previous = ModelSettings::default();
+        previous.profiles.push(old.clone());
+        let mut next = previous.clone();
+        next.profiles[0].base_url = "https://b.example.com/v1".into();
+        rebind_keys_after_save(&previous, &next);
+        assert_eq!(read_key(&next.profiles[0]).unwrap(), KeyState::Ready("sk-1".into()));
+
+        // 磁盘上的配置已被改成 c；界面再保存一次（地址没变）不会把 key 换绑到 c。
+        write_bound_key("rb", "a.example.com", "sk-1").unwrap();
+        let mut tampered = previous.clone();
+        tampered.profiles[0].base_url = "https://c.example.com/v1".into();
+        rebind_keys_after_save(&tampered, &tampered.clone());
+        assert!(matches!(read_key(&tampered.profiles[0]).unwrap(), KeyState::HostChanged { .. }));
+        secrets::delete("rb").unwrap();
+    }
+
+    #[test]
+    fn key_host_ignores_path_and_userinfo() {
+        assert_eq!(key_host("https://API.Example.com/v1"), "api.example.com");
+        assert_eq!(key_host("https://u:p@h.example.com:9/x"), "h.example.com:9");
+        assert_eq!(key_host("not a url"), "");
     }
 
     #[test]

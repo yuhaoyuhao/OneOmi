@@ -142,6 +142,55 @@ export function readLines(file) {
   } catch { return []; }
 }
 
+/**
+ * watch 的消费位点：会话 id → 已处理的用户消息条数。落盘后 watch 重启（App 更新、崩溃、
+ * 手动重连）能接着处理期间用户发的消息，不再把它们当历史跳过。
+ */
+export const CURSOR_FILE = join(HOME, "agent-cursor.json");
+/** 超过这个时间还没派发的消息，重启后不再补派：用户多半已经不在等了。 */
+export const MAX_PENDING_AGE_MS = 6 * 60 * 60 * 1000;
+
+/** 读位点。文件不存在或损坏时返回 null（调用方按「第一次接入」处理）。 */
+export function readCursor(file = CURSOR_FILE) {
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8"));
+    if (parsed?.version !== 1 || !parsed.sessions || typeof parsed.sessions !== "object") return null;
+    const map = new Map();
+    for (const [id, count] of Object.entries(parsed.sessions)) {
+      if (Number.isInteger(count) && count >= 0) map.set(id, count);
+    }
+    return map;
+  } catch { return null; }
+}
+
+export function writeCursor(seen, file = CURSOR_FILE) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify({ version: 1, at: nowIso(), sessions: Object.fromEntries(seen) }));
+  renameSync(tmp, file);
+}
+
+/**
+ * watch 启动时每个会话从第几条开始处理。
+ * - 有位点：从位点继续，期间新建的会话从头处理。
+ * - 没有位点（第一次接入，或旧版 watch 留下的目录）：现有消息都算已读，与以前一致。
+ * 太旧的未处理消息直接算已读，不补派。
+ */
+export function startCursor(ids, linesOf, cursor, now = Date.now()) {
+  const seen = new Map();
+  for (const id of ids) {
+    const lines = linesOf(id);
+    if (!cursor) { seen.set(id, lines.length); continue; }
+    let from = Math.min(cursor.get(id) ?? 0, lines.length);
+    while (from < lines.length) {
+      const at = Date.parse(lines[from]?.at ?? "");
+      if (Number.isFinite(at) && now - at <= MAX_PENDING_AGE_MS) break;
+      from += 1;
+    }
+    seen.set(id, from);
+  }
+  return seen;
+}
+
 export function sessions() {
   if (!existsSync(HOME)) return [];
   return readdirSync(HOME)
@@ -206,7 +255,8 @@ export function say(text, { opened = null, files = [], id = process.env.ONEOMI_S
   if (produced.length > 0) msg.files = produced;
   // 2.0 E3：watch 派活时带上任务 id。App 据此知道卡片里的文件在哪个任务的审阅副本里。
   const task = process.env.ONEOMI_TASK_ID;
-  if (task && /^t-[a-z0-9]+-[a-f0-9]{8}$/.test(task)) msg.task = task;
+  // 与 agentTask.mjs 的 TASK_ID_RE、契约 agentTasks.taskIds 一致。
+  if (task && /^t-[a-z0-9]{1,16}-[a-f0-9]{8}$/.test(task)) msg.task = task;
   appendFileSync(agentFile(id), JSON.stringify(msg) + "\n");
   return { id, file: agentFile(id), msg };
 }
