@@ -96,7 +96,7 @@ export interface ExtractionTransport {
 }
 
 export interface PdfJsAdapter {
-  getDocument(options: PdfJsDocumentOptions & { disableWorker?: boolean; standardFontDataUrl?: string }): {
+  getDocument(options: PdfJsDocumentOptions & { cMapUrl?: string; cMapPacked?: boolean; standardFontDataUrl?: string }): {
     promise: Promise<PDFDocumentProxy>;
     destroy(): Promise<void>;
     onPassword?: Function | null;
@@ -1254,19 +1254,11 @@ async function extractPdf(
   options.onProgress?.(progress(path, documentId, hash, "pdf", "started", processedPages, null, null, 0));
   try {
     assertNotAborted(options.signal);
-    let standardFontDataUrl: string | undefined;
-    if (typeof window !== "undefined") {
-      try {
-        standardFontDataUrl = new URL("pdfjs/standard_fonts/", new URL("/", window.location.href)).href;
-      } catch {
-        standardFontDataUrl = undefined;
-      }
-    }
     if (!pdf) {
       const documentOptions: PdfJsDocumentOptions = input.source
         ? input.source.documentOptions()
         : { data: input.bytes };
-      loadingTask = pdfjs.getDocument({ ...documentOptions, disableWorker: true, standardFontDataUrl });
+      loadingTask = pdfjs.getDocument(documentOptions);
       let passwordError: Error | null = null;
       loadingTask.onPassword = () => {
         passwordError ??= new Error("此 PDF 需要密码，请先在阅读器中输入密码解锁后再提取。提取不会代替解锁，也不会上传文件。");
@@ -1405,9 +1397,10 @@ async function extractPdf(
 }
 
 async function loadPdfJs(): Promise<PdfJsAdapter> {
-  const module = await import("pdfjs-dist");
+  const { loadPdfJs: loadRuntime, pdfAssetOptions } = await import("./pdfSource");
+  const module = await loadRuntime();
   return {
-    getDocument: (options) => module.getDocument(options),
+    getDocument: (options) => module.getDocument({ ...options, ...pdfAssetOptions() }),
     PDFDataRangeTransport: module.PDFDataRangeTransport,
     OPS: module.OPS,
   };

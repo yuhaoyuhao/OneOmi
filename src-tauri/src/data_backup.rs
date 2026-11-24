@@ -34,6 +34,7 @@ const KEEP_PRE_RESTORE: usize = 5;
 const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_FILES: usize = 20_000;
+static BACKUP_WRITE_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 /// 可以重新生成的缓存，不导出。
 const CACHE_PREFIXES: &[&str] = &["pdf-ocr-"];
 
@@ -59,6 +60,9 @@ pub struct Manifest {
     /// 用这份副本撤销恢复时删除它们，数据目录才回到恢复前的样子。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removes: Vec<String>,
+    /// 恢复前的知识库配置代表完整状态，可撤销导入对数据库的改动。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restore_knowledge_exactly: bool,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -104,8 +108,13 @@ pub struct RestoreResult {
     pub rewound_to: Option<u32>,
 }
 
+struct KnowledgeRollback {
+    config: Option<Vec<u8>>,
+}
+
 #[tauri::command(async)]
 pub fn data_export(dir: String, stamp: Option<String>) -> Result<ExportResult, String> {
+    let _lock = BACKUP_WRITE_LOCK.lock();
     let data = crate::paths::data_dir()?;
     export_to(&data, Path::new(&dir), stamp.as_deref(), now_secs())
 }
@@ -118,19 +127,26 @@ pub fn data_backup_inspect(dir: String) -> Result<BackupInfo, String> {
 
 #[tauri::command(async)]
 pub fn data_restore(dir: String) -> Result<RestoreResult, String> {
+    let _lock = BACKUP_WRITE_LOCK.lock();
     let data = crate::paths::data_dir()?;
-    let result = restore(&data, &absolute(&dir)?, now_secs())?;
-    // 备份里的知识库配置（库目录、排除规则、来源标签）要补回到知识库索引里；
-    // 索引本身不在备份里，库补回后由正常扫描重建。
-    match crate::knowledge::import_config_after_restore() {
-        Ok(skipped) => {
-            for item in skipped {
-                eprintln!("[backup] 备份里的知识库没有补回：{item}");
-            }
-        }
-        Err(error) => eprintln!("[backup] 补回知识库配置失败：{error}"),
+    let (manifest, files) = read_backup(&absolute(&dir)?)?;
+    let config = crate::knowledge::CONFIG_FILE;
+    let removes_config = manifest.removes.iter().any(|name| name == config);
+    if !removes_config && !files.iter().any(|(name, _)| name == config) {
+        return restore_validated(&data, manifest, files, now_secs(), None);
     }
-    Ok(result)
+    let exact = manifest.restore_knowledge_exactly || removes_config;
+    crate::knowledge::with_global_db(|db| {
+        let rollback = KnowledgeRollback { config: db.config_snapshot_for_restore(&data)? };
+        let result = restore_validated(&data, manifest, files, now_secs(), Some(rollback))?;
+        let skipped = db.restore_config_file(&data, exact).map_err(|error| format!(
+            "数据文件已恢复，更新知识库配置失败：{error}。恢复前的数据在 {}", result.backup
+        ))?;
+        for item in skipped {
+            eprintln!("[backup] 备份里的知识库没有补回：{item}");
+        }
+        Ok(result)
+    })
 }
 
 fn now_secs() -> u64 {
@@ -178,7 +194,7 @@ fn candidates(data: &Path) -> Result<Vec<String>, String> {
 ///
 /// 清单记下数据目录实际的数据版本。比应用新的数据拒绝导出：标成当前版本会让旧版应用
 /// 把新格式的数据当成自己的格式恢复。`removes` 见 [`Manifest::removes`]。
-fn write_snapshot(data: &Path, target: &Path, now: u64, removes: Vec<String>) -> Result<Manifest, String> {
+fn write_snapshot(data: &Path, target: &Path, now: u64, removes: Vec<String>, knowledge: Option<KnowledgeRollback>) -> Result<Manifest, String> {
     let data_version = crate::migrate::data_version_of(data).map_err(|e| format!("无法确认数据版本：{e}"))?;
     let current = crate::migrate::CURRENT_DATA_VERSION;
     if data_version > current {
@@ -188,11 +204,24 @@ fn write_snapshot(data: &Path, target: &Path, now: u64, removes: Vec<String>) ->
     }
     std::fs::create_dir(target).map_err(|e| format!("创建导出目录失败：{e}"))?;
     let result = (|| {
+        let mut names = candidates(data)?;
+        let restore_knowledge_exactly = knowledge.is_some();
+        let mut knowledge_config = knowledge.and_then(|rollback| rollback.config);
+        let config_name = crate::knowledge::CONFIG_FILE;
+        if knowledge_config.is_some() {
+            if let Err(index) = names.binary_search_by(|name| name.as_str().cmp(config_name)) {
+                names.insert(index, config_name.to_string());
+            }
+        }
+        if names.len() > MAX_FILES {
+            return Err(format!("待备份的数据文件超过 {MAX_FILES} 个"));
+        }
         let mut files = Vec::new();
         let mut total = 0u64;
-        for name in candidates(data)? {
+        for name in names {
             let source = data.join(&name);
-            let bytes = {
+            let saved_config = if name == config_name { knowledge_config.take() } else { None };
+            let bytes = if let Some(bytes) = saved_config { bytes } else {
                 // 与 App、CLI 的写入共用同一把锁，读到的是完整的一版。
                 let _lock = crate::store::lock_app_data(&source)?;
                 match std::fs::read(&source) {
@@ -206,6 +235,9 @@ fn write_snapshot(data: &Path, target: &Path, now: u64, removes: Vec<String>) ->
             if total > MAX_TOTAL_BYTES {
                 return Err(format!("待导出数据超过 {} MB 上限", MAX_TOTAL_BYTES / 1024 / 1024));
             }
+            if name == config_name {
+                crate::knowledge::validate_config_file(&bytes)?;
+            }
             std::fs::write(target.join(&name), &bytes).map_err(|e| format!("写入 {name} 失败：{e}"))?;
             files.push(ManifestFile { name, bytes: bytes.len() as u64, sha256: sha256_hex(&bytes) });
         }
@@ -217,6 +249,7 @@ fn write_snapshot(data: &Path, target: &Path, now: u64, removes: Vec<String>) ->
             created_at: now,
             files,
             removes,
+            restore_knowledge_exactly,
         };
         let raw = serde_json::to_vec_pretty(&manifest).map_err(|_| "序列化 manifest 失败".to_string())?;
         crate::store::atomic_write(&target.join(MANIFEST_FILE), &raw)?;
@@ -263,7 +296,7 @@ fn export_to(data: &Path, parent: &Path, stamp: Option<&str>, now: u64) -> Resul
         return Err("不能导出到 OneOmi 的数据目录里，请选择其他目录".into());
     }
     let target = unused_dir(parent, &export_name(stamp, now))?;
-    let manifest = write_snapshot(data, &target, now, Vec::new())?;
+    let manifest = write_snapshot(data, &target, now, Vec::new(), None)?;
     Ok(ExportResult {
         dir: target.display().to_string(),
         files: manifest.files.len(),
@@ -331,6 +364,9 @@ fn read_backup(source: &Path) -> Result<(Manifest, Vec<(String, Vec<u8>)>), Stri
         if bytes.len() as u64 != file.bytes || sha256_hex(&bytes) != file.sha256 {
             return Err(format!("{} 的校验值与清单不符，文件可能已损坏或被修改", file.name));
         }
+        if file.name == crate::knowledge::CONFIG_FILE {
+            crate::knowledge::validate_config_file(&bytes)?;
+        }
         out.push((file.name.clone(), bytes));
     }
     if manifest.removes.len() > MAX_FILES {
@@ -375,23 +411,45 @@ fn inspect(data: &Path, source: &Path) -> Result<BackupInfo, String> {
     })
 }
 
+#[cfg(test)]
 fn restore(data: &Path, source: &Path, now: u64) -> Result<RestoreResult, String> {
     let (manifest, files) = read_backup(source)?;
+    restore_validated(data, manifest, files, now, None)
+}
+
+fn restore_validated(
+    data: &Path,
+    manifest: Manifest,
+    files: Vec<(String, Vec<u8>)>,
+    now: u64,
+    knowledge: Option<KnowledgeRollback>,
+) -> Result<RestoreResult, String> {
     // 撤销「恢复到空数据目录」的那份副本没有文件、只有要删除的文件，照样可以恢复。
     if files.is_empty() && manifest.removes.is_empty() {
         return Err("备份里没有数据文件，未做任何修改".into());
     }
     let backups = data.join(BACKUPS_DIR);
     std::fs::create_dir_all(&backups).map_err(|e| format!("创建备份目录失败：{e}"))?;
-    let pre = unused_dir(&backups, &format!("{PRE_RESTORE_PREFIX}{now}"))?;
+    let sequence = pre_restore_dirs(&backups)?.into_iter()
+        .filter(|(stamp, _, _)| *stamp == now)
+        .map(|(_, sequence, _)| sequence)
+        .max().unwrap_or(0).checked_add(1).ok_or("恢复副本序号用尽")?;
+    let pre = backups.join(if sequence == 1 {
+        format!("{PRE_RESTORE_PREFIX}{now}")
+    } else {
+        format!("{PRE_RESTORE_PREFIX}{now}-{sequence}")
+    });
     // 恢复会新建的文件记进副本的 removes：用副本撤销时删掉它们。
+    let config = crate::knowledge::CONFIG_FILE;
+    let saved_config = knowledge.as_ref().is_some_and(|rollback| rollback.config.is_some());
     let created: Vec<String> = files
         .iter()
+        .filter(|(name, _)| !(name == config && saved_config))
         .map(|(name, _)| name.clone())
         .filter(|name| std::fs::symlink_metadata(data.join(name)).is_err())
         .collect();
     let before_version = crate::migrate::data_version_of(data).map_err(|e| format!("无法确认数据版本，未做任何修改：{e}"))?;
-    write_snapshot(data, &pre, now, created).map_err(|e| format!("恢复前保存当前数据失败，未做任何修改：{e}"))?;
+    write_snapshot(data, &pre, now, created, knowledge).map_err(|e| format!("恢复前保存当前数据失败，未做任何修改：{e}"))?;
     let pre_text = pre.display().to_string();
     // 版本号先改成备份的版本：后面写文件失败时，下次启动按备份的版本迁移，
     // 不会把旧格式当新格式读。撤销一次旧版本恢复时，版本号也随之改回。
@@ -427,28 +485,34 @@ fn restore(data: &Path, source: &Path, now: u64) -> Result<RestoreResult, String
             }
         }
     }
-    prune_pre_restore(&backups, KEEP_PRE_RESTORE);
+    prune_pre_restore(&backups, KEEP_PRE_RESTORE, &pre);
     Ok(RestoreResult { restored: files.len(), removed, backup: pre_text, rewound_to })
 }
 
-/// 恢复前的副本按名字里的时间排序，只留最近 `keep` 份。
-fn prune_pre_restore(backups: &Path, keep: usize) {
-    let Ok(entries) = std::fs::read_dir(backups) else { return };
-    let mut dirs: Vec<(u64, PathBuf)> = entries
+fn pre_restore_dirs(backups: &Path) -> Result<Vec<(u64, u64, PathBuf)>, String> {
+    let entries = std::fs::read_dir(backups).map_err(|error| format!("读取恢复副本目录失败：{error}"))?;
+    Ok(entries
         .flatten()
         .filter(|entry| entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false))
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
-            let stamp = name.strip_prefix(PRE_RESTORE_PREFIX)?.split('-').next()?.parse::<u64>().ok()?;
-            Some((stamp, entry.path()))
+            let mut parts = name.strip_prefix(PRE_RESTORE_PREFIX)?.splitn(2, '-');
+            let stamp = parts.next()?.parse().ok()?;
+            let sequence = parts.next().unwrap_or("1").parse().ok()?;
+            Some((stamp, sequence, entry.path()))
         })
-        .collect();
+        .collect())
+}
+
+/// 恢复副本按时间与数字序号排序，只留最近 `keep` 份。
+fn prune_pre_restore(backups: &Path, keep: usize, latest: &Path) {
+    let Ok(mut dirs) = pre_restore_dirs(backups) else { return };
     if dirs.len() <= keep {
         return;
     }
-    dirs.sort();
+    dirs.sort_by(|a, b| (a.2 == latest).cmp(&(b.2 == latest)).then_with(|| a.cmp(b)));
     let remove = dirs.len() - keep;
-    for (_, path) in dirs.into_iter().take(remove) {
+    for (_, _, path) in dirs.into_iter().take(remove) {
         let _ = std::fs::remove_dir_all(path);
     }
 }
@@ -800,8 +864,71 @@ mod tests {
             std::fs::create_dir_all(root.join(format!("pre-restore-{stamp}"))).unwrap();
         }
         std::fs::create_dir_all(root.join("pre-v2-from-v1-0")).unwrap();
-        prune_pre_restore(&root, 3);
+        prune_pre_restore(&root, 3, &root.join("pre-restore-6"));
         assert_eq!(names(&root), ["pre-restore-4", "pre-restore-5", "pre-restore-6", "pre-v2-from-v1-0"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn same_second_restores_keep_the_undo_copy_just_returned() {
+        let root = temp("same-second");
+        let (source, data, out) = (root.join("source"), root.join("data"), root.join("out"));
+        for dir in [&source, &data, &out] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(source.join("cards.json"), "[]").unwrap();
+        let exported = PathBuf::from(export_to(&source, &out, None, 100).unwrap().dir);
+        let mut retained = Vec::new();
+        for i in 0..12 {
+            let content = format!("[{i}]");
+            std::fs::write(data.join("cards.json"), &content).unwrap();
+            let result = restore(&data, &exported, 101).unwrap();
+            let backup = PathBuf::from(result.backup);
+            assert_eq!(std::fs::read_to_string(backup.join("cards.json")).unwrap(), content);
+            retained.push(backup);
+        }
+        assert!(retained[..7].iter().all(|path| !path.exists()));
+        assert!(retained[7..].iter().all(|path| path.exists()));
+        let earlier_stamp = restore(&data, &exported, 100).unwrap();
+        assert!(Path::new(&earlier_stamp.backup).is_dir());
+        assert_eq!(names(&data.join(BACKUPS_DIR)).len(), KEEP_PRE_RESTORE);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn export_rejects_more_files_than_can_be_restored() {
+        let root = temp("file-count");
+        let (data, out) = (root.join("data"), root.join("out"));
+        std::fs::create_dir(&data).unwrap();
+        std::fs::create_dir(&out).unwrap();
+        for index in 0..=MAX_FILES {
+            std::fs::File::create(data.join(format!("chat-user-s{index}.jsonl"))).unwrap();
+        }
+        let error = export_to(&data, &out, None, 10).unwrap_err();
+        assert!(error.contains(&MAX_FILES.to_string()), "{error}");
+        assert!(names(&out).is_empty(), "不能留下不可恢复的备份目录");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn undo_snapshot_uses_the_live_knowledge_config_when_its_file_is_missing() {
+        let root = temp("live-knowledge");
+        let (source, data, out) = (root.join("source"), root.join("data"), root.join("out"));
+        for dir in [&source, &data, &out] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let name = crate::knowledge::CONFIG_FILE;
+        std::fs::write(source.join(name), br#"{"version":1,"libraries":[],"sourceKinds":[]}"#).unwrap();
+        let exported = PathBuf::from(export_to(&source, &out, None, 10).unwrap().dir);
+        let (manifest, files) = read_backup(&exported).unwrap();
+        assert!(!manifest.restore_knowledge_exactly, "普通备份使用合并恢复");
+        let before = br#"{"version":1,"libraries":[{"root":"/old","name":"Old","exclusions":[],"paused":false}],"sourceKinds":[]}"#;
+        let rollback = KnowledgeRollback { config: Some(before.to_vec()) };
+        let result = restore_validated(&data, manifest, files, 20, Some(rollback)).unwrap();
+        let (undo, undo_files) = read_backup(Path::new(&result.backup)).unwrap();
+        assert!(undo.restore_knowledge_exactly);
+        assert!(undo.removes.is_empty());
+        assert_eq!(undo_files, [(name.to_string(), before.to_vec())]);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

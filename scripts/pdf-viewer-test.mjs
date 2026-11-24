@@ -264,6 +264,8 @@ const fakeAnnotations = {
 
 const pdfSourceModule = loadTs("src/lib/pdfSource.ts", {
   "./api": { api: fakeApi },
+  "pdfjs-dist": fakePdfjs,
+  "pdfjs-dist/build/pdf.worker.min.mjs?url": { default: "worker" },
 });
 const pdfSessionsModule = loadTs("src/lib/pdfSessions.ts", {
   "./pdfSource": pdfSourceModule,
@@ -316,8 +318,6 @@ const sourceModule = loadTs("src/viewers/PdfViewer.tsx", {
   "../components/PdfThumbnail": loadTs("src/components/PdfThumbnail.tsx"),
   // 导出走系统保存框；测试只关心"选中的路径 + 写进去的内容"。
   "@tauri-apps/plugin-dialog": { save: async () => state.saveDialogPath },
-  "pdfjs-dist": fakePdfjs,
-  "pdfjs-dist/build/pdf.worker.min.mjs?url": { default: "worker" },
 });
 const PdfViewer = sourceModule.PdfViewer ?? sourceModule.default;
 

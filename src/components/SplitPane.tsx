@@ -21,6 +21,7 @@ export interface SplitFile {
 
 export interface SplitPaneProps {
   file: SplitFile;
+  hidden?: boolean;
   /** 下拉框里可选的文件：打开的标签（含左边这篇，用来对照同一篇的两处）。 */
   options: ReadonlyArray<Pick<FileProbe, "path" | "name" | "kind">>;
   sync: boolean;
@@ -37,13 +38,13 @@ export interface SplitPaneProps {
  * 2.0 G1：分屏对照。左边是当前文档，右边是另一篇文档或同一篇的另一处。
  * 右边是「副视图」：只读，不写阅读进度与位置，不响应工具栏命令。
  */
-export function SplitPane({ file, options, sync, bodyRef, onChoose, onPickOther, onPage, onSync, onClose, children }: SplitPaneProps) {
+export function SplitPane({ file, hidden, options, sync, bodyRef, onChoose, onPickOther, onPage, onSync, onClose, children }: SplitPaneProps) {
   const choices = options.some((option) => option.path === file.path)
     ? options
     : [{ path: file.path, name: file.name, kind: file.kind }, ...options];
   const canSync = splitSyncAvailable(file.kind);
   return (
-    <section className="split-pane" aria-label="分屏对照">
+    <section className="split-pane" aria-label="分屏对照" hidden={hidden}>
       <header className="split-pane-head">
         <select aria-label="右侧文档" value={file.path} onChange={(event) => onChoose(event.target.value)}>
           {choices.map((option) => (

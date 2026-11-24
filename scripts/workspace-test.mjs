@@ -80,7 +80,14 @@ window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
 const viewerStub = `
   import React from "react";
   function Viewer({ path }) { return React.createElement("div", { "data-test-viewer": path }, path); }
-  export const PdfViewer = Viewer;
+  export function PdfViewer({ path, page, onPageCount, onDraftChange }) {
+    React.useEffect(() => { onPageCount?.(3); }, [path]);
+    return React.createElement("textarea", {
+      "data-test-pdf": path,
+      "data-page": page,
+      onChange: (event) => onDraftChange?.(event.target.value.length > 0),
+    });
+  }
   export const OfficeViewer = Viewer;
   export const EpubViewer = Viewer;
   export const PagedTableViewer = Viewer;
@@ -269,7 +276,7 @@ const probeFor = (path) => ({
   mime: "text/plain",
   size: (fileTexts[path] ?? "").length,
   mtime: 1,
-  kind: "markdown",
+  kind: path.endsWith(".pdf") ? "pdf" : "markdown",
 });
 
 function installApiStubs() {
@@ -654,7 +661,39 @@ try {
   assert.equal(host.querySelector(".document-tab [aria-selected='true']").title, "/tmp/user.md");
   assert.equal(host.querySelector(".document-tab [title='/tmp/old.md']"), null);
 
-  console.log("\nWorkspace 行为测试通过（15/15）\n");
+  // 16. 右侧 PDF 的草稿可挡翻页，尝试打开失败的文件不会解除保护。
+  resetData();
+  await mount();
+  await act(async () => window.__oneomiOpen("/tmp/split.pdf", window.__oneomiToken));
+  await act(async () => buttonByText(".toolbar button", "分屏").click());
+  await settle();
+  const splitPane = host.querySelector(".split-pane");
+  assert.ok(splitPane, "PDF 分屏打开");
+  const splitDraft = splitPane.querySelector("textarea[data-test-pdf]");
+  await setInputValue(splitDraft, "副视图草稿");
+  globalThis.__oneomiTest.confirm = async () => { confirmCalls.push(true); return false; };
+  const nextPage = splitPane.querySelector("button[aria-label='下一页']");
+  await act(async () => nextPage.click());
+  assert.equal(splitDraft.dataset.page, "1", "拒绝放弃草稿时停在原页");
+  assert.equal(confirmCalls.length, 1);
+
+  missingPaths.add("/tmp/missing.pdf");
+  globalThis.__oneomiTest.open = async () => "/tmp/missing.pdf";
+  await act(async () => buttonByText(".split-pane button", "其他文件…").click());
+  await settle();
+  assert.match(host.querySelector(".app-notice").textContent, /分屏打开失败/);
+  assert.equal(confirmCalls.length, 1, "失败的打开不要求先放弃草稿");
+
+  await act(async () => window.__oneomiOpen("/tmp/split-left.md", window.__oneomiToken));
+  assert.equal(host.querySelector(".split-pane textarea"), splitDraft, "主视图换文档期间保留副视图实例");
+  assert.equal(splitDraft.value, "副视图草稿");
+  await act(async () => nextPage.click());
+  assert.equal(confirmCalls.length, 2, "导入失败和主视图切换后仍保护原草稿");
+  globalThis.__oneomiTest.confirm = async () => true;
+  await act(async () => nextPage.click());
+  assert.equal(splitDraft.dataset.page, "2", "同意放弃后翻页");
+
+  console.log("\nWorkspace 行为测试通过（16/16）\n");
 } finally {
   if (root) await act(async () => root.unmount());
   await vite.close();

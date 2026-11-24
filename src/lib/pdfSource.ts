@@ -7,6 +7,30 @@ export const PDF_RANGE_CHUNK_SIZE = 256 * 1024;
 export const PDF_MAX_CHUNK_SIZE = 4 * 1024 * 1024;
 const BASE64_CHUNK_UNITS = 1 << 21;
 
+/** Both the reader and background extraction can be the first PDF.js caller. */
+export async function loadPdfJs() {
+  const [pdfjs, worker] = await Promise.all([
+    import("pdfjs-dist"),
+    import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
+  ]);
+  pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+  return pdfjs;
+}
+
+export function pdfAssetOptions() {
+  if (typeof window === "undefined") return {};
+  try {
+    const base = new URL("/pdfjs/", window.location.href);
+    return {
+      cMapUrl: new URL("cmaps/", base).href,
+      cMapPacked: true,
+      standardFontDataUrl: new URL("standard_fonts/", base).href,
+    };
+  } catch {
+    return {};
+  }
+}
+
 export interface PdfFileReaderInfo {
   id: string;
   size: number;

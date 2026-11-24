@@ -14,7 +14,7 @@ import {
 import type { PdfAnchor, PdfOcrResult, PdfRect } from "../lib/pdfTypes";
 import { api } from "../lib/api";
 import { hasPdfImageOperators, mergePdfTextAndOcr, type PdfTextSourceSpan } from "../lib/documentExtraction";
-import { openPdfSource, type PdfSource } from "../lib/pdfSource";
+import { loadPdfJs, openPdfSource, pdfAssetOptions, type PdfSource } from "../lib/pdfSource";
 import { registerPdfSession, type PdfSessionLease } from "../lib/pdfSessions";
 import { fileNameOf, useReadingProgress } from "../lib/readingProgress";
 import { useReadingPalette } from "../lib/readerSettings";
@@ -56,7 +56,7 @@ interface Props {
   sourcePath?: string;
   page: number;
   onPageCount?: (n: number) => void;
-  onPageChange?: (n: number) => void;
+  onPageChange?: (n: number) => void | boolean | Promise<void | boolean>;
   /**
    * 连续滚动导致的页码同步。
    * 🔴 与 onPageChange 分开：滚动并没有"离开当前内容"，走翻页那条路
@@ -852,10 +852,9 @@ export function PdfViewer({
     ocrCacheRef.current.clear();
     (async () => {
       try {
-        const pdfjs = await import("pdfjs-dist");
-        const workerSrc = (await import("pdfjs-dist/build/pdf.worker.min.mjs?url")).default;
-        pdfjs.GlobalWorkerOptions.workerSrc = workerSrc;
+        const pdfjs = await loadPdfJs();
         if (stale()) return;
+        pdfjsRef.current = pdfjs;
         const source = await openPdfSource(realPath, { pdfjs });
         sourceRef.current = source;
         if (stale()) {
@@ -869,13 +868,9 @@ export function PdfViewer({
           await source.release();
           return;
         }
-        const baseUrl = new URL("/", window.location.href).href;
-        if (stale()) return;
         const loadingTask = pdfjs.getDocument({
           ...source.documentOptions(),
-          cMapUrl: new URL("pdfjs/cmaps/", baseUrl).href,
-          cMapPacked: true,
-          standardFontDataUrl: new URL("pdfjs/standard_fonts/", baseUrl).href,
+          ...pdfAssetOptions(),
         });
         loadingTaskRef.current = loadingTask;
         let rejectSourceError: ((error: Error) => void) | null = null;
@@ -1559,11 +1554,7 @@ export function PdfViewer({
     let observer: IntersectionObserver | null = null;
 
     (async () => {
-      // pdf.js 是动态 import 的（首屏不加载），OPS 常量又必须在 paint 里用，
-      // 所以缓存到 ref 上而不是让 paint 闭包住这一次 import。
-      const pdfjs = pdfjsRef.current ?? await import("pdfjs-dist");
-      pdfjsRef.current = pdfjs;
-      if (dead || generation !== generationRef.current) return;
+      if (!pdfjsRef.current || dead || generation !== generationRef.current) return;
 
       // 🔴 首页单独成页、之后左偶右奇 —— 书籍装订与学术 PDF 的既有惯例
     //    （Adobe 的「成对显示」同理）。反过来把奇数页放左边，翻到第 3 页
@@ -1714,14 +1705,14 @@ export function PdfViewer({
     if (docState) thumbCacheRef.current = new Map();
   }, [docState?.generation]);
 
-  const jumpToPage = useCallback((target: number) => {
+  const jumpToPage = useCallback(async (target: number) => {
     const state = docStateRef.current;
-    if (!state) return;
+    if (!state) return false;
     const next = Math.max(1, Math.min(state.pdf.numPages, target));
+    if (await onPageChange?.(next) === false || docStateRef.current !== state) return false;
     currentPageRef.current = next;
     visiblePageRef.current = next;
     setVisiblePage(next);
-    onPageChange?.(next);
     // 高亮一闪：目录/搜索跳过去时，用户得看见自己落在哪一页。
     setFlashPages(new Set([next]));
     // 连点目录时，前一次的清空定时器不能把后一次的高亮一起清掉。
@@ -1739,6 +1730,7 @@ export function PdfViewer({
           ?.scrollIntoView?.({ block: "center", behavior: scrollMotion() });
       }, 120);
     }
+    return true;
   }, [layout, later, onPageChange]);
 
   /**
@@ -1747,7 +1739,8 @@ export function PdfViewer({
    *    "全文搜索"就退化成了"翻到那一页"。所以这里等页真正画出来之后
    *    再用文字偏移反查 DOM，把那一段滚进视野并闪一下。
    */
-  const jumpToHit = useCallback((hit: PdfSearchHit) => {
+  const jumpToHit = useCallback(async (hit: PdfSearchHit) => {
+    if (!await jumpToPage(hit.page)) return;
     const state = docStateRef.current;
     const existing = pagesRef.current.get(hit.page);
     // 同页命中时 renderVersion 不会变化；页面已经画好就当场消费，
@@ -1759,7 +1752,6 @@ export function PdfViewer({
     } else {
       pendingHitRef.current = hit;
     }
-    jumpToPage(hit.page);
   }, [jumpToPage, later]);
 
   // 页面画出来之后补做页内定位（跳页与渲染是异步的，两边都要等）。

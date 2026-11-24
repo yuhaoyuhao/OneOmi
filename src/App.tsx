@@ -1209,14 +1209,13 @@ export default function App() {
 
   /** 2.0 G1：在右边打开一篇文档（或同一篇的另一处）。 */
   const openSplit = useCallback(async (target: string) => {
-    if (!await resolveLeave(guard.evaluateSplitDismiss())) return;
-    guard.report("splitAnnotations", { dirty: false });
     try {
       const file = await api.probeFile(target);
       if (!SPLIT_KINDS.includes(file.kind)) {
         setNotice(`「${file.name}」不能在分屏里打开。分屏支持 Markdown、HTML、纯文本、代码、PDF 与 EPUB。`);
         return;
       }
+      if (!await resolveLeave(guard.evaluateSplitDismiss())) return;
       setSplit({ path: file.path, name: file.name, kind: file.kind, page: 1, pageCount: 0 });
       if (!splitSyncAvailable(file.kind)) setSplitSync(false);
     } catch (error) {
@@ -1230,15 +1229,21 @@ export default function App() {
   const updateSplit = useCallback((target: string, patch: Partial<Pick<SplitFile, "page" | "pageCount">>) => {
     setSplit((current) => (current && current.path === target ? { ...current, ...patch } : current));
   }, []);
+  const requestSplitPage = useCallback(async (file: SplitFile, next: number) => {
+    if (file.page === next) return true;
+    if (!await resolveLeave(guard.evaluateSplitDismiss())) return false;
+    updateSplit(file.path, { page: next });
+    return true;
+  }, [guard, resolveLeave, updateSplit]);
 
   // 同步滚动：两边的滚动区域按增量联动。换文件、换页后重新找滚动区域。
   useEffect(() => {
-    if (!split || !splitSync || !splitSyncAvailable(split.kind)) return;
+    if (!probe || editor || !split || !splitSync || !splitSyncAvailable(split.kind)) return;
     const left = viewerStageRef.current;
     const right = splitBodyRef.current;
     if (!left || !right) return;
     return linkScrolling(left, right);
-  }, [probe?.path, split, splitSync]);
+  }, [probe?.path, editor, split, splitSync]);
 
   pickFileRef.current = () => void pickFile();
   closeDocRef.current = () => { void goHome(); };
@@ -1552,17 +1557,18 @@ export default function App() {
     }
   };
 
-  /** 2.0 G1：分屏右边的副视图。只读：不接标注草稿、阅读 AI、缩放这些只属于主视图的回调。 */
+  /** 分屏右侧独立翻页、编辑标注。 */
   const renderSplitViewer = (file: SplitFile) => {
     const setPageCount = (count: number) => updateSplit(file.path, { pageCount: count });
     const setPage = (next: number) => updateSplit(file.path, { page: next });
+    const requestPage = (next: number) => requestSplitPage(file, next);
     const extension = file.path.split(".").pop()?.toLowerCase() ?? "";
     switch (file.kind) {
       case "pdf":
-        return <PdfViewer key={file.path} path={file.path} page={file.page} onPageCount={setPageCount} onPageChange={setPage} onVisiblePageChange={setPage}
+        return <PdfViewer key={file.path} path={file.path} page={file.page} onPageCount={setPageCount} onPageChange={requestPage} onVisiblePageChange={setPage}
           onDraftChange={onSplitAnnotationDraftChange} onSavingChange={onSplitAnnotationSavingChange} />;
       case "epub":
-        return <EpubViewer key={file.path} path={file.path} page={file.page} onPageCount={setPageCount} onPageChange={setPage}
+        return <EpubViewer key={file.path} path={file.path} page={file.page} onPageCount={setPageCount} onPageChange={requestPage}
           reader={reader} fontStack={fontById(reader.settings.mdFontFamily).stack}
           onAnnotationDraftChange={onSplitAnnotationDraftChange} onAnnotationSavingChange={onSplitAnnotationSavingChange} />;
       case "code":
@@ -1761,15 +1767,16 @@ export default function App() {
 
           <div className={`viewer-split${split && probe && !editor ? " is-split" : ""}`}>
             <div className="viewer-stage" ref={viewerStageRef} key={editor ? "editor" : probe?.path ?? dir?.path ?? "home"}>{renderViewer()}</div>
-            {split && probe && !editor && (
+            {split && (
               <SplitPane
                 file={split}
+                hidden={!probe || !!editor}
                 options={tabs}
                 sync={splitSync}
                 bodyRef={splitBodyRef}
                 onChoose={(target) => { if (target !== split.path) void openSplit(target); }}
                 onPickOther={() => void pickSplitFile()}
-                onPage={async (next) => { updateSplit(split.path, { page: next }); return true; }}
+                onPage={(next) => requestSplitPage(split, next)}
                 onSync={setSplitSync}
                 onClose={() => void closeSplit()}
               >

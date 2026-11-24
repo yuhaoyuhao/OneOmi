@@ -32,7 +32,7 @@ export interface EpubViewerProps {
   path: string;
   page?: number;
   onPageCount?: (n: number) => void;
-  onPageChange?: (n: number) => void;
+  onPageChange?: (n: number) => void | boolean | Promise<void | boolean>;
   /** App 的共享阅读设置；不传时使用本组件自带的字体与字号控件。 */
   reader?: ReaderSettingsApi;
   /** reader.settings.mdFontFamily 对应的字体栈，由 App 解析后传入。 */
@@ -326,9 +326,12 @@ export function EpubViewer({
     return () => window.removeEventListener("oneomi:reader-command", onReaderCommand);
   }, [secondary]);
 
-  const choosePage = useCallback((nextPage: number, fragment = "") => {
+  const choosePage = useCallback(async (nextPage: number, fragment = "") => {
     if (!meta) return;
     const next = clampPage(nextPage, meta.chapters.length);
+    const generation = generationRef.current;
+    if (next !== currentPage && await onPageChangeRef.current?.(next) === false) return;
+    if (generationRef.current !== generation) return;
     pendingFragmentRef.current = fragment;
     if (next === currentPage) frameRef.current?.contentWindow?.postMessage({ type: "oneomi-epub-locate", token: frameToken, fragment }, "*");
     setCurrentPage(next);
@@ -336,7 +339,6 @@ export function EpubViewer({
       const count = meta.chapters.length;
       recordReading({ path, title: fileNameOf(path), kind: "document", progress: count > 0 ? next / count : 0, page: next, pageCount: count });
     }
-    onPageChangeRef.current?.(next);
   }, [meta, path, currentPage, frameToken, secondary, recordReading]);
 
   const chooseHref = useCallback((href: string) => {

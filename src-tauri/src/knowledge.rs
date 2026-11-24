@@ -14,7 +14,7 @@ mod outline;
 mod question;
 mod studio;
 
-pub(crate) use config::CONFIG_FILE;
+pub(crate) use config::{validate_config_file, CONFIG_FILE};
 pub(crate) use embed::*;
 pub use outline::{DocumentOutline, OutlineSection};
 pub(crate) use outline::{document_outline, OUTLINE_MAX_SOURCES};
@@ -1293,7 +1293,7 @@ fn global_db() -> Result<&'static Mutex<KnowledgeDb>, String> {
         .ok_or_else(|| "初始化知识库连接失败".to_string())
 }
 
-fn with_global_db<T>(operation: impl FnOnce(&mut KnowledgeDb) -> Result<T, String>) -> Result<T, String> {
+pub(crate) fn with_global_db<T>(operation: impl FnOnce(&mut KnowledgeDb) -> Result<T, String>) -> Result<T, String> {
     operation(&mut global_db()?.lock())
 }
 
@@ -1304,12 +1304,6 @@ fn persist_config(db: &KnowledgeDb) {
     if let Err(error) = result {
         eprintln!("[knowledge] 写知识库配置副本失败：{error}");
     }
-}
-
-/// 恢复备份之后调用：按恢复回来的配置文件补回知识库设置。
-pub(crate) fn import_config_after_restore() -> Result<Vec<String>, String> {
-    let dir = paths::data_dir()?;
-    with_global_db(|db| db.import_config_file(&dir))
 }
 
 async fn with_global_db_blocking<T, F>(operation: F) -> Result<T, String>

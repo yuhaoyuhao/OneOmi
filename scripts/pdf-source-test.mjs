@@ -28,7 +28,20 @@ const rangeApi = {
   readBinaryFile: async () => { binaryReads += 1; return { size: 4, base64: "JVBE" }; },
 };
 const fakeApi = { ...rangeApi };
-const sourceModule = loadTs("src/lib/pdfSource.ts", { "./api": { api: fakeApi } });
+const worker = { workerSrc: "" };
+let coldDocumentOptions;
+const sourceModule = loadTs("src/lib/pdfSource.ts", {
+  "./api": { api: fakeApi },
+  "pdfjs-dist": {
+    GlobalWorkerOptions: worker,
+    getDocument(options) {
+      if (worker.workerSrc !== "/assets/pdf.worker.mjs") throw new Error("PDF worker 未初始化");
+      coldDocumentOptions = options;
+      return { promise: Promise.resolve(extractionPdf), destroy: async () => {} };
+    },
+  },
+  "pdfjs-dist/build/pdf.worker.min.mjs?url": { __esModule: true, default: "/assets/pdf.worker.mjs" },
+});
 const sessionsModule = loadTs("src/lib/pdfSessions.ts", { "./pdfSource": sourceModule });
 const markdownSanitizeModule = loadTs("src/lib/markdownSanitize.ts");
 const extractionModule = loadTs("src/lib/documentExtraction.ts", {
@@ -203,6 +216,20 @@ const extractionPdf = {
   }),
   destroy: async () => { extractionDestroyed += 1; },
 };
+
+// 知识库先提取 PDF，从未挂载阅读器。用桩检查首次 getDocument 收到的运行时配置。
+globalThis.window = { location: { href: "http://localhost:5173/library" } };
+try {
+  await extractionModule.extractDocument("/cold.pdf", { transport: legacyApi });
+  ok("首次提取配置 worker、字符映射和字体", Boolean(coldDocumentOptions?.data)
+    && coldDocumentOptions?.cMapPacked === true
+    && coldDocumentOptions?.cMapUrl === "http://localhost:5173/pdfjs/cmaps/"
+    && coldDocumentOptions?.standardFontDataUrl === "http://localhost:5173/pdfjs/standard_fonts/");
+} finally {
+  delete globalThis.window;
+}
+extractionDestroyed = 0;
+borrowedPageCleanups = 0;
 const extractionSource = {
   ...sessionSource,
   realPath: "/locked-cache.pdf",

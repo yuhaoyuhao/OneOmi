@@ -667,6 +667,15 @@ console.log("\n通道协议自检\n");
   ok('行数正确（表头不算数据行）', rows.length === 2, `实际 ${rows.length} 行`);
 }
 
+{
+  const html = join(HOME, 'entities.html');
+  const out = join(HOME, 'entities.md');
+  writeFileSync(html, '<h1>&#x1F4D6; &#0; &#xD800; &#1114112; &#65;</h1><p>后续正文</p>');
+  const converted = runCliJson('convert.mjs', ['--to', 'md', '--from', html, '--out', out]);
+  ok('HTML 数字实体无效时只替换该字符，转换继续', converted.code === 0 &&
+    readFileSync(out, 'utf8').trim() === '# 📖 � � � A\n后续正文', converted.err.trim());
+}
+
 // ── 20. 数据文件读不出来时**不许**覆盖写 ──
 //    旧写法：任何解析异常都返回空结构，随后整体覆盖 = 用户的分组/标签被清空。
 {
