@@ -46,6 +46,31 @@ function validateSidebar(value: SidebarState): SidebarState {
   return value;
 }
 
+function validateTags(value: TagsState): TagsState {
+  const tags: unknown = value.tags;
+  if (tags !== null && tags !== undefined && (!Array.isArray(tags) || tags.some((tag) => typeof tag !== "string"))) {
+    throw new Error("tags.json 结构不合法（tags 必须是字符串数组）；为避免覆盖，已停止写入。");
+  }
+  const files: unknown = value.files;
+  if (files !== null && files !== undefined && !isRecord(files)) {
+    throw new Error("tags.json 结构不合法（files 必须是对象）；为避免覆盖，已停止写入。");
+  }
+  for (const [path, raw] of Object.entries(files ?? {})) {
+    if (!isRecord(raw)) {
+      throw new Error(`tags.json 的 files[${path}] 必须是对象；为避免覆盖，已停止写入。`);
+    }
+    if (raw.tags !== undefined && raw.tags !== null
+      && (!Array.isArray(raw.tags) || raw.tags.some((tag) => typeof tag !== "string"))) {
+      throw new Error(`tags.json 的 files[${path}].tags 类型不合法；为避免覆盖，已停止写入。`);
+    }
+  }
+  return {
+    ...value,
+    ...(tags === null || tags === undefined ? { tags: [] } : {}),
+    ...(files === null || files === undefined ? { files: {} } : {}),
+  };
+}
+
 const tagsQueue = createSerialQueue();
 const sidebarQueue = createSerialQueue();
 
@@ -74,12 +99,12 @@ export const store = {
       }
     }),
 
-  readTags: async (): Promise<TagsState> => (await readIndexSnapshot("tags.json", emptyTags())).value,
+  readTags: async (): Promise<TagsState> => validateTags((await readIndexSnapshot("tags.json", emptyTags())).value),
 
   mutateTags: (mutate: TagsMutation): Promise<TagsState> =>
     tagsQueue(async () => {
       const snapshot = await readIndexSnapshot("tags.json", emptyTags());
-      const next = await mutate(snapshot.value);
+      const next = validateTags(await mutate(validateTags(snapshot.value)));
       await writeIndex("tags.json", next, snapshot.fingerprint ?? "");
       return next;
     }),

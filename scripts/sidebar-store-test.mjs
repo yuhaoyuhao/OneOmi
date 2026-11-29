@@ -140,6 +140,26 @@ const onDisk = () => JSON.parse(disk.content);
   disk.tagsContent = legacyTags;
   const tags = await store.readTags();
   ok("旧 tags 对象缺字段时保留文件标签", tags.files["/hand.md"]?.tags?.join() === "手工" && tags.tags.length === 0);
+  const optional = JSON.stringify({ files: { "/old.md": { name: "old.md" } } });
+  disk.tagsContent = optional;
+  const optionalRead = await store.readTags();
+  ok("旧 tags 条目缺可选字段时仍可读取", optionalRead.files["/old.md"]?.name === "old.md");
+  disk.tagsContent = JSON.stringify({ tags: null, files: null });
+  const nullFields = await store.readTags();
+  ok("旧 tags 的 null 字段按缺省兼容", Array.isArray(nullFields.tags) && nullFields.tags.length === 0 && nullFields.files && Object.keys(nullFields.files).length === 0);
+  for (const raw of [
+    JSON.stringify({ tags: "字符串", files: {} }),
+    JSON.stringify({ files: { "/bad": "字符串" } }),
+    JSON.stringify({ files: { "/bad": [] } }),
+    JSON.stringify({ files: { "/bad": { tags: "字符串" } } }),
+    JSON.stringify({ files: { "/bad": { tags: ["有效", 1] } } }),
+  ]) {
+    disk.tagsContent = raw;
+    const writesBefore = disk.writes.length;
+    const error = await store.mutateTags((latest) => ({ ...latest, tags: ["must-not-write"] })).then(() => null, (reason) => reason);
+    ok("tags 字段坏值读改写被拒绝", /tags|files/.test(String(error)), String(error));
+    ok("tags.files 坏条目原字节保留", disk.tagsContent === raw && disk.writes.length === writesBefore);
+  }
   for (const raw of ["null", "[]", "1", "\"bad\""]) {
     disk.tagsContent = raw;
     const writesBefore = disk.writes.length;

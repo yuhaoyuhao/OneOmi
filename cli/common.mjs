@@ -343,6 +343,36 @@ export function fieldArray(d, k, label) {
   return v;
 }
 
+/** 标签文件的 files 条目必须保持对象形状，缺失字段继续兼容旧数据。 */
+function validateTagFiles(d, label = "tags.json") {
+  const files = d?.files;
+  if (files === undefined || files === null) return {};
+  if (typeof files !== "object" || Array.isArray(files)) {
+    throw new Error(`${label} 的 files 不是对象，文件可能已损坏。已停止，没有写入。`);
+  }
+  for (const [path, entry] of Object.entries(files)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error(`${label} 的 files[${path}] 不是对象，文件可能已损坏。已停止，没有写入。`);
+    }
+    if (entry.tags !== undefined && entry.tags !== null
+      && (!Array.isArray(entry.tags) || entry.tags.some((tag) => typeof tag !== "string"))) {
+      throw new Error(`${label} 的 files[${path}].tags 不是字符串数组，文件可能已损坏。已停止，没有写入。`);
+    }
+  }
+  return files;
+}
+
+/** Tags and `ls` share one reader so both commands fail closed on the same data. */
+export function readTagsIndex(file, label = "tags.json") {
+  const data = readIndexFile(file, label);
+  if (data === undefined) return { version: 1, tags: [], files: {} };
+  const tags = fieldArray(data, "tags", label);
+  if (tags.some((tag) => typeof tag !== "string")) {
+    throw new Error(`${label} 的 tags 必须是字符串数组，文件可能已损坏。已停止，没有写入。`);
+  }
+  return { version: data.version ?? 1, tags, files: validateTagFiles(data, label) };
+}
+
 /**
  * 写之前把当前内容存进 `.snapshots/<文件名>/<毫秒>-<指纹>/` —— 与 versions.mjs
  * 同一套目录与命名，所以 `oneomi versions list/restore` 能直接看到并退回。

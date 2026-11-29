@@ -11,27 +11,12 @@
 import "./errors.mjs";
 import { statSync } from "node:fs";
 import { basename, join } from "node:path";
-import { appDataDir, acquireDataFileLock, fieldArray, readIndexFile, writeIndexFile } from "./common.mjs";
+import { appDataDir, acquireDataFileLock, readTagsIndex, writeIndexFile } from "./common.mjs";
 
 const HOME = appDataDir();
 const TAGS_FILE = join(HOME, "tags.json");
 
 const MAX_TAGS = 20;   // 标签体系上限：超了说明在造新词
-
-/**
- * 🔴 **只有文件不存在才返回空标签库**。
- *    以前解析失败也返回空库，apply 随后只把本次计划里的文件写回去 ——
- *    其它文件的手工标签（包括用户自己打的）被一次坏 JSON 全部清空。
- */
-function readTags() {
-  const d = readIndexFile(TAGS_FILE, "tags.json");
-  if (d === undefined) return { version: 1, tags: [], files: {} };
-  const files = d.files ?? {};
-  if (typeof files !== "object" || Array.isArray(files)) {
-    throw new Error("tags.json 的 files 不是对象，文件可能已损坏。已停止，没有写入。");
-  }
-  return { version: d.version ?? 1, tags: fieldArray(d, "tags", "tags.json"), files };
-}
 
 function statOf(p) {
   try {
@@ -48,7 +33,7 @@ function main() {
 
   if (action === "scan") {
     const all = argv.includes("--all");
-    const t = readTags();
+    const t = readTagsIndex(TAGS_FILE);
     const untagged = Object.entries(t.files).filter(([, e]) => (e.tags ?? []).length === 0);
     const tagged = Object.entries(t.files).filter(([, e]) => (e.tags ?? []).length > 0);
     const shown = all ? [...untagged, ...tagged] : untagged;
@@ -87,7 +72,7 @@ function main() {
 
     const releaseLock = dryRun ? null : acquireDataFileLock(TAGS_FILE);
     if (releaseLock) process.once("exit", releaseLock);
-    const t = readTags();
+    const t = readTagsIndex(TAGS_FILE);
     const next = { version: t.version, tags: [...t.tags], files: { ...t.files } };
     const applied = [];
     const skipped = [];

@@ -8,19 +8,26 @@
 //   oneomi ls [--untagged] [--limit N] [--json]
 
 import "./errors.mjs";
-import { appDataDir } from "./common.mjs";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { appDataDir, fieldArray, readIndexFile, readTagsIndex } from "./common.mjs";
+import { existsSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { basename, join } from "node:path";
 import { homedir } from "node:os";
 
 const HOME = appDataDir();
 
-function readJson(name) {
-  try {
-    const raw = readFileSync(join(HOME, name), "utf8");
-    return JSON.parse(raw);
-  } catch { return null; }
+function readSidebarRecent() {
+  const sidebar = readIndexFile(join(HOME, "sidebar.json"), "sidebar.json");
+  if (sidebar === undefined) return undefined;
+  // Keep the legacy WebKit fallback for old App files that never wrote a
+  // `recent` field. An explicit empty array means the App intentionally has
+  // no recent files and must suppress that fallback.
+  if (sidebar.recent === undefined || sidebar.recent === null) return undefined;
+  const recent = fieldArray(sidebar, "recent", "sidebar.json");
+  if (recent.some((path) => typeof path !== "string")) {
+    throw new Error("sidebar.json 的 recent 必须是字符串数组，文件可能已损坏。已停止，没有写入。");
+  }
+  return recent;
 }
 
 /** macOS 回退：WebKit localStorage（只读，仅为兼容旧版 App）。 */
@@ -77,16 +84,11 @@ function main() {
   }
 
   // 最近打开
-  let recent = [];
-  const sidebar = readJson("sidebar.json");
-  if (sidebar?.recent) {
-    recent = sidebar.recent;
-  } else {
-    recent = readWebkitLocalStorage("oneomi.recent") ?? [];
-  }
+  const storedRecent = readSidebarRecent();
+  const recent = storedRecent === undefined ? readWebkitLocalStorage("oneomi.recent") ?? [] : storedRecent;
 
   // 标签
-  const tags = readJson("tags.json") ?? { version: 1, tags: [], files: {} };
+  const tags = readTagsIndex(join(HOME, "tags.json"));
 
   // 合并：recent + tags 里的文件
   const all = new Map();

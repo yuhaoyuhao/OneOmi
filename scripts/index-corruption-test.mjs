@@ -30,6 +30,10 @@ try {
   const tagLegacy = cli("tag.mjs", ["apply", JSON.stringify({ [join(home, "source.md")]: ["新标签"] })]);
   const tags = JSON.parse(read("tags.json"));
   ok("tag 兼容缺字段旧对象并保留已有标签", tagLegacy.status === 0 && tags.files[join(home, "hand.md")]?.tags?.join() === "手工", tagLegacy.stderr);
+  writeFileSync(join(home, "tags.json"), JSON.stringify({ tags: null, files: null }));
+  const tagNullFields = cli("tag.mjs", ["apply", JSON.stringify({ [join(home, "source.md")]: ["兼容空字段"] })]);
+  const nullTags = JSON.parse(read("tags.json"));
+  ok("tag 兼容 null 的可选索引字段", tagNullFields.status === 0 && nullTags.tags?.join() === "兼容空字段" && nullTags.files[join(home, "source.md")], tagNullFields.stderr);
 
   // JSON null, arrays, and primitives are valid JSON but invalid index documents.
   for (const raw of ["null", "[]", "1", "\"bad\""]) {
@@ -44,6 +48,36 @@ try {
     ok(`tag 顶层 ${raw} 被拒绝`, result.status === 1 && /顶层不是对象/.test(result.stderr), result.stderr);
     ok(`tag 顶层 ${raw} 原字节保持`, read("tags.json") === raw);
   }
+
+  // files entries are records. A corrupt entry must stop both tag writes and ls.
+  for (const raw of [
+    JSON.stringify({ tags: "字符串", files: {} }),
+    JSON.stringify({ files: { [join(home, "bad")]: "字符串" } }),
+    JSON.stringify({ files: { [join(home, "bad")]: [] } }),
+    JSON.stringify({ files: { [join(home, "bad")]: { tags: "字符串" } } }),
+    JSON.stringify({ files: { [join(home, "bad")]: { tags: ["有效", 1] } } }),
+  ]) {
+    writeFileSync(join(home, "tags.json"), raw);
+    const apply = cli("tag.mjs", ["apply", JSON.stringify({ [join(home, "source.md")]: ["不得写入"] })]);
+    ok("tag files 坏条目被拒绝", apply.status === 1 && /tags|files/.test(apply.stderr), apply.stderr);
+    ok("tag files 坏条目原字节保持", read("tags.json") === raw);
+    writeFileSync(join(home, "sidebar.json"), JSON.stringify({ recent: [], folders: [], pinned: [], sorts: {} }));
+    const listed = cli("ls.mjs", ["--json"]);
+    ok("ls 对坏 tags 条目报错", listed.status === 1 && /tags|files/.test(listed.stderr), listed.stderr);
+    ok("ls 不改变坏 tags 原字节", read("tags.json") === raw);
+  }
+
+  // Missing indexes still use the documented empty/WebKit fallback. An existing
+  // corrupt sidebar must stop instead of falling through to the old WebKit data.
+  rmSync(join(home, "sidebar.json"), { force: true });
+  rmSync(join(home, "tags.json"), { force: true });
+  const emptyList = cli("ls.mjs", ["--json"]);
+  ok("ls 缺少两个索引时返回空结果", emptyList.status === 0 && JSON.parse(emptyList.stdout).total === 0, emptyList.stderr);
+  const badSidebar = "{\"recent\":\"坏值\"}";
+  writeFileSync(join(home, "sidebar.json"), badSidebar);
+  const badList = cli("ls.mjs", ["--json"]);
+  ok("ls 侧栏字段损坏时通过 stderr 报错", badList.status === 1 && /recent/.test(badList.stderr), badList.stderr);
+  ok("ls 侧栏字段损坏时保留原字节", read("sidebar.json") === badSidebar);
 } finally {
   rmSync(home, { recursive: true, force: true });
 }
