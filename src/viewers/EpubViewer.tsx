@@ -9,22 +9,16 @@ import { registerBilingualSurface } from "../lib/bilingual";
 import bilingualDomUrl from "../lib/bilingual-dom.js?url";
 import { useSecondaryViewer } from "../lib/viewerRole";
 import { useReaderCommand } from "../lib/readerCommands";
+import type {
+  EpubChapter,
+  EpubChapterResponse,
+  EpubOpenResponse,
+  EpubSearchHit,
+  EpubSearchResponse,
+  EpubTocNode,
+} from "../lib/epubTypes";
 import { EpubAnnotationLayer } from "./EpubAnnotationLayer";
 
-type EpubChapter = { id: string; title: string; href: string };
-type EpubTocNode = { title: string; href: string; children: EpubTocNode[] };
-type EpubMeta = {
-  title: string;
-  author: string;
-  chapters: EpubChapter[];
-  toc: EpubTocNode[];
-  coverHref?: string;
-  fixedLayout?: boolean;
-  warnings?: string[];
-};
-type EpubChapterResult = { html: string; href: string; skipped: number; warnings?: string[] };
-type EpubSearchHit = { chapter: number; href: string; title: string; excerpt: string; occurrence?: number };
-type EpubSearchResult = { hits: EpubSearchHit[]; truncated: boolean };
 type EpubFindRequest = { query: string; occurrence: number; href: string };
 type EpubPalette = { background: string; color: string; link: string };
 type SavedScroll = { top: number; anchorText?: string; anchorOffset?: number };
@@ -262,8 +256,8 @@ export function EpubViewer({
   pagePropRef.current = page;
   onPageCountRef.current = onPageCount;
   onPageChangeRef.current = onPageChange;
-  const [meta, setMeta] = useState<EpubMeta | null>(null);
-  const [chapter, setChapter] = useState<EpubChapterResult | null>(null);
+  const [meta, setMeta] = useState<EpubOpenResponse | null>(null);
+  const [chapter, setChapter] = useState<EpubChapterResponse | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [chapterLoading, setChapterLoading] = useState(false);
@@ -364,7 +358,7 @@ export function EpubViewer({
     frameReadyRef.current = false;
     void (async () => {
       try {
-        const result: EpubMeta = await api.epubOpen(path);
+        const result: EpubOpenResponse = await api.epubOpen(path);
         if (generationRef.current !== generation) return;
         if (!result || !Array.isArray(result.chapters) || result.chapters.length === 0) {
           throw new Error("EPUB 没有可阅读的章节");
@@ -397,7 +391,7 @@ export function EpubViewer({
     setChapterLoading(true);
     void (async () => {
       try {
-        const result: EpubChapterResult = await api.epubChapter(path, currentChapter.href);
+        const result: EpubChapterResponse = await api.epubChapter(path, currentChapter.href);
         if (generationRef.current !== generation || chapterRequestRef.current !== request) return;
         setChapter(result);
       } catch (cause) {
@@ -533,7 +527,7 @@ export function EpubViewer({
     setSearchBusy(true);
     setSearchError(null);
     try {
-      const result: EpubSearchResult = await api.epubSearch(path, value);
+      const result: EpubSearchResponse = await api.epubSearch(path, value);
       if (generationRef.current !== generation) return;
       setSubmittedQuery(value);
       setHits(Array.isArray(result?.hits) ? result.hits : []);

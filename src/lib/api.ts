@@ -6,6 +6,7 @@ import type { AgentTask, TaskApplyResult, TaskChanges, TaskControl, TaskDecision
 import type { BackupInfo, DataExportResult, DataRestoreResult } from "./dataBackup";
 import type { DownloadedUpdate, UpdateCheck } from "./updates";
 import type { OfficePreview } from "./officeTypes";
+import type { EpubChapterResponse, EpubOpenResponse, EpubSearchResponse } from "./epubTypes";
 import type {
   ChatMessage, ControlRequest, ControlSnapshot, DirEntry, FileProbe,
 } from "./types";
@@ -92,13 +93,13 @@ export const api = {
   prepareMediaStream: (path: string) => invoke<string>("prepare_media_stream", { path }),
   prepareOffice: (path: string, requestId: string) => invoke<OfficePreview>("office_prepare", { path, requestId }),
   cancelOffice: (requestId: string) => invoke<void>("office_cancel", { requestId }),
-  epubOpen: (path: string) => invoke<any>("epub_open", { path }),
-  epubChapter: (path: string, href: string) => invoke<{ html: string; href: string; skipped: number }>("epub_chapter", { path, href }),
-  epubSearch: (path: string, query: string) => invoke<any>("epub_search", { path, query }),
+  epubOpen: (path: string) => invoke<EpubOpenResponse>("epub_open", { path }),
+  epubChapter: (path: string, href: string) => invoke<EpubChapterResponse>("epub_chapter", { path, href }),
+  epubSearch: (path: string, query: string) => invoke<EpubSearchResponse>("epub_search", { path, query }),
   tablePage: (path: string, startRow: number, rowCount = 200, startCol = 0, colCount = 40, delimiter?: string) =>
-    invoke<any>("table_page", { path, startRow, rowCount, startCol, colCount, delimiter }),
-  textPage: (path: string, offset: number, maxBytes = 256 * 1024) => invoke<any>("text_page", { path, offset, maxBytes }),
-  tableSearch: (path: string, query: string, delimiter?: string) => invoke<any>("table_search", { path, query, delimiter }),
+    invoke<unknown>("table_page", { path, startRow, rowCount, startCol, colCount, delimiter }),
+  textPage: (path: string, offset: number, maxBytes = 256 * 1024) => invoke<unknown>("text_page", { path, offset, maxBytes }),
+  tableSearch: (path: string, query: string, delimiter?: string) => invoke<unknown>("table_search", { path, query, delimiter }),
   readImage: (path: string) =>
     invoke<{ path: string; dataUri: string; width: number; height: number }>("read_image", { path }),
   readHeicPreview: (path: string, quality?: number) =>
