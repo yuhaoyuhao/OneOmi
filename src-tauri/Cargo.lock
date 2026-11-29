@@ -2718,6 +2718,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2",
+ "syn 2.0.119",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

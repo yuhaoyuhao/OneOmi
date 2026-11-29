@@ -271,3 +271,6 @@ mod registry_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod architecture_tests;
