@@ -10,13 +10,13 @@
 //   agent-control.lock        mkdir 原子锁，防止两个 agent 同时占通道
 //   app-request.json / app-result.json   goto 等应用请求
 
+import { appDataDir } from "./common.mjs";
 import { existsSync, mkdirSync, readdirSync, readFileSync, appendFileSync,
          writeFileSync, statSync, realpathSync, rmSync, renameSync, utimesSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 
-export const HOME = process.env.ONEOMI_HOME ?? join(homedir(), ".oneomi");
+export const HOME = appDataDir();
 export const USER_PREFIX = "chat-user-";
 export const AGENT_PREFIX = "chat-agent-";
 export const ONLINE_FILE = join(HOME, "agent-online.json");

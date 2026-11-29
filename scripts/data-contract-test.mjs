@@ -15,6 +15,21 @@ const { ok, finish } = createChecks();
 const contract = JSON.parse(readSource("src-tauri/resources/data-contract.json"));
 const rejects = (check, value) => { try { check(value); return false; } catch { return true; } };
 
+// 导入 common 不会固定数据目录。快照等直接调用方在调用时读取环境。
+process.env.ONEOMI_HOME = join(HOME, "第二个目录");
+ok("按本次调用读取 ONEOMI_HOME", common.appDataDir() === process.env.ONEOMI_HOME);
+process.env.ONEOMI_HOME = HOME;
+
+// 替换失败时，保留原目标并回收同目录的临时文件。
+{
+  const target = join(HOME, "occupied");
+  mkdirSync(target);
+  writeFileSync(join(target, "marker"), "original");
+  ok("不能用普通文件覆盖目录", rejects(() => common.replaceFile(target, "new"), target));
+  ok("原目标完整且没有遗留临时文件",
+    readFileSync(join(target, "marker"), "utf8") === "original" && readdirSync(HOME).length === 1);
+}
+
 for (const { text, fingerprint } of contract.fingerprints) {
   ok(`指纹 ${JSON.stringify(text)}`, common.fnv1a(Buffer.from(text, "utf8")) === fingerprint, common.fnv1a(Buffer.from(text, "utf8")));
 }

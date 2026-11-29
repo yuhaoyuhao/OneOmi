@@ -7,6 +7,7 @@
 //
 //   oneomi ls [--untagged] [--limit N] [--json]
 
+import { appDataDir } from "./common.mjs";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { basename, join } from "node:path";
@@ -25,7 +26,7 @@ process.on("unhandledRejection", (e) => {
 });
 
 
-const HOME = process.env.ONEOMI_HOME ?? join(homedir(), ".oneomi");
+const HOME = appDataDir();
 
 function readJson(name) {
   try {

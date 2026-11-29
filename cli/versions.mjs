@@ -7,11 +7,10 @@
 //
 // 🔴 红线：rm 只删历史副本。当前内容永远不受影响。
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, renameSync, readdirSync, statSync, unlinkSync } from "node:fs";
-import { homedir } from "node:os";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, renameSync, readdirSync, statSync } from "node:fs";
 import { basename, join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { acquireDataFileLock, checkDataName, checkVersionId, fnv1a as fp, snapshotDirOf, withinDir } from "./common.mjs";
+import { appDataDir, acquireDataFileLock, checkDataName, checkVersionId, fnv1a as fp, replaceFile, snapshotDirOf, SNAPSHOT_CAP_PER_FILE, withinDir } from "./common.mjs";
 
 // 🔴 stdout 只出 JSON —— 任何未捕获异常都往 stderr 走。
 //    Node 默认会把未捕获异常连堆栈一起打进 stderr，那对 agent 是噪音；
@@ -28,7 +27,7 @@ process.on("unhandledRejection", (e) => {
 
 // 🔴 常量必须在 main() 调用之前声明 —— 函数声明会提升，const 不会。
 //    这个坑看起来像"路径有中文"，实际是执行顺序问题，容易跑偏。
-const DATA_DIR = process.env.ONEOMI_HOME ?? join(homedir(), ".oneomi");
+const DATA_DIR = appDataDir();
 
 const checkName = checkDataName;
 
@@ -119,10 +118,10 @@ function main() {
   //    —— prune 会把**全部**历史快照删掉，而它自己还报告 ok:true；
   //    20 以上也与 App 侧的全局单文件上限冲突。
   const rawKeep = val(argv, "--keep");
-  if (rawKeep !== null && (!/^[1-9]\d*$/.test(rawKeep) || Number(rawKeep) > 20)) {
-    throw new Error(`--keep 要 1 到 20 的正整数，收到 ${rawKeep}（0 会清空全部历史，已拒绝）`);
+  if (rawKeep !== null && (!/^[1-9]\d*$/.test(rawKeep) || Number(rawKeep) > SNAPSHOT_CAP_PER_FILE)) {
+    throw new Error(`--keep 要 1 到 ${SNAPSHOT_CAP_PER_FILE} 的正整数，收到 ${rawKeep}（0 会清空全部历史，已拒绝）`);
   }
-  const keep = Number(rawKeep ?? 20);
+  const keep = Number(rawKeep ?? SNAPSHOT_CAP_PER_FILE);
 
   if (!action || action === "list") {
     const vs = listVersions(name);
@@ -201,17 +200,7 @@ function main() {
       }
     }
 
-    // 原子写
-    const tmp = `${target}.${process.pid}.tmp`;
-    try {
-      writeFileSync(tmp, bytes);
-      renameSync(tmp, target);
-    } catch (error) {
-      // rename 失败时清掉临时文件：否则每次失败的恢复都在数据目录里
-      // 留一个孤儿 .tmp，用户清理时也分不清它是什么。
-      try { unlinkSync(tmp); } catch { /* 已经没了更好 */ }
-      throw error;
-    }
+    replaceFile(target, bytes);
 
     console.log(JSON.stringify({
       ok: true,

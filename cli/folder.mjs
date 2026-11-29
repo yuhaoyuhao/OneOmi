@@ -17,11 +17,10 @@
 // 🔴 rm 只解散分组，磁盘文件一个都不删 —— 这是 app 必须守住的红线。
 //    agent 整理文件时最容易出的错就是"顺手删了"，所以这里连 rm 文件的入口都不给。
 
-import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, statSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { acquireDataFileLock, fieldArray, readDataJson, snapshotFile } from "./common.mjs";
+import { appDataDir, acquireDataFileLock, fieldArray, readDataJson, writeIndexFile } from "./common.mjs";
 
 // 🔴 stdout 只出 JSON —— 任何未捕获异常都往 stderr 走。
 //    Node 默认会把未捕获异常连堆栈一起打进 stderr，那对 agent 是噪音；
@@ -39,7 +38,7 @@ process.on("unhandledRejection", (e) => {
 // 🔴 常量必须在 main() 调用之前声明 —— 否则是 TDZ ReferenceError。
 //    （函数声明会提升，const 不会。这个坑看起来像"路径有中文"，
 //      实际是执行顺序问题，排查时容易跑偏。）
-const DATA_DIR = process.env.ONEOMI_HOME ?? join(homedir(), ".oneomi");
+const DATA_DIR = appDataDir();
 const FILE = join(DATA_DIR, "sidebar.json");
 
 const selfName = (basename(fileURLToPath(import.meta.url)) ?? "").replace(/\.mjs$/, "");
@@ -77,16 +76,7 @@ function readSidebar() {
 /** 🔴 写之前先存快照 —— 落到 .snapshots/sidebar.json/，`oneomi versions list` 能看到并退回。 */
 function writeSidebar(s) {
   mkdirSync(DATA_DIR, { recursive: true });
-  snapshotFile(FILE);
-  // 原子写：同卷 rename，App 永远读不到半截 JSON
-  const tmp = `${FILE}.${process.pid}.tmp`;
-  try {
-    writeFileSync(tmp, JSON.stringify(s, null, 2), "utf8");
-    renameSync(tmp, FILE);
-  } catch (error) {
-    try { unlinkSync(tmp); } catch { /* 已经没了更好 */ }
-    throw error;
-  }
+  writeIndexFile(FILE, s);
 }
 
 function main() {

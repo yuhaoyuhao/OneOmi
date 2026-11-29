@@ -8,10 +8,9 @@
 //    先 scan 看清现有标签体系再定，能复用就别造新词（整体控制在 20 个以内）。
 // 🔴 只处理还没打标签的条目 —— 用户手打的最准，不覆盖。
 
-import { readFileSync, writeFileSync, renameSync, statSync, unlinkSync } from "node:fs";
+import { statSync } from "node:fs";
 import { basename, join } from "node:path";
-import { homedir } from "node:os";
-import { acquireDataFileLock, fieldArray, readDataJson, snapshotFile } from "./common.mjs";
+import { appDataDir, acquireDataFileLock, fieldArray, readDataJson, writeIndexFile } from "./common.mjs";
 
 // 🔴 stdout 只出 JSON —— 任何未捕获异常都往 stderr 走。
 //    Node 默认会把未捕获异常连堆栈一起打进 stderr，那对 agent 是噪音；
@@ -26,7 +25,7 @@ process.on("unhandledRejection", (e) => {
 });
 
 
-const HOME = process.env.ONEOMI_HOME ?? join(homedir(), ".oneomi");
+const HOME = appDataDir();
 const TAGS_FILE = join(HOME, "tags.json");
 
 const MAX_TAGS = 20;   // 标签体系上限：超了说明在造新词
@@ -47,21 +46,6 @@ function readTags() {
     throw new Error("tags.json 的 files 不是对象，文件可能已损坏。已停止，没有写入。");
   }
   return { version: d.version ?? 1, tags: fieldArray(d, "tags", "tags.json"), files };
-}
-
-/** 🔴 写之前先存快照 —— 落在 .snapshots/tags.json/，`oneomi versions restore` 能退回。 */
-function writeTags(t) {
-  snapshotFile(TAGS_FILE);
-  // 原子写：写临时文件再 rename，避免 App 读到半截 JSON
-  const tmp = `${TAGS_FILE}.${process.pid}.tmp`;
-  try {
-    writeFileSync(tmp, JSON.stringify(t, null, 2), "utf8");
-    // 同卷 rename 是原子的：App 永远读不到半截 JSON
-    renameSync(tmp, TAGS_FILE);
-  } catch (error) {
-    try { unlinkSync(tmp); } catch { /* 已经没了更好 */ }
-    throw error;
-  }
 }
 
 function statOf(p) {
@@ -166,7 +150,7 @@ function main() {
     }
 
     if (!dryRun) {
-      writeTags(next);
+      writeIndexFile(TAGS_FILE, next);
     }
 
     // 🔴 区分「写失败」与「写成了但有提醒」。

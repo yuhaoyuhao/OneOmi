@@ -14,6 +14,10 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
+export function appDataDir() {
+  return process.env.ONEOMI_HOME ?? join(homedir(), ".oneomi");
+}
+
 /**
  * 数据锁超过这个时长算陈旧。与 channel.mjs 的 LOCK_STALE_MS、Rust 的 store::LOCK_STALE 相同，
  * 出处是 resources/agent-channel.json 的 lockStaleMs（cli-selftest-test 核对）。
@@ -410,7 +414,7 @@ export function snapshotKey(realParent, name) {
  * 快照目录：`<数据目录>/.snapshots/<父目录指纹>-<文件名>` —— 与 Rust 侧
  * store::snapshot_key 同一键。父目录取真实路径后按 UTF-8 字节做 fnv1a。
  */
-export function snapshotDirOf(file, dataDir = process.env.ONEOMI_HOME ?? join(homedir(), ".oneomi")) {
+export function snapshotDirOf(file, dataDir = appDataDir()) {
   const abs = resolve(file);
   const parent = (() => { try { return realpathSync(dirname(abs)); } catch { return dirname(abs); } })();
   const dir = join(dataDir, ".snapshots", snapshotKey(parent, basename(abs)));
@@ -444,15 +448,25 @@ export function writeOutFile(target, body) {
       writeFileSync(backedUp, old);
     }
   }
+  replaceFile(target, bytes);
+  return { backedUp, existed, unchanged };
+}
+
+/** 调用方持有数据锁时，先留快照，再原子替换索引。 */
+export function writeIndexFile(file, value) {
+  snapshotFile(file);
+  replaceFile(file, JSON.stringify(value, null, 2));
+}
+
+export function replaceFile(target, contents) {
   // 同目录临时文件 + rename：进程被杀或磁盘写满时，目标仍是旧的完整文件。
   // 临时文件放在同一目录，才能依赖 rename 的原子语义（跨设备 rename 不成立）。
   const temp = join(dirname(target), `.${basename(target)}.tmp-${process.pid}-${randomUUID()}`);
   try {
-    writeFileSync(temp, bytes);
+    writeFileSync(temp, contents);
     renameSync(temp, target);
   } catch (error) {
     try { unlinkSync(temp); } catch {}
     throw error;
   }
-  return { backedUp, existed, unchanged };
 }
