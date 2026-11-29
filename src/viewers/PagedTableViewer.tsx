@@ -1,4 +1,5 @@
 import { api } from "../lib/api";
+import { PagedCache, pageKey } from "../lib/pagedCache";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 const ROW_PAGE_SIZE = 200;
@@ -92,36 +93,6 @@ function boundedStart(value: string, total: number, pageSize: number): number | 
   return Math.min(requested, maximum);
 }
 
-function cacheKey(path: string, row: number, col: number): string {
-  return `${path}\u0000${row}\u0000${col}`;
-}
-
-function readCached(cache: Map<string, TablePage>, key: string): TablePage | undefined {
-  const value = cache.get(key);
-  if (value) {
-    cache.delete(key);
-    cache.set(key, value);
-  }
-  return value;
-}
-
-function writeCached(cache: Map<string, TablePage>, key: string, value: TablePage): void {
-  cache.delete(key);
-  cache.set(key, value);
-  while (cache.size > MAX_PAGE_CACHE) {
-    const oldest = cache.keys().next().value;
-    if (typeof oldest !== "string") break;
-    cache.delete(oldest);
-  }
-}
-
-function clearPathCache(cache: Map<string, TablePage>, path: string): void {
-  const prefix = `${path}\u0000`;
-  for (const key of cache.keys()) {
-    if (key.startsWith(prefix)) cache.delete(key);
-  }
-}
-
 function parseTableSearch(value: unknown): TableSearchResult {
   if (!isRecord(value) || !Array.isArray(value.hits) || typeof value.truncated !== "boolean" || typeof value.fingerprint !== "string") {
     throw new Error("表格搜索响应格式不合法");
@@ -164,7 +135,7 @@ export function PagedTableViewer({ path, formulaPath }: PagedTableViewerProps) {
   const [searchBusy, setSearchBusy] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
-  const cache = useRef(new Map<string, TablePage>());
+  const [cache] = useState(() => new PagedCache<TablePage>(MAX_PAGE_CACHE));
   const fingerprints = useRef(new Map<string, string>());
   const requestGeneration = useRef(0);
   const searchGeneration = useRef(0);
@@ -181,7 +152,7 @@ export function PagedTableViewer({ path, formulaPath }: PagedTableViewerProps) {
     setColStart(0);
     setRowInput("1");
     setColInput("1");
-    cache.current.clear();
+    cache.clear();
     fingerprints.current.clear();
   }, [path, formulaPath]);
 
@@ -200,9 +171,9 @@ export function PagedTableViewer({ path, formulaPath }: PagedTableViewerProps) {
     setPage(null);
     setError(null);
     setBusy(true);
-    const key = cacheKey(activePath, rowStart, colStart);
+    const key = pageKey(activePath, rowStart, colStart);
     const forceReload = reloadToken !== loadedReloadToken.current;
-    const cached = forceReload ? undefined : readCached(cache.current, key);
+    const cached = forceReload ? undefined : cache.get(key);
     const knownFingerprint = fingerprints.current.get(activePath);
     if (cached && (!knownFingerprint || cached.fingerprint === knownFingerprint)) {
       fingerprints.current.set(activePath, cached.fingerprint);
@@ -213,7 +184,7 @@ export function PagedTableViewer({ path, formulaPath }: PagedTableViewerProps) {
         dead = true;
       };
     }
-    if (cached) clearPathCache(cache.current, activePath);
+    if (cached) cache.clearPath(activePath);
 
     void (async () => {
       try {
@@ -222,7 +193,7 @@ export function PagedTableViewer({ path, formulaPath }: PagedTableViewerProps) {
         if (dead || generation !== requestGeneration.current) return;
         const previousFingerprint = fingerprints.current.get(activePath);
         if (previousFingerprint && previousFingerprint !== next.fingerprint) {
-          clearPathCache(cache.current, activePath);
+          cache.clearPath(activePath);
           searchGeneration.current += 1;
           setSearchQuery("");
           setSearchHits([]);
@@ -232,7 +203,7 @@ export function PagedTableViewer({ path, formulaPath }: PagedTableViewerProps) {
         }
         fingerprints.current.set(activePath, next.fingerprint);
         loadedReloadToken.current = reloadToken;
-        writeCached(cache.current, key, next);
+        cache.set(key, next);
         setPage(next);
       } catch (cause) {
         if (!dead && generation === requestGeneration.current) setError(errorMessage(cause));
@@ -314,7 +285,7 @@ export function PagedTableViewer({ path, formulaPath }: PagedTableViewerProps) {
         if (generation !== searchGeneration.current || searchPath !== activePathRef.current) return;
         const previousFingerprint = fingerprints.current.get(searchPath);
         if (previousFingerprint && previousFingerprint !== result.fingerprint) {
-          clearPathCache(cache.current, searchPath);
+          cache.clearPath(searchPath);
           fingerprints.current.set(searchPath, result.fingerprint);
           setReloadToken((token) => token + 1);
         } else {

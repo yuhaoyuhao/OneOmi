@@ -1,4 +1,5 @@
 import { api } from "../lib/api";
+import { PagedCache, pageKey } from "../lib/pagedCache";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 const TEXT_PAGE_BYTES = 256 * 1024;
@@ -57,36 +58,6 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GiB`;
 }
 
-function cacheKey(path: string, offset: number): string {
-  return `${path}\u0000${offset}`;
-}
-
-function readCached(cache: Map<string, TextPage>, key: string): TextPage | undefined {
-  const value = cache.get(key);
-  if (value) {
-    cache.delete(key);
-    cache.set(key, value);
-  }
-  return value;
-}
-
-function writeCached(cache: Map<string, TextPage>, key: string, value: TextPage): void {
-  cache.delete(key);
-  cache.set(key, value);
-  while (cache.size > MAX_PAGE_CACHE) {
-    const oldest = cache.keys().next().value;
-    if (typeof oldest !== "string") break;
-    cache.delete(oldest);
-  }
-}
-
-function clearPathCache(cache: Map<string, TextPage>, path: string): void {
-  const prefix = `${path}\u0000`;
-  for (const key of cache.keys()) {
-    if (key.startsWith(prefix)) cache.delete(key);
-  }
-}
-
 // İ 等字符的小写会变长；逐码元折叠保持偏移与原文 1:1，高亮才不会错位。
 function foldForSearch(text: string): string {
   let out = "";
@@ -123,7 +94,7 @@ export function LargeTextViewer({ path }: LargeTextViewerProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
-  const cache = useRef(new Map<string, TextPage>());
+  const [cache] = useState(() => new PagedCache<TextPage>(MAX_PAGE_CACHE));
   const requestGeneration = useRef(0);
   const fingerprint = useRef<string | null>(null);
   const loadedReloadToken = useRef(0);
@@ -133,7 +104,7 @@ export function LargeTextViewer({ path }: LargeTextViewerProps) {
     setOffsetInput("0");
     setQuery("");
     setSearchCursor(0);
-    cache.current.clear();
+    cache.clear();
     fingerprint.current = null;
   }, [path]);
 
@@ -143,9 +114,9 @@ export function LargeTextViewer({ path }: LargeTextViewerProps) {
     setPage(null);
     setError(null);
     setBusy(true);
-    const key = cacheKey(path, offset);
+    const key = pageKey(path, offset);
     const forceReload = reloadToken !== loadedReloadToken.current;
-    const cached = forceReload ? undefined : readCached(cache.current, key);
+    const cached = forceReload ? undefined : cache.get(key);
     if (cached && (!fingerprint.current || cached.fingerprint === fingerprint.current)) {
       fingerprint.current = cached.fingerprint;
       loadedReloadToken.current = reloadToken;
@@ -155,7 +126,7 @@ export function LargeTextViewer({ path }: LargeTextViewerProps) {
         dead = true;
       };
     }
-    if (cached) clearPathCache(cache.current, path);
+    if (cached) cache.clearPath(path);
 
     void (async () => {
       try {
@@ -163,11 +134,11 @@ export function LargeTextViewer({ path }: LargeTextViewerProps) {
         const next = parseTextPage(raw);
         if (dead || generation !== requestGeneration.current) return;
         if (fingerprint.current && fingerprint.current !== next.fingerprint) {
-          clearPathCache(cache.current, path);
+          cache.clearPath(path);
         }
         fingerprint.current = next.fingerprint;
         loadedReloadToken.current = reloadToken;
-        writeCached(cache.current, key, next);
+        cache.set(key, next);
         setPage(next);
       } catch (cause) {
         if (!dead && generation === requestGeneration.current) setError(errorMessage(cause));

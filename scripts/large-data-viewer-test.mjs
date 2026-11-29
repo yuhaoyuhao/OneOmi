@@ -6,6 +6,20 @@ import { createChecks, installDom, loadTs } from "./lib/harness.mjs";
 const dom = installDom({ globals: ["HTMLInputElement", "Event", "KeyboardEvent"] });
 
 const { ok, finish } = createChecks();
+const pagedCache = loadTs("src/lib/pagedCache.ts");
+
+console.log("\n共享分页缓存\n");
+const cacheProbe = new pagedCache.PagedCache(2);
+const pageA = pagedCache.pageKey("/a.txt", 0);
+const pageB = pagedCache.pageKey("/b.txt", 0);
+const pageC = pagedCache.pageKey("/c.txt", 0);
+cacheProbe.set(pageA, 1);
+cacheProbe.set(pageB, 2);
+ok("旧页被命中时返回其内容", cacheProbe.get(pageA) === 1);
+cacheProbe.set(pageC, 3);
+ok("最近访问条目继续保留", cacheProbe.get(pageA) === 1 && cacheProbe.get(pageB) === undefined && cacheProbe.get(pageC) === 3);
+cacheProbe.clearPath("/a.txt");
+ok("分页缓存可按路径失效所有页", cacheProbe.get(pageA) === undefined && cacheProbe.get(pageC) === 3);
 
 const state = {
   calls: [],
@@ -21,7 +35,10 @@ const coreStub = {
 };
 
 function compile(relativePath) {
-  return loadTs(relativePath, { "@tauri-apps/api/core": coreStub });
+  return loadTs(relativePath, {
+    "@tauri-apps/api/core": coreStub,
+    "../lib/pagedCache": pagedCache,
+  });
 }
 
 const { PagedTableViewer } = compile("src/viewers/PagedTableViewer.tsx");
