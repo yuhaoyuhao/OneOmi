@@ -204,6 +204,9 @@ fn claim_json_request(path: &Path, recreate_empty: bool) -> Result<Option<Value>
     if value.as_object().map(|object| object.is_empty()).unwrap_or(true) {
         return Ok(None);
     }
+    // 同一个请求槽的 rename、补空和读取认领文件必须作为一次认领完成。
+    // 空轮询在上方直接返回，无需创建锁文件。
+    let _claim_lock = crate::store::lock_app_data(path)?;
     let parent = path.parent().ok_or("请求文件没有父目录")?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -621,54 +624,26 @@ mod tests {
     /// rename 前预读的值：A 认领后补 {}，B rename 走 {} 却仍交出预读的旧请求。
     #[test]
     fn claim_json_request_never_hands_the_same_request_to_two_claimers() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        use std::sync::{Arc, Mutex};
+        use std::sync::Barrier;
         use std::thread;
-        use std::time::Duration;
 
         let dir = scratch("claim-race");
         let path = dir.join("app-request.json");
-        let returned: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-        let stop = Arc::new(AtomicBool::new(false));
-
-        let writer = {
-            let path = path.clone();
-            let stop = Arc::clone(&stop);
-            thread::spawn(move || {
-                let mut id = 0u64;
-                while !stop.load(Ordering::Relaxed) {
-                    let _ = std::fs::write(&path, format!(r#"{{"id":"r{id}","atUnix":1}}"#));
-                    id += 1;
-                }
-            })
-        };
-
-        let mut claimers = Vec::new();
-        for _ in 0..2 {
-            let path = path.clone();
-            let returned = Arc::clone(&returned);
-            let stop = Arc::clone(&stop);
-            claimers.push(thread::spawn(move || {
-                while !stop.load(Ordering::Relaxed) {
-                    if let Ok(Some(value)) = claim_json_request(&path, true) {
-                        returned.lock().unwrap().push(value["id"].as_str().unwrap().to_string());
-                    }
-                }
-            }));
+        for id in 0..40 {
+            // Publish a complete request by rename, as the CLI does.
+            crate::store::atomic_write(&path, json!({ "id": id }).to_string().as_bytes()).unwrap();
+            let ready = Barrier::new(2);
+            let claim = || {
+                ready.wait();
+                claim_json_request(&path, true).unwrap()
+            };
+            let results = thread::scope(|scope| {
+                let first = scope.spawn(claim);
+                [claim(), first.join().unwrap()]
+            });
+            let returned: Vec<_> = results.into_iter().flatten().collect();
+            assert_eq!(returned, [json!({ "id": id })]);
         }
-
-        thread::sleep(Duration::from_millis(400));
-        stop.store(true, Ordering::Relaxed);
-        for claimer in claimers {
-            claimer.join().unwrap();
-        }
-        writer.join().unwrap();
-
-        let mut ids = returned.lock().unwrap().clone();
-        let total = ids.len();
-        ids.sort();
-        ids.dedup();
-        assert_eq!(total, ids.len(), "同一请求被认领了多次");
-        let _ = std::fs::remove_dir_all(&dir);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

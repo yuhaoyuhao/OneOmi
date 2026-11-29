@@ -137,7 +137,7 @@ export function scanTree(root) {
       if (entry.isDirectory()) walk(full);
       else if (entry.name.endsWith(".tsx")) {
         // Keep exception paths stable across POSIX and Windows runners.
-        const relative = path.relative(process.cwd(), full).replaceAll("\\\\", "/");
+        const relative = path.relative(process.cwd(), full).split(path.sep).join("/");
         issues.push(...scanSource(relative, fs.readFileSync(full, "utf8")));
       }
     }

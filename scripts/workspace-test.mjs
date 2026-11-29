@@ -282,7 +282,8 @@ function installApiStubs() {
   api.probeFile = async (path) => {
     probeCalls.push(path);
     const delay = probeDelays[path] ?? 0;
-    if (delay) await new Promise((resolvePromise) => setTimeout(resolvePromise, delay));
+    if (typeof delay === "function") await delay();
+    else if (delay) await new Promise((resolvePromise) => setTimeout(resolvePromise, delay));
     if (missingPaths.has(path)) throw new Error("文件不存在");
     return probeFor(path);
   };
@@ -660,11 +661,18 @@ try {
   await act(async () => root.unmount()); root = null;
   resetData();
   workspaceData = { version: 1, savedAt: 100, activePath: "/tmp/old.md", tabs: [{ path: "/tmp/old.md" }], layout: {} };
-  probeDelays["/tmp/old.md"] = 80;
+  const restoreStarted = Promise.withResolvers();
+  const finishRestore = Promise.withResolvers();
+  probeDelays["/tmp/old.md"] = () => {
+    restoreStarted.resolve();
+    return finishRestore.promise;
+  };
   globalThis.__oneomiTest.open = async () => ["/tmp/user.md"];
   await mount();
+  await restoreStarted.promise;
   await act(async () => buttonByText(".titlebar button", "打开").click());
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
+  await act(async () => { finishRestore.resolve(); });
+  await settle();
   assert.equal(host.querySelector(".document-tab [aria-selected='true']").title, "/tmp/user.md");
   assert.ok(!host.querySelector(".document-tab [title='/tmp/old.md']"), "恢复时不应打开旧标签");
 
