@@ -4,7 +4,7 @@
 //   escHtml / safeHref / mdToHtml   —— 转义与链接协议白名单（write + convert 共用一份）
 //   parseCsv                        —— RFC4180 引号解析（CSV→JSON 不能再用 split(",")）
 //   withinDir / checkVersionId      —— 路径闸门（versions + MCP 共用一份）
-//   readDataJson / snapshotFile     —— 数据文件读写的保守策略（folder / tag / versions 共用）
+//   readIndexFile / snapshotFile     —— 数据文件读写的保守策略（folder / tag / versions 共用）
 //
 // 🔴 本文件不允许 import channel.mjs —— 它被 channel 之外的脚本引用，
 //    一旦反向依赖，那些脚本就会连带把通道拉起来。
@@ -260,25 +260,30 @@ export function fnv1a(bytes) {
 }
 
 /**
- * 🔴 读数据文件：**只有文件不存在才返回 null**。
+ * 🔴 读数据文件：**只有文件不存在才返回 undefined**。
  *    解析失败必须抛出去 —— 旧写法是「任何异常都返回空结构」，
  *    随后整体覆盖写就把用户的分组、最近列表、置顶、标签全清空了。
  *    「读不出来」与「里面是空的」是两回事，不能混。
  */
-export function readDataJson(file, label = basename(file)) {
+export function readIndexFile(file, label = basename(file)) {
   let raw;
   try { raw = readFileSync(file, "utf8"); }
   catch (e) {
-    if (e.code === "ENOENT") return null;
+    if (e.code === "ENOENT") return undefined;
     throw new Error(`读不到 ${label}：${e.message}`);
   }
-  try { return JSON.parse(raw.replace(/^\uFEFF/, "")); }
+  let value;
+  try { value = JSON.parse(raw.replace(/^\uFEFF/, "")); }
   catch (e) {
     throw new Error(
       `${label} 不是合法 JSON（${e.message}）。已停止，没有写入 —— `
       + "先修好或手工挪走这个文件，别让下一次写操作把它清空。",
     );
   }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${label} 的顶层不是对象，文件可能已损坏。已停止，没有写入。`);
+  }
+  return value;
 }
 
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);

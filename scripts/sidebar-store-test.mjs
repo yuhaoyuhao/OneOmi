@@ -118,4 +118,35 @@ const onDisk = () => JSON.parse(disk.content);
   ok("标签冲突后重新读取可以写入", recovered.tags.join() === "来自 CLI,重新加载" && JSON.parse(disk.tagsContent).tags.join() === "来自 CLI,重新加载");
 }
 
+// 8. 缺字段的旧对象补默认值并保留已有数据；顶层坏值拒绝读改写，原字节可恢复。
+{
+  const legacySidebar = JSON.stringify({ recent: ["/legacy.md"], marker: "keep" });
+  disk.content = legacySidebar;
+  const legacy = await store.readSidebar();
+  ok("旧 sidebar 对象缺字段时补空默认值", legacy.recent.join() === "/legacy.md" && legacy.pinned.length === 0 && legacy.folders.length === 0);
+  const migrated = await store.mutateSidebar((latest) => ({ ...latest, pinned: ["/new.md"] }));
+  const migratedDisk = JSON.parse(disk.content);
+  ok("旧 sidebar 有效数据在读改写后仍可恢复", migrated.recent.join() === "/legacy.md" && migratedDisk.recent.join() === "/legacy.md" && migratedDisk.pinned.join() === "/new.md");
+
+  for (const raw of ["null", "[]", "1", "\"bad\""]) {
+    disk.content = raw;
+    const writesBefore = disk.writes.length;
+    const error = await store.mutateSidebar((latest) => ({ ...latest, pinned: ["/must-not-write.md"] })).then(() => null, (reason) => reason);
+    ok(`顶层 ${raw} 的 sidebar 读改写被拒绝`, String(error).includes("结构不合法"), String(error));
+    ok(`顶层 ${raw} 的 sidebar 原字节保留`, disk.content === raw && disk.writes.length === writesBefore);
+  }
+
+  const legacyTags = JSON.stringify({ files: { "/hand.md": { tags: ["手工"] } } });
+  disk.tagsContent = legacyTags;
+  const tags = await store.readTags();
+  ok("旧 tags 对象缺字段时保留文件标签", tags.files["/hand.md"]?.tags?.join() === "手工" && tags.tags.length === 0);
+  for (const raw of ["null", "[]", "1", "\"bad\""]) {
+    disk.tagsContent = raw;
+    const writesBefore = disk.writes.length;
+    const error = await store.mutateTags((latest) => ({ ...latest, tags: ["must-not-write"] })).then(() => null, (reason) => reason);
+    ok(`顶层 ${raw} 的 tags 读改写被拒绝`, String(error).includes("结构不合法"), String(error));
+    ok(`顶层 ${raw} 的 tags 原字节保留`, disk.tagsContent === raw && disk.writes.length === writesBefore);
+  }
+}
+
 finish();

@@ -1,4 +1,5 @@
 import { createSerialQueue } from "./jsonStore";
+import { isRecord } from "./storageValidators";
 import { api } from "./api";
 import type { SidebarState, TagsState } from "./types";
 
@@ -20,11 +21,16 @@ async function readIndexSnapshot<T extends object>(name: string, empty: T): Prom
   if (!result.content || !result.content.trim()) {
     throw new Error(`${name} 存在但内容为空；为避免清空你的索引，已停止写入。请检查或删除该文件后重试。`);
   }
+  let parsed: unknown;
   try {
-    return { value: { ...empty, ...JSON.parse(result.content) } as T, fingerprint: result.fingerprint };
+    parsed = JSON.parse(result.content);
   } catch {
     throw new Error(`${name} 不是合法的 JSON；为避免用空索引覆盖它，已停止写入。旧内容仍在快照目录里可以找回。`);
   }
+  if (!isRecord(parsed)) {
+    throw new Error(`${name} 结构不合法（顶层必须是对象）；为避免用空索引覆盖它，已停止写入。`);
+  }
+  return { value: { ...empty, ...parsed } as T, fingerprint: result.fingerprint };
 }
 
 async function readIndex<T extends object>(name: string, empty: T): Promise<T> {

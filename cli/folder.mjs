@@ -21,7 +21,7 @@ import "./errors.mjs";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { appDataDir, acquireDataFileLock, fieldArray, readDataJson, writeIndexFile } from "./common.mjs";
+import { appDataDir, acquireDataFileLock, fieldArray, readIndexFile, writeIndexFile } from "./common.mjs";
 
 // 🔴 常量必须在 main() 调用之前声明 —— 否则是 TDZ ReferenceError。
 //    （函数声明会提升，const 不会。这个坑看起来像"路径有中文"，
@@ -44,11 +44,8 @@ if (selfName !== "folder") {
  *    读不出来 ≠ 里面是空的，这两件事必须分开。
  */
 function readSidebar() {
-  const d = readDataJson(FILE, "sidebar.json");
-  if (d === null) return { folders: [], recent: [], pinned: [], sorts: {} };
-  if (typeof d !== "object" || Array.isArray(d)) {
-    throw new Error("sidebar.json 的顶层不是对象，文件可能已损坏。已停止，没有写入。");
-  }
+  const d = readIndexFile(FILE, "sidebar.json");
+  if (d === undefined) return { folders: [], recent: [], pinned: [], sorts: {} };
   const sorts = d.sorts ?? {};
   if (typeof sorts !== "object" || Array.isArray(sorts)) {
     throw new Error("sidebar.json 的 sorts 不是对象，文件可能已损坏。已停止，没有写入。");

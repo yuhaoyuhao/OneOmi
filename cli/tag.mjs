@@ -11,7 +11,7 @@
 import "./errors.mjs";
 import { statSync } from "node:fs";
 import { basename, join } from "node:path";
-import { appDataDir, acquireDataFileLock, fieldArray, readDataJson, writeIndexFile } from "./common.mjs";
+import { appDataDir, acquireDataFileLock, fieldArray, readIndexFile, writeIndexFile } from "./common.mjs";
 
 const HOME = appDataDir();
 const TAGS_FILE = join(HOME, "tags.json");
@@ -24,11 +24,8 @@ const MAX_TAGS = 20;   // 标签体系上限：超了说明在造新词
  *    其它文件的手工标签（包括用户自己打的）被一次坏 JSON 全部清空。
  */
 function readTags() {
-  const d = readDataJson(TAGS_FILE, "tags.json");
-  if (d === null) return { version: 1, tags: [], files: {} };
-  if (typeof d !== "object" || Array.isArray(d)) {
-    throw new Error("tags.json 的顶层不是对象，文件可能已损坏。已停止，没有写入。");
-  }
+  const d = readIndexFile(TAGS_FILE, "tags.json");
+  if (d === undefined) return { version: 1, tags: [], files: {} };
   const files = d.files ?? {};
   if (typeof files !== "object" || Array.isArray(files)) {
     throw new Error("tags.json 的 files 不是对象，文件可能已损坏。已停止，没有写入。");
