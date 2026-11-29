@@ -15,11 +15,16 @@ use std::path::PathBuf;
 /// 全局快照清理器的单文件硬上限（与 store::SNAPSHOT_CAP_PER_FILE 一致）。
 const MAX_KEEP: usize = crate::store::SNAPSHOT_CAP_PER_FILE;
 
+#[derive(serde::Serialize)]
+pub struct VersionList {
+    versions: Vec<crate::store::Snapshot>,
+}
+
 /// 单个文件的所有快照（新到旧）。
 #[tauri::command(async)]
-pub fn list_versions(name: String) -> Result<Value, String> {
+pub fn list_versions(name: String) -> Result<VersionList, String> {
     paths::check_data_name(&name)?;
-    Ok(json!({ "versions": crate::store::list_snapshots(&paths::data_path(&name)?) }))
+    Ok(VersionList { versions: crate::store::list_snapshots(&paths::data_path(&name)?)? })
 }
 
 /// 读某个快照的完整内容。
@@ -63,8 +68,8 @@ pub fn snapshot_now(name: String) -> Result<Value, String> {
 
         // 同一内容不重复存 —— 快照列表要能当"改了什么"看，不是当备份仓库
         for v in crate::store::list_snapshots(&path)? {
-            if v["fingerprint"] == json!(fp) {
-                return Ok(json!({ "skipped": true, "reason": "内容与现有快照相同", "id": v["id"] }));
+            if v.fingerprint == fp {
+                return Ok(json!({ "skipped": true, "reason": "内容与现有快照相同", "id": v.id }));
             }
         }
 

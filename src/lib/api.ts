@@ -155,14 +155,14 @@ export const api = {
   setTheme: (dark: boolean | null) => invoke<void>("set_theme", { dark }),
 
   // ── 版本快照 ──
-  listVersions: (name: string) => invoke<{ versions: any[] }>("list_versions", { name }),
+  listVersions: (name: string) => invoke<{ versions: unknown[] }>("list_versions", { name }),
   readVersion: (name: string, id: string) =>
     invoke<{ content: string }>("read_version", { name, id }),
   deleteVersion: (name: string, id: string) =>
     invoke<{ deleted: string; name: string }>("delete_version", { name, id }),
-  snapshotNow: (name: string) => invoke<any>("snapshot_now", { name }),
+  snapshotNow: (name: string) => invoke<{ id: string; fingerprint: string; bytes: number } | { id: string; skipped: true; reason: string }>("snapshot_now", { name }),
   restoreVersion: (name: string, id: string) =>
-    invoke<any>("restore_version", { name, id }),
+    invoke<{ restored: string; bytes: number; backup: string | null; note: string }>("restore_version", { name, id }),
   pruneVersions: (name?: string, keep?: number) =>
     invoke<{ pruned: number; prunedGlobal: number; keep: number }>(
       "prune_versions", { name, keep },

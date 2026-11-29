@@ -602,13 +602,21 @@ fn prune_global_in(root: &Path) -> Result<usize, String> {
     Ok(n)
 }
 
-/// 列出某文件的全��快照（新到旧）。
-pub fn list_snapshots(path: &Path) -> Result<Vec<serde_json::Value>, String> {
+#[derive(serde::Serialize)]
+pub struct Snapshot {
+    pub id: String,
+    pub fingerprint: String,
+    pub size: u64,
+    pub at: u128,
+}
+
+/// 列出某文件的全部快照（新到旧）。
+pub fn list_snapshots(path: &Path) -> Result<Vec<Snapshot>, String> {
     let dir = snapshot_dir(path)?;
     if !dir.exists() {
         return Ok(vec![]);
     }
-    let mut out: Vec<(std::time::SystemTime, serde_json::Value)> = Vec::new();
+    let mut out = Vec::new();
     for e in std::fs::read_dir(&dir).map_err(|e| e.to_string())? {
         let e = e.map_err(|e| e.to_string())?;
         let p = e.path();
@@ -627,13 +635,13 @@ pub fn list_snapshots(path: &Path) -> Result<Vec<serde_json::Value>, String> {
             .to_string();
         out.push((
             modified,
-            serde_json::json!({
-                "id": stem,
-                "fingerprint": fp,
-                "size": m.len(),
-                "at": modified.duration_since(std::time::UNIX_EPOCH)
+            Snapshot {
+                id: stem.to_owned(),
+                fingerprint: fp,
+                size: m.len(),
+                at: modified.duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_millis()).unwrap_or(0),
-            }),
+            },
         ));
     }
     out.sort_by(|a, b| b.0.cmp(&a.0));

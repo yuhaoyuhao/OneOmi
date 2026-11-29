@@ -1156,6 +1156,11 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "final");
         let snapshots = store::list_snapshots(&path).unwrap();
         assert!(!snapshots.is_empty() && snapshots.len() <= 20, "prune 应已执行：{}", snapshots.len());
+        let response = serde_json::to_value(crate::versions::list_versions(name.clone()).unwrap()).unwrap();
+        let rows = response["versions"].as_array().expect("版本面板需要快照数组");
+        assert_eq!(rows.len(), snapshots.len());
+        assert!(rows.iter().all(|row| row["id"].is_string() && row["fingerprint"].is_string()
+            && row["size"].is_u64() && row["at"].is_u64()));
         let lock = path.with_file_name(format!(".{name}.lock"));
         assert!(!lock.exists(), "数据锁必须已释放");
         let _ = std::fs::remove_file(&path);

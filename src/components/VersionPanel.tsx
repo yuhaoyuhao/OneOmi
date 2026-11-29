@@ -70,7 +70,7 @@ export function VersionPanel({ name, onClose, onChanged }: Props) {
       setVersions([]);
     } else {
       setLoadError(null);
-      setVersions(normalizeVersions((listed as { versions?: unknown }).versions));
+      setVersions(normalizeVersions(listed.versions));
     }
     if (counted) setUsage(counted);
     setLoading(false);
@@ -88,9 +88,9 @@ export function VersionPanel({ name, onClose, onChanged }: Props) {
     setBusy(true);
     const r = await api.snapshotNow(name).catch((e) => ({ error: String(e?.message ?? e) }));
     setBusy(false);
-    if ((r as any).error) { setMsg({ ok: false, text: (r as any).error }); return; }
-    setMsg((r as any).skipped
-      ? { ok: false, text: `没存：${(r as any).reason}` }
+    if ("error" in r) { setMsg({ ok: false, text: r.error }); return; }
+    setMsg("skipped" in r && r.skipped
+      ? { ok: false, text: `没存：${r.reason}` }
       : { ok: true, text: "已存为一个新版本" });
     void load();
   };
@@ -100,8 +100,8 @@ export function VersionPanel({ name, onClose, onChanged }: Props) {
     setBusy(true);
     const r = await api.restoreVersion(name, id).catch((e) => ({ error: String(e?.message ?? e) }));
     setBusy(false);
-    if ((r as any).error) { setMsg({ ok: false, text: (r as any).error }); return; }
-    setMsg({ ok: true, text: (r as any).note ?? "已恢复" });
+    if ("error" in r) { setMsg({ ok: false, text: r.error }); return; }
+    setMsg({ ok: true, text: r.note ?? "已恢复" });
     setPreview(null);
     void load();
     onChanged?.();
