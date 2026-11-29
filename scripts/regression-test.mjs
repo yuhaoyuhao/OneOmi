@@ -344,7 +344,8 @@ async function run() {
   ok("读旧→存快照→写新整体在锁内", /with_lock\(/.test(st) && /with_lock\(\|\|/.test(pubSnapshot), pubSnapshot);
   ok("快照时间戳用毫秒不是秒", /\.as_millis\(\)/.test(locked) && !/\.as_secs\(\)/.test(locked),
     locked.slice(0, 600));
-  ok("快照命名带递增后缀（同毫秒也不覆盖）", /let mut n = 0u32/.test(locked) && /\{stamp\}-\{old_fp\}-\{n\}/.test(locked), locked.slice(0, 900));
+  const naming = must(braceFn(st, "pub(crate) fn unique_snapshot_path", { skip: rustSkip }), "unique_snapshot_path");
+  ok("快照命名由共享 helper 负责", /unique_snapshot_path\(&dir, stamp, &old_fp, false\)/.test(locked) && naming.length > 0, naming);
   ok("快照写入走原子写", /atomic_write\(&snap, old\)/.test(locked),
     `非原子写会留下半截快照，历史版本损坏后永远回不去\n${locked.slice(0, 900)}`);
 

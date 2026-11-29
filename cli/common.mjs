@@ -247,6 +247,14 @@ export function checkVersionId(id) {
   return String(id);
 }
 
+export function isSnapshotTempName(name) {
+  return name.startsWith(".") && (name.endsWith(".tmp") || name.includes(".tmp-"));
+}
+
+export function isSnapshotId(name) {
+  return name.length <= 64 && VERSION_ID_RE.test(name);
+}
+
 // ─────────────────────────── 数据文件读写 ───────────────────────────
 
 /** FNV-1a —— 与 Rust 侧 fingerprint 同一算法，指纹才对得上（两边的 id 才能互相认）。 */
@@ -386,12 +394,27 @@ export function snapshotFile(file) {
   mkdirSync(dir, { recursive: true });
   const digest = fnv1a(bytes);
   try {
-    for (const f of readdirSync(dir)) if (f.endsWith(`-${digest}`)) return join(dir, f);
+    for (const f of readdirSync(dir)) {
+      if (isSnapshotTempName(f) || !isSnapshotId(f)) continue;
+      const parts = f.split("-");
+      if (parts[1] === digest) return join(dir, f);
+    }
   } catch { /* 目录读不到就当没有 */ }
-  const p = join(dir, `${Date.now()}-${digest}`);
-  writeFileSync(p, bytes);
+  const p = join(dir, uniqueSnapshotId(dir, digest));
+  replaceFile(p, bytes);
   pruneSnapshotDir(dir);
   return p;
+}
+
+/** Keep the historical `<millis>-<fingerprint>` shape, adding a sequence only on collision. */
+export function uniqueSnapshotId(dir, digest, stamp = Date.now()) {
+  const base = `${stamp}-${digest}`;
+  if (!existsSync(join(dir, base))) return base;
+  for (let sequence = 0; sequence <= 1000; sequence += 1) {
+    const candidate = `${base}-${sequence}`;
+    if (!existsSync(join(dir, candidate))) return candidate;
+  }
+  throw new Error("快照命名反复冲突，放弃保存");
 }
 
 /** 单个文件保留的快照上限，与应用一致（src-tauri/resources/data-contract.json）。 */
@@ -407,10 +430,11 @@ export function pruneSnapshotDir(dir) {
   let entries;
   try {
     entries = readdirSync(dir).map((name) => {
+      if (isSnapshotTempName(name) || !isSnapshotId(name)) return null;
       const path = join(dir, name);
       const stat = statSync(path);
-      return { path, mtimeMs: stat.mtimeMs, size: stat.size };
-    });
+      return stat.isFile() ? { path, mtimeMs: stat.mtimeMs, size: stat.size } : null;
+    }).filter(Boolean);
   } catch { return 0; }
   entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
   let removed = 0, totalBytes = 0;

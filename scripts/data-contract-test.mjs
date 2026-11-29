@@ -51,6 +51,16 @@ for (const id of contract.versionIds.invalid) {
 ok("每个文件的快照数量上限一致", common.SNAPSHOT_CAP_PER_FILE === contract.snapshots.capPerFile);
 ok("每个文件的快照字节上限一致", common.SNAPSHOT_BYTES_PER_FILE === contract.snapshots.bytesPerFile);
 
+// 同毫秒的第二份历史保留旧 id 形状，并用序号避免覆盖已有快照。
+{
+  const dir = join(HOME, "same-millisecond");
+  mkdirSync(dir, { recursive: true });
+  const first = common.uniqueSnapshotId(dir, "81eba6bf", 1700000000000);
+  writeFileSync(join(dir, first), "first");
+  const second = common.uniqueSnapshotId(dir, "81eba6bf", 1700000000000);
+  ok("同毫秒快照 id 保留旧形状并追加序号", first === "1700000000000-81eba6bf" && second === "1700000000000-81eba6bf-0", `${first} / ${second}`);
+}
+
 // 快照目录确实按契约里的名字落盘：数据目录下的 tags.json。
 {
   const { realpathSync } = await import("node:fs");
@@ -79,7 +89,44 @@ ok("每个文件的快照字节上限一致", common.SNAPSHOT_BYTES_PER_FILE ===
   ok("被清掉的是最旧的几份", !left.some((name) => /-[0-5]$/.test(name)), left.filter((name) => /-\d$/.test(name)).join(","));
 }
 
-// versions rm 把快照移进契约规定的可恢复区，内容原样保留。
+// 原子写临时文件与历史遗留文件都不能被快照清理器当作可删除版本。
+{
+  const dir = join(HOME, "mixed-snapshot-files");
+  mkdirSync(dir, { recursive: true });
+  for (let index = 0; index < contract.snapshots.capPerFile + 1; index += 1) {
+    const id = `${1000 + index}-${index.toString(16).padStart(8, "0")}`;
+    writeFileSync(join(dir, id), index === 0 ? "old" : "new");
+    utimesSync(join(dir, id), new Date(2026, 0, 1, 0, 0, index), new Date(2026, 0, 1, 0, 0, index));
+  }
+  writeFileSync(join(dir, ".2000-bbbbbbbb-123-456.tmp"), "partial");
+  writeFileSync(join(dir, "legacy-history"), "legacy");
+  common.pruneSnapshotDir(dir);
+  ok("快照清理保留临时文件和未知历史文件",
+    existsSync(join(dir, ".2000-bbbbbbbb-123-456.tmp"))
+      && existsSync(join(dir, "legacy-history"))
+      && existsSync(join(dir, "1020-00000014"))
+      && !existsSync(join(dir, "1000-00000000")));
+}
+
+// CLI 与桌面端用同一把目录锁保护数据文件及其历史版本。
+{
+  const name = "locked-index.json";
+  const file = join(HOME, name);
+  writeFileSync(file, "before");
+  const release = common.acquireDataFileLock(file);
+  try {
+    const result = spawnSync(process.execPath, [join(ROOT, "cli/versions.mjs"), "save", "--name", name], {
+      env: { ...process.env, ONEOMI_HOME: HOME }, encoding: "utf8", timeout: 15_000,
+    });
+    ok("手动快照尊重另一个进程持有的数据锁",
+      result.status === 1 && result.stdout === "" && result.stderr.includes("正被另一个进程修改"));
+    ok("持锁者退出前不创建历史", !existsSync(common.snapshotDirOf(file)));
+  } finally {
+    release();
+  }
+}
+
+// 删除历史版本后仍可在回收区找到原始字节。
 {
   const name = "tags.json";
   const dir = common.snapshotDirOf(join(HOME, name), HOME);

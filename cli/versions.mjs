@@ -8,10 +8,10 @@
 // 🔴 红线：rm 只删历史副本。当前内容永远不受影响。
 
 import "./errors.mjs";
-import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, renameSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, mkdirSync, existsSync, rmSync, renameSync, readdirSync, statSync } from "node:fs";
 import { basename, join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { appDataDir, acquireDataFileLock, checkDataName, checkVersionId, fnv1a as fp, replaceFile, snapshotDirOf, SNAPSHOT_CAP_PER_FILE, withinDir } from "./common.mjs";
+import { appDataDir, acquireDataFileLock, checkDataName, checkVersionId, fnv1a as fp, isSnapshotId, isSnapshotTempName, replaceFile, snapshotDirOf, uniqueSnapshotId, SNAPSHOT_CAP_PER_FILE, withinDir } from "./common.mjs";
 
 // 🔴 常量必须在 main() 调用之前声明 —— 函数声明会提升，const 不会。
 //    这个坑看起来像"路径有中文"，实际是执行顺序问题，容易跑偏。
@@ -80,9 +80,11 @@ function listVersions(name) {
   const dir = snapDir(name);
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
+    .filter((f) => !isSnapshotTempName(f))
     .map((f) => {
       const p = join(dir, f);
       const st = statSync(p);
+      if (!st.isFile()) return null;
       // id 形如 `<毫秒>-<指纹>` 或 `<毫秒>-<指纹>-<序号>`
       //（序号是同毫秒碰撞的兜底，Rust 侧 write_with_snapshot_locked 也会加）
       const parts = f.split("-");
@@ -93,6 +95,7 @@ function listVersions(name) {
         at: st.mtimeMs,
       };
     })
+    .filter(Boolean)
     .sort((a, b) => b.at - a.at);
 }
 
@@ -131,6 +134,7 @@ function main() {
         if (!statSync(d).isDirectory()) continue;
         tracked++;
         for (const f of readdirSync(d)) {
+          if (isSnapshotTempName(f)) continue;
           const st = statSync(join(d, f));
           files++;
           bytes += st.size;
@@ -146,6 +150,8 @@ function main() {
   const target = fileOf(name);
 
   if (action === "save") {
+    const releaseLock = acquireDataFileLock(target);
+    process.once("exit", releaseLock);
     if (!existsSync(target)) throw new Error(`没有这个数据文件：${name}`);
     const bytes = readFileSync(target);
     if (bytes.length === 0) throw new Error("文件是空的，没有可存的版本");
@@ -155,26 +161,24 @@ function main() {
 
     // 同一内容不重复存 —— 快照列表要能当"改了什么"看，不是备份仓库
     for (const v of listVersions(name)) {
-      if (v.fingerprint === digest) {
+      if (isSnapshotId(v.id) && v.fingerprint === digest) {
         console.log(JSON.stringify({ ok: false, skipped: true, reason: "内容与现有版本相同", id: v.id }, null, 2));
         return;
       }
     }
-    const id2 = `${nowMs()}-${digest}`;
-    writeFileSync(join(dir, id2), bytes);
+    const id2 = uniqueSnapshotId(dir, digest, nowMs());
+    replaceFile(join(dir, id2), bytes);
     console.log(JSON.stringify({ ok: true, id: id2, fingerprint: digest, bytes: bytes.length }, null, 2));
     return;
   }
 
   if (action === "restore") {
     if (!id) throw new Error("restore 需要版本 id（先 oneomi versions list 拿）");
+    const releaseLock = acquireDataFileLock(target);
+    process.once("exit", releaseLock);
     const snap = snapPathOf(name, id);
     if (!existsSync(snap)) throw new Error("这个版本不存在");
     const bytes = readFileSync(snap);
-
-    // 读当前→备份→覆盖是读-改-写，rename 只防半截文件，防不了并发覆盖。
-    const releaseLock = acquireDataFileLock(target);
-    process.once("exit", releaseLock);
 
     // 🔴 恢复之前先备份当前内容 —— 恢复也是一次修改，不留退路两头空
     let backup = null;
@@ -183,8 +187,8 @@ function main() {
       if (fp(cur) !== fp(bytes) && cur.length > 0) {
         const dir = snapDir(name);
         mkdirSync(dir, { recursive: true });
-        backup = `${nowMs()}-${fp(cur)}`;
-        writeFileSync(join(dir, backup), cur);
+        backup = uniqueSnapshotId(dir, fp(cur), nowMs());
+        replaceFile(join(dir, backup), cur);
       }
     }
 
@@ -216,7 +220,7 @@ function main() {
   }
 
   if (action === "prune") {
-    const vs = listVersions(name);
+    const vs = listVersions(name).filter(version => isSnapshotId(version.id));
     if (vs.length <= keep) {
       console.log(JSON.stringify({ ok: true, pruned: 0, keep }, null, 2));
       return;

@@ -285,6 +285,24 @@ fn temp_path(path: &Path) -> Result<PathBuf, String> {
     )))
 }
 
+pub(crate) fn is_snapshot_temp_name(name: &str) -> bool {
+    name.starts_with('.') && (name.ends_with(".tmp") || name.contains(".tmp-"))
+}
+
+pub(crate) fn is_snapshot_id_shape(id: &str) -> bool {
+    if id.len() > 64 { return false; }
+    let parts: Vec<&str> = id.split('-').collect();
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let fingerprint = |part: &str| {
+        part.len() == 8 && part.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    };
+    match parts.as_slice() {
+        [stamp, fp] => digits(stamp) && fingerprint(fp),
+        [stamp, fp, sequence] => digits(stamp) && fingerprint(fp) && digits(sequence),
+        _ => false,
+    }
+}
+
 /// 原子创建新文件，目标已存在时绝不覆盖。
 ///
 /// 先完整写入同目录临时文件，再用 hard-link 把临时文件以 create-new
@@ -459,6 +477,31 @@ pub fn write_text_checked(
     })
 }
 
+/// Choose a collision-free snapshot id while the caller holds the write lock.
+/// 手动保存先尝试时间戳与指纹，自动快照从序号 0 开始。
+pub(crate) fn unique_snapshot_path(
+    dir: &Path,
+    stamp: u128,
+    fingerprint: &str,
+    prefer_base: bool,
+) -> Result<(String, PathBuf), String> {
+    if prefer_base {
+        let id = format!("{stamp}-{fingerprint}");
+        let path = dir.join(&id);
+        if !path.exists() {
+            return Ok((id, path));
+        }
+    }
+    for sequence in 0..=1000u32 {
+        let id = format!("{stamp}-{fingerprint}-{sequence}");
+        let path = dir.join(&id);
+        if !path.exists() {
+            return Ok((id, path));
+        }
+    }
+    Err("快照命名反复冲突，放弃保存".into())
+}
+
 /// 只记录界面状态的数据文件：阅读位置、阅读设置、打开的标签、首次引导进度。
 /// 它们不含用户写下的内容，每次滚动或调整布局都会改写，留历史版本没有用处，
 /// 也没有任何界面读取这些版本。用户内容（标注、标签、侧栏分组、检查记录）照常留快照。
@@ -514,17 +557,7 @@ fn write_with_snapshot_locked(path: &Path, bytes: &[u8]) -> Result<Option<String
                 .map(|d| d.as_millis())
                 .unwrap_or(0);
             // 🔴 再加一个递增后缀，彻底消除同毫秒碰撞的可能
-            let mut n = 0u32;
-            let snap = loop {
-                let candidate = dir.join(format!("{stamp}-{old_fp}-{n}"));
-                if !candidate.exists() {
-                    break candidate;
-                }
-                n += 1;
-                if n > 1000 {
-                    return Err("快照命名反复冲突，放弃保存".into());
-                }
-            };
+            let (_, snap) = unique_snapshot_path(&dir, stamp, &old_fp, false)?;
             // 🔴 走原子写：直接 std::fs::write 的话，prune_global 可能在
             //    写到一半时把这个文件删掉或读到，留下一个**半截的快照**。
             //    而历史版本一旦损坏，用户就永远回不去了。
@@ -551,7 +584,15 @@ fn prune_dir(dir: &Path, keep: usize) -> Result<usize, String> {
         .map_err(|e| e.to_string())?
         .filter_map(|e| e.ok())
         .filter_map(|e| {
+            let name = e.file_name();
+            let name = name.to_str()?;
+            if is_snapshot_temp_name(name) || !is_snapshot_id_shape(name) {
+                return None;
+            }
             let m = e.metadata().ok()?;
+            if !m.is_file() {
+                return None;
+            }
             Some((m.modified().ok()?, m.len(), e.path()))
         })
         .collect();
@@ -619,24 +660,30 @@ pub fn list_snapshots(path: &Path) -> Result<Vec<Snapshot>, String> {
     let mut out = Vec::new();
     for e in std::fs::read_dir(&dir).map_err(|e| e.to_string())? {
         let e = e.map_err(|e| e.to_string())?;
-        let p = e.path();
+        let name = e.file_name();
+        let name = match name.to_str() {
+            Some(name) if !is_snapshot_temp_name(name) => name,
+            _ => continue,
+        };
         let m = match e.metadata() {
             Ok(m) => m,
             Err(_) => continue,
         };
+        if !m.is_file() {
+            continue;
+        }
         let modified = m.modified().unwrap_or(std::time::UNIX_EPOCH);
-        let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
         // id 形如 `<毫秒>-<指纹>` 或 `<毫秒>-<指纹>-<序号>`
         //（序号是为了同毫秒碰撞时避免覆盖，见 write_with_snapshot_locked）
-        let fp = stem
+        let fp = name
             .split('-')
             .nth(1)
-            .unwrap_or(stem)
+            .unwrap_or(name)
             .to_string();
         out.push((
             modified,
             Snapshot {
-                id: stem.to_owned(),
+                id: name.to_owned(),
                 fingerprint: fp,
                 size: m.len(),
                 at: modified.duration_since(std::time::UNIX_EPOCH)
@@ -650,6 +697,9 @@ pub fn list_snapshots(path: &Path) -> Result<Vec<Snapshot>, String> {
 
 /// 读一个快照的完整内容。
 pub fn read_snapshot(path: &Path, id: &str) -> Result<String, String> {
+    if is_snapshot_temp_name(id) {
+        return Err("非法快照 id".into());
+    }
     // id 是我们自己生成的时间戳-指纹，但仍要挡分隔符。
     if !id
         .bytes()
@@ -801,6 +851,31 @@ mod tests {
         std::fs::remove_dir_all(&outside).unwrap();
     }
 
+    #[test]
+    fn snapshot_listing_and_prune_ignore_temps_and_preserve_unknown_files() {
+        let data = scratch("snapshot-files");
+        let path = data.join("tags.json");
+        let dir = snapshot_dir(&path).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("1-aaaaaaaa"), b"old").unwrap();
+        std::fs::write(dir.join("2-bbbbbbbb"), b"new").unwrap();
+        std::fs::write(dir.join(".2-bbbbbbbb-123-456.tmp"), b"partial").unwrap();
+        std::fs::write(dir.join("legacy-history"), b"legacy").unwrap();
+
+        let listed = list_snapshots(&path).unwrap();
+        let ids: Vec<String> = listed.into_iter().map(|item| item.id).collect();
+        assert!(ids.contains(&"1-aaaaaaaa".to_string()));
+        assert!(ids.contains(&"2-bbbbbbbb".to_string()));
+        assert!(ids.contains(&"legacy-history".to_string()));
+        assert!(!ids.iter().any(|id| id.contains(".tmp")));
+
+        prune_dir(&dir, 0).unwrap();
+        assert!(!dir.join("1-aaaaaaaa").exists() && !dir.join("2-bbbbbbbb").exists());
+        assert!(dir.join(".2-bbbbbbbb-123-456.tmp").exists());
+        assert!(dir.join("legacy-history").exists());
+        std::fs::remove_dir_all(&data).unwrap();
+    }
+
     /// 🔴 同名文件在不同目录下必须各有各的快照池。
     ///
     /// 只按 basename 划分时，打开 B 会看到 A 的历史版本，恢复会把 A 的
@@ -838,9 +913,9 @@ mod tests {
         std::fs::create_dir_all(&quiet).unwrap();
         // busy 目录里塞满 40 份（远超单文件上限），quiet 里只有 1 份且更旧
         for i in 0..40 {
-            std::fs::write(busy.join(format!("{i}")), b"old").unwrap();
+            std::fs::write(busy.join(format!("{i}-aaaaaaaa")), b"old").unwrap();
         }
-        std::fs::write(quiet.join("only"), b"old").unwrap();
+        std::fs::write(quiet.join("0-bbbbbbbb"), b"old").unwrap();
 
         let removed = prune_global_in(&root).unwrap();
         assert_eq!(removed, 40 - SNAPSHOT_CAP_PER_FILE);

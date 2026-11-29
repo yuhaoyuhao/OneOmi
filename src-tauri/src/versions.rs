@@ -55,6 +55,7 @@ pub fn delete_version(name: String, id: String) -> Result<Value, String> {
 pub fn snapshot_now(name: String) -> Result<Value, String> {
     paths::check_data_name(&name)?;
     let path = paths::data_path(&name)?;
+    let _data_lock = crate::store::lock_app_data(&path)?;
     // 🔴 读 → 查重 → 写 必须整段持写锁，否则并发的保存/恢复可能在
     //    「查重通过」与「落盘」之间插进来，写出重复快照或覆盖别人的。
     crate::store::with_write_lock(|| {
@@ -68,15 +69,15 @@ pub fn snapshot_now(name: String) -> Result<Value, String> {
 
         // 同一内容不重复存 —— 快照列表要能当"改了什么"看，不是当备份仓库
         for v in crate::store::list_snapshots(&path)? {
-            if v.fingerprint == fp {
+            if crate::store::is_snapshot_id_shape(&v.id) && v.fingerprint == fp {
                 return Ok(json!({ "skipped": true, "reason": "内容与现有快照相同", "id": v.id }));
             }
         }
 
-        let id = format!("{}-{}", now_ms(), fp);
+        let (id, snapshot) = crate::store::unique_snapshot_path(&dir, now_ms(), &fp, true)?;
         // 🔴 原子写：直接 fs::write 的话，崩溃或并发清理可能留下**半截快照**，
         //    而历史版本一旦损坏，用户就永远回不去了。
-        crate::store::atomic_write(&dir.join(&id), &bytes)?;
+        crate::store::atomic_write(&snapshot, &bytes)?;
         Ok(json!({ "id": id, "fingerprint": fp, "bytes": bytes.len() }))
     })
 }
@@ -96,6 +97,7 @@ pub fn restore_version(name: String, id: String) -> Result<Value, String> {
     let target = paths::data_path(&name)?;
     let snap = version_path(&name, &id)?;
     let backup_dir = version_dir(&name)?;
+    let _data_lock = crate::store::lock_app_data(&target)?;
     crate::store::with_write_lock(|| restore_into(&target, &snap, &backup_dir, &id))
 }
 
@@ -117,8 +119,9 @@ fn restore_into(
         Ok(cur) => {
             if !cur.is_empty() && crate::store::fingerprint(&cur) != crate::store::fingerprint(&bytes) {
                 std::fs::create_dir_all(backup_dir).map_err(|e| e.to_string())?;
-                let bid = format!("{}-{}", now_ms(), crate::store::fingerprint(&cur));
-                crate::store::atomic_write(&backup_dir.join(&bid), &cur)?;
+                let current_fp = crate::store::fingerprint(&cur);
+                let (bid, backup) = crate::store::unique_snapshot_path(&backup_dir, now_ms(), &current_fp, true)?;
+                crate::store::atomic_write(&backup, &cur)?;
                 Some(bid)
             } else {
                 None
@@ -177,6 +180,9 @@ fn versions_usage_impl() -> Result<Value, String> {
     let mut bytes = 0u64;
     let mut tracked = 0u64;
     for sub in walkdir::WalkDir::new(&root).into_iter().flatten() {
+        if sub.file_name().to_str().is_some_and(crate::store::is_snapshot_temp_name) {
+            continue;
+        }
         if sub.file_type().is_file() {
             count += 1;
             if let Ok(m) = sub.metadata() {
@@ -212,15 +218,7 @@ fn version_path(name: &str, id: &str) -> Result<PathBuf, String> {
 /// 形状与 CLI 的 `VERSION_ID_RE`（`^\d+-[0-9a-f]{8}(-\d+)?$`）相同，
 /// 两边由 resources/data-contract.json 的同一组用例约束。
 fn validate_id(id: &str) -> Result<(), String> {
-    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
-    let fingerprint = |part: &str| part.len() == 8 && part.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    let parts: Vec<&str> = id.split('-').collect();
-    let well_formed = match parts.as_slice() {
-        [stamp, fp] => digits(stamp) && fingerprint(fp),
-        [stamp, fp, sequence] => digits(stamp) && fingerprint(fp) && digits(sequence),
-        _ => false,
-    };
-    if id.len() > 64 || !well_formed {
+    if !crate::store::is_snapshot_id_shape(id) {
         return Err("快照 id 不合法".into());
     }
     Ok(())
@@ -399,5 +397,18 @@ mod tests {
             assert!(validate_id(bad).is_err(), "本该拒绝：{bad:?}");
         }
         assert!(validate_id("1700000000000-abcd1234").is_ok());
+    }
+
+    #[test]
+    fn same_millisecond_snapshot_ids_keep_legacy_shape_then_add_sequence() {
+        let dir = scratch("same-millisecond");
+        let (first_id, first_path) = crate::store::unique_snapshot_path(&dir, 1_700_000_000_000, "81eba6bf", true).unwrap();
+        std::fs::write(&first_path, b"first").unwrap();
+        let (second_id, _) = crate::store::unique_snapshot_path(&dir, 1_700_000_000_000, "81eba6bf", true).unwrap();
+        assert_eq!(first_id, "1700000000000-81eba6bf");
+        assert_eq!(second_id, "1700000000000-81eba6bf-0");
+        let (automatic_id, _) = crate::store::unique_snapshot_path(&dir, 1_700_000_000_001, "81eba6bf", false).unwrap();
+        assert_eq!(automatic_id, "1700000000001-81eba6bf-0");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
