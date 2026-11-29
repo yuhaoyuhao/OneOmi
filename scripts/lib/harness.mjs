@@ -69,6 +69,8 @@ export function createChecks() {
  */
 let motionModule = null;
 const MOTION_SPECIFIER = /^\.\.?\/(?:lib\/)?motion$/;
+let storageValidatorsModule = null;
+const STORAGE_VALIDATORS_SPECIFIER = /^\.\.?\/(?:lib\/)?storageValidators$/;
 let citationModule = null;
 /** 共用的出处按钮：面板测试用真身，保证三个面板的出处行为被一起测到。 */
 const CITATION_SPECIFIER = /^\.\.?\/(?:components\/)?CitationButton$/;
@@ -114,6 +116,7 @@ export function loadTs(path, stubs = {}, options = {}) {
     if (Object.hasOwn(stubs, specifier)) return stubs[specifier];
     if (specifier.endsWith(".css")) return {};
     const resolved = options.resolve?.(specifier);
+    if (resolved === undefined && STORAGE_VALIDATORS_SPECIFIER.test(specifier)) return (storageValidatorsModule ??= loadTs("src/lib/storageValidators.ts"));
     if (resolved === undefined && MOTION_SPECIFIER.test(specifier)) return (motionModule ??= loadTs("src/lib/motion.ts"));
     if (resolved === undefined && CITATION_SPECIFIER.test(specifier)) return (citationModule ??= loadTs("src/components/CitationButton.tsx"));
     if (resolved === undefined && API_SPECIFIER.test(specifier) && Object.hasOwn(stubs, "@tauri-apps/api/core")) {

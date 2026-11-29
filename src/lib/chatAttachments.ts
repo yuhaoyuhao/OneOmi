@@ -9,6 +9,7 @@
 
 import type { Annotation } from "./annotations";
 import type { BodySearchResult } from "./bodySearchProtocol";
+import { isRecord } from "./storageValidators";
 
 export const ATTACHMENT_MIME = "application/x-oneomi-attachment";
 /** 一条消息最多附带的条数。 */
@@ -23,7 +24,6 @@ export type ChatAttachment =
   | { kind: "note"; id: string; path: string; quote: string; note: string; isCard: boolean }
   | { kind: "search"; path: string; text: string; section: string | null; page: number | null };
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const clip = (value: string) => value.slice(0, MAX_ATTACHMENT_TEXT);
 const cleanPath = (value: unknown): string | null => {
   if (typeof value !== "string") return null;

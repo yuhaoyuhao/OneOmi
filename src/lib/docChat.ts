@@ -4,6 +4,7 @@
 import { api } from "./api";
 import type { LibraryAnswer } from "./libraryQa";
 import type { ReadingAiLaunch, ReadingSource } from "./readingAiTypes";
+import { isRecord } from "./storageValidators";
 
 /** 每篇文档最多保留的轮数；更早的轮次在保存时丢弃。 */
 export const DOC_CHAT_MAX_TURNS = 40;
@@ -74,8 +75,6 @@ function pathHash(path: string): string {
 export function docChatFileName(path: string): string {
   return `doc-chat-${pathHash(path)}.json`;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 function parseTurn(value: unknown, index: number): DocChatTurn {
   const label = `第 ${index + 1} 轮`;

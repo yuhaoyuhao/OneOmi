@@ -4,6 +4,7 @@
 // 正文坐标里的偏移、上下文和 CFI 的内容部分（从 <html> 往下的路径）；
 // 这里补上包文档部分（/6/第几个 spine 项[idref]），拼成完整的 epubcfi(...)。
 import type { Annotation, EpubAnchor } from "./annotations";
+import { isFiniteNumber, isRecord } from "./storageValidators";
 
 export interface EpubCfiPath {
   /** 起点与终点的公共父路径，例如 "/4/2[intro]"。 */
@@ -77,14 +78,6 @@ export function hrefPath(href: string): string {
 
 export function sameChapter(left: string, right: string): boolean {
   return hrefPath(left) === hrefPath(right);
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function parsePath(value: unknown): EpubCfiPath | null {
