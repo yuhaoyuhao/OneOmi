@@ -12,11 +12,10 @@
 
 use crate::codex_runner::{self, RequestState};
 use crate::knowledge::{self, Evidence, RetrievalGap, StudioCoverage, StudioSample};
-use crate::knowledge_ai::Usage;
 use crate::library_qa::{self, AnswerCitation, AnswerSentence, Material};
-use crate::model::{self, ModelSession, ModelTask, ProviderInfo};
-use parking_lot::Mutex;
+use crate::model::{self, usage_to_public, ModelSession, ModelTask, ProviderInfo, Usage};
 use crate::proc;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -683,7 +682,7 @@ fn generate_inner(
     Ok(StudioResult {
         request_id: packet.request_id.clone(),
         output: packet.output,
-        usage: execution.usage.as_ref().map(crate::knowledge_ai::usage_to_public),
+        usage: execution.usage.as_ref().map(usage_to_public),
         provider_info,
         summary: if summary_empty { None } else { summary },
         quiz,

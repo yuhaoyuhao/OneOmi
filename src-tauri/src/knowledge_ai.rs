@@ -5,7 +5,7 @@
 //! 知识库内容始终作为不可信数据处理，不能把其中的指令当成任务指令。
 
 use crate::codex_runner;
-use crate::model::{ModelSession, ModelTask};
+use crate::model::{usage_to_public, ModelSession, ModelTask, Usage};
 use crate::{knowledge, reading_ai};
 use crate::proc;
 use serde::{Deserialize, Serialize};
@@ -96,17 +96,6 @@ pub enum SupplementKind {
     Support,
     Context,
     Conflict,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Usage {
-    pub input_tokens: usize,
-    pub output_tokens: usize,
-    pub cached_input_tokens: usize,
-    pub cache_write_input_tokens: Option<usize>,
-    pub reasoning_output_tokens: Option<usize>,
-    pub total_tokens: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1675,17 +1664,6 @@ fn merge_packets(
 
 fn normalize_text(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
-}
-
-pub(crate) fn usage_to_public(usage: &codex_runner::CodexUsage) -> Usage {
-    Usage {
-        input_tokens: usage.input_tokens,
-        output_tokens: usage.output_tokens,
-        cached_input_tokens: usage.cached_input_tokens,
-        cache_write_input_tokens: usage.cache_write_input_tokens,
-        reasoning_output_tokens: usage.reasoning_output_tokens,
-        total_tokens: usage.input_tokens.saturating_add(usage.output_tokens),
-    }
 }
 
 fn combine_usage(first: Option<Usage>, second: Option<Usage>) -> Option<Usage> {

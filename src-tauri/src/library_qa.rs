@@ -17,12 +17,11 @@
 
 use crate::codex_runner::{self, RequestState};
 use crate::knowledge::{self, Evidence, QuestionRetrievalPacket, QuestionRetrievalRequest};
-use crate::knowledge_ai::Usage;
 use crate::knowledge::DocumentQuestionRequest;
-use crate::model::{self, ModelSession, ModelStatus, ModelTask, ProviderInfo};
+use crate::model::{self, usage_to_public, ModelSession, ModelStatus, ModelTask, ProviderInfo, Usage};
+use crate::proc;
 use crate::reading_ai::{self, ReadingSource};
 use parking_lot::Mutex;
-use crate::proc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
@@ -414,7 +413,7 @@ fn ask_materials(
         question: question.to_owned(),
         provider: provider_info.kind.clone(),
         provider_info,
-        usage: execution.usage.as_ref().map(crate::knowledge_ai::usage_to_public),
+        usage: execution.usage.as_ref().map(usage_to_public),
         sentences,
         limitations,
         rejected_citations,

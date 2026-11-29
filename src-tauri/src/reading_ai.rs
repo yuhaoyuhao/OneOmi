@@ -13,7 +13,7 @@
 use crate::codex_runner::{
     self, release_request, reserve_request, RequestState,
 };
-use crate::model::{ModelSession, ModelStatus, ModelTask, ProviderInfo};
+use crate::model::{usage_to_public, ModelSession, ModelStatus, ModelTask, ProviderInfo, Usage};
 use crate::proc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -160,7 +160,7 @@ pub struct ReadingAiResponse {
     pub provider: String,
     pub provider_info: ProviderInfo,
     /// 服务端报告的用量；没有报告时为 null，前端显示「未知」，不按零计算。
-    pub usage: Option<crate::knowledge_ai::Usage>,
+    pub usage: Option<Usage>,
     pub result: ReadingAiResult,
 }
 
@@ -303,7 +303,7 @@ fn run_task(task: ReadingAiTask, state: Arc<RequestState>) -> Result<ReadingAiRe
     })
 }
 
-type ReadingOutcome = (ReadingAiResult, ProviderInfo, Option<crate::knowledge_ai::Usage>);
+type ReadingOutcome = (ReadingAiResult, ProviderInfo, Option<Usage>);
 
 /// `open_session` 是接缝：生产按模型配置打开会话，测试换成假 CLI 或本地假服务。
 fn run_task_inner(
@@ -320,7 +320,7 @@ fn run_task_inner(
     let result: ReadingAiResult = serde_json::from_str(&execution.answer)
         .map_err(|_| format!("{} 返回的阅读分析格式无效", provider.label))?;
     validate_result(&result, task.source(), matches!(task, ReadingAiTask::Ask { .. }))?;
-    let usage = execution.usage.as_ref().map(crate::knowledge_ai::usage_to_public);
+    let usage = execution.usage.as_ref().map(usage_to_public);
     Ok((result, provider, usage))
 }
 

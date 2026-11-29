@@ -108,6 +108,32 @@ pub enum ModelTask {
     Translation,
 }
 
+/// 模型服务端返回的公开用量契约。
+///
+/// 这是所有模型调用方共用的响应数据，而不是知识库业务数据，因此由模型
+/// 接入层拥有，避免阅读、翻译和工作室模块反向依赖 `knowledge_ai`。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Usage {
+    pub input_tokens: usize,
+    pub output_tokens: usize,
+    pub cached_input_tokens: usize,
+    pub cache_write_input_tokens: Option<usize>,
+    pub reasoning_output_tokens: Option<usize>,
+    pub total_tokens: usize,
+}
+
+pub(crate) fn usage_to_public(usage: &CodexUsage) -> Usage {
+    Usage {
+        input_tokens: usage.input_tokens,
+        output_tokens: usage.output_tokens,
+        cached_input_tokens: usage.cached_input_tokens,
+        cache_write_input_tokens: usage.cache_write_input_tokens,
+        reasoning_output_tokens: usage.reasoning_output_tokens,
+        total_tokens: usage.input_tokens.saturating_add(usage.output_tokens),
+    }
+}
+
 impl ModelSettings {
     fn assigned(&self, task: ModelTask) -> &str {
         match task {
@@ -1060,7 +1086,7 @@ pub struct ModelTestResult {
     pub ok: bool,
     pub detail: String,
     pub latency_ms: u64,
-    pub usage: Option<crate::knowledge_ai::Usage>,
+    pub usage: Option<Usage>,
 }
 
 const TEST_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["ok"],"properties":{"ok":{"type":"boolean"}}}"#;
@@ -1106,7 +1132,7 @@ pub async fn model_test(profile_id: String) -> Result<ModelTestResult, String> {
                         "连接成功，但模型没有按要求返回 JSON；阅读问答可能失败。".into()
                     },
                     latency_ms,
-                    usage: execution.usage.as_ref().map(crate::knowledge_ai::usage_to_public),
+                    usage: execution.usage.as_ref().map(usage_to_public),
                 }
             }
             Err(error) => ModelTestResult {
@@ -1163,6 +1189,26 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::serve_once;
     use super::*;
+
+    #[test]
+    fn usage_wire_contract_keeps_camel_case_fields() {
+        let value = serde_json::to_value(Usage {
+            input_tokens: 1,
+            output_tokens: 2,
+            cached_input_tokens: 3,
+            cache_write_input_tokens: Some(4),
+            reasoning_output_tokens: Some(5),
+            total_tokens: 6,
+        })
+        .unwrap();
+        assert_eq!(value["inputTokens"], 1);
+        assert_eq!(value["outputTokens"], 2);
+        assert_eq!(value["cachedInputTokens"], 3);
+        assert_eq!(value["cacheWriteInputTokens"], 4);
+        assert_eq!(value["reasoningOutputTokens"], 5);
+        assert_eq!(value["totalTokens"], 6);
+        assert!(value.get("input_tokens").is_none());
+    }
 
     #[test]
     fn a_broken_settings_file_still_opens_the_panel_and_is_kept_before_overwrite() {

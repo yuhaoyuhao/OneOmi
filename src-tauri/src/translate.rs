@@ -8,8 +8,7 @@
 //! - prompt 只带要翻译的文字，不带文件名、路径或前端的段落 id。
 
 use crate::codex_runner::{release_request, reserve_request, RequestState};
-use crate::knowledge_ai::{usage_to_public, Usage};
-use crate::model::{ModelSession, ModelStatus, ModelTask, ProviderInfo};
+use crate::model::{usage_to_public, ModelSession, ModelStatus, ModelTask, ProviderInfo, Usage};
 use crate::proc;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
