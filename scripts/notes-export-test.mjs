@@ -141,7 +141,7 @@ ok("点标注回到原文，点开始复习打开复习", opened[0] === "h6" && 
 await act(async () => { root.unmount(); });
 
 const { homeDateLabel } = loadTs("src/components/Workspace.tsx", {
-  "../lib/api": { extIcon: () => "MD" },
+  "../lib/display": { extIcon: () => "MD" },
   "../lib/paths": loadTs("src/lib/paths.ts"),
   "../lib/platform": { shortcutLabel: (value) => value },
 });

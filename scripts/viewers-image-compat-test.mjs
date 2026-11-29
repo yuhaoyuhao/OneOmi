@@ -16,7 +16,8 @@ const fakeApi = {
 
 function compile(file, exportName) {
   return loadTs(`src/viewers/${file}`, {
-    "../lib/api": { api: fakeApi, formatSize: (bytes) => `${bytes} B` },
+    "../lib/api": { api: fakeApi },
+    "../lib/display": { formatSize: (bytes) => `${bytes} B` },
   })[exportName];
 }
 

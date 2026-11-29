@@ -9,7 +9,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { AGENT_LABELS, AGENT_NAMES } from "../lib/agentNames";
 import { marked } from "marked";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "../lib/api";
+import { api, type DeletedSession } from "../lib/api";
 import { isWindows, shortcutLabel } from "../lib/platform";
 import {
   addWorkdir,
@@ -22,7 +22,6 @@ import {
   type ChatSessionMeta,
 } from "../lib/chatSessions";
 import { openTask, type AgentTask, type TaskControl } from "../lib/agentTasks";
-import { sessionTrash, type DeletedSession } from "../lib/sessionTrash";
 import type { ChatMessage } from "../lib/types";
 import { AgentGuardBadge } from "./AgentGuardBadge";
 import { AgentReview } from "./AgentReview";
@@ -273,7 +272,7 @@ export function ChatPanel({
 
   const refreshDeletedSessions = useCallback(async () => {
     try {
-      const result = await sessionTrash.list();
+      const result = await api.listDeletedSessions();
       const valid = result.sessions.filter((item) => SESSION_ID_RE.test(item.id) && /^\d{1,32}$/.test(item.stamp));
       setDeletedSessions(valid);
     } catch {
@@ -747,7 +746,7 @@ export function ChatPanel({
     setRestoringSession(key);
     setReadError(null);
     try {
-      await sessionTrash.restore(entry.id, entry.stamp);
+      await api.restoreDeletedSession(entry.id, entry.stamp);
       setSessions((items) => [entry.id, ...items.filter((id) => id !== entry.id)]);
       setSessionMeta((items) => mergeChatSessionMeta([entry.id, ...items.map((item) => item.id)]));
       await refreshDeletedSessions();

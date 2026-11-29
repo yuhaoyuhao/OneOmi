@@ -23,7 +23,8 @@ const fakeApi = {
 
 function compile(file, exportName) {
   return loadTs(`src/viewers/${file}`, {
-    "../lib/api": { api: fakeApi, formatSize: fakeApi.formatSize },
+    "../lib/api": { api: fakeApi },
+    "../lib/display": { formatSize: fakeApi.formatSize },
     "../lib/documentExtraction": { decodeBase64: (base64) => Uint8Array.from(atob(base64), (char) => char.charCodeAt(0)) },
     "./fflate-shim": { fflate: {} },
   })[exportName];

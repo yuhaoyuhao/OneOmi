@@ -35,10 +35,10 @@ const trashBoundary = { sessions: [], restored: [] };
 const loadPure = (path) => loadTs(path, {}, { compilerOptions: { isolatedModules: true } });
 const loadAgentNames = () => loadPure("src/lib/agentNames.ts");
 const loadChatSessions = () => loadPure("src/lib/chatSessions.ts");
-// 产物卡片只用到 api.probeFile / revealInFinder 和三个格式化函数。
+// 产物卡片只用到 api.probeFile / revealInFinder；展示格式由独立模块提供。
 const artifactCards = loadTs("src/components/ArtifactCards.tsx", {
-  "../lib/api": {
-    api: apiBoundary,
+  "../lib/api": { api: apiBoundary },
+  "../lib/display": {
     extIcon: (ext) => ext.toUpperCase(),
     formatSize: (bytes) => `${bytes} B`,
     formatTime: () => "今天",
@@ -73,10 +73,6 @@ const { ChatPanel } = loadTs("src/components/ChatPanel.tsx", {
   "./AgentTaskCard": agentTaskCard,
   "./AgentReview": agentReview,
   "../lib/chatAttachments": chatAttachments,
-  "../lib/sessionTrash": { sessionTrash: {
-    list: async () => ({ sessions: structuredClone(trashBoundary.sessions) }),
-    restore: async (id, stamp) => { trashBoundary.restored.push({ id, stamp }); trashBoundary.sessions = trashBoundary.sessions.filter(item => !(item.id === id && item.stamp === stamp)); return { id, stamp, restored: 1 }; },
-  } },
 }, {
   compilerOptions: { isolatedModules: true },
   resolve: (specifier) => {
@@ -102,6 +98,12 @@ function defaultStub(overrides = {}) {
     listSessions: async () => {
       calls.listSessions += 1;
       return { sessions: [] };
+    },
+    listDeletedSessions: async () => ({ sessions: structuredClone(trashBoundary.sessions) }),
+    restoreDeletedSession: async (id, stamp) => {
+      trashBoundary.restored.push({ id, stamp });
+      trashBoundary.sessions = trashBoundary.sessions.filter((item) => !(item.id === id && item.stamp === stamp));
+      return { id, stamp, restored: 1 };
     },
     readConversation: async (id) => {
       calls.readConversation.push(id);

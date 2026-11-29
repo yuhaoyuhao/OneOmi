@@ -14,7 +14,9 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { api, extIcon, formatSize, formatTime, store } from "../lib/api";
+import { api } from "../lib/api";
+import { extIcon, formatSize, formatTime } from "../lib/display";
+import { emptySidebar, emptyTags, store } from "../lib/store";
 import { shortcutLabel } from "../lib/platform";
 import type { DirEntry, SidebarFolder, SidebarState, TagsState } from "../lib/types";
 import { progressLabel, relativeTime, useReadingProgress } from "../lib/readingProgress";
@@ -61,8 +63,6 @@ interface Props {
 type SidebarMutation = (state: SidebarState) => SidebarState;
 type TagsMutation = (state: TagsState) => TagsState;
 
-const EMPTY_SIDEBAR: SidebarState = { folders: [], recent: [], pinned: [], sorts: {} };
-
 function basename(path: string): string {
   return path.split(/[\\/]/).pop() || path;
 }
@@ -72,9 +72,9 @@ function lower(value: string): string {
 }
 
 function safeSidebar(state: SidebarState | null | undefined): SidebarState {
+  if (!state) return emptySidebar();
   return {
-    ...EMPTY_SIDEBAR,
-    ...(state ?? {}),
+    ...state,
     folders: Array.isArray(state?.folders) ? state!.folders : [],
     recent: Array.isArray(state?.recent) ? state!.recent : [],
     pinned: Array.isArray(state?.pinned) ? state!.pinned : [],
@@ -83,6 +83,7 @@ function safeSidebar(state: SidebarState | null | undefined): SidebarState {
 }
 
 function safeTags(state: TagsState | null | undefined): TagsState {
+  if (!state) return emptyTags();
   return {
     version: state?.version ?? 1,
     tags: Array.isArray(state?.tags) ? state!.tags : [],

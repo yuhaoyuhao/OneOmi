@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, extIcon, formatSize, formatTime } from "../lib/api";
+import { api } from "../lib/api";
+import { extIcon, formatSize, formatTime } from "../lib/display";
 import type { ChatMessage, FileProbe } from "../lib/types";
 
 /** 一条 agent 回复里能显示成卡片的文件：`files` 在前，`opened` 不重复时排在最后。 */

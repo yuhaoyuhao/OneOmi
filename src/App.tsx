@@ -5,7 +5,9 @@ import { confirm, open as openDialog, save as saveDialog } from "@tauri-apps/plu
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "@tauri-apps/api/core";
-import { api, formatSize, store } from "./lib/api";
+import { api } from "./lib/api";
+import { formatSize } from "./lib/display";
+import { emptySidebar, emptyTags, store } from "./lib/store";
 import { basename, dirname, isAbsolute, stripVerbatimPrefix } from "./lib/paths";
 import { shortcutLabel } from "./lib/platform";
 import { migrationNotice } from "./lib/modelSettings";
@@ -86,9 +88,6 @@ import {
   ArchiveViewer, XmindViewer, PsdViewer, BinaryViewer, UnsupportedByPath,
 } from "./viewers/MiscViewers";
 
-const EMPTY_SIDEBAR: SidebarState = { folders: [], recent: [], pinned: [], sorts: {} };
-const EMPTY_TAGS: TagsState = { version: 1, tags: [], files: {} };
-
 function blocksFileShortcuts(view: AppView): boolean {
   return view === "notes" || view === "review";
 }
@@ -107,8 +106,8 @@ function readTheme(): Theme {
 }
 
 export default function App() {
-  const [sidebar, setSidebar] = useState<SidebarState>(EMPTY_SIDEBAR);
-  const [tags, setTags] = useState<TagsState>(EMPTY_TAGS);
+  const [sidebar, setSidebar] = useState<SidebarState>(emptySidebar);
+  const [tags, setTags] = useState<TagsState>(emptyTags);
 
   const [probe, setProbe] = useState<FileProbe | null>(null);
   const [page, setPage] = useState(1);

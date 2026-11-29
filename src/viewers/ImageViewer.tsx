@@ -1,7 +1,8 @@
 /** 图像查看器：支持缩放、适应窗口、1:1、实际尺寸读数。 */
 
 import { useEffect, useState } from "react";
-import { api, formatSize } from "../lib/api";
+import { api } from "../lib/api";
+import { formatSize } from "../lib/display";
 import { convertFileSrc } from "@tauri-apps/api/core";
 
 interface Props {

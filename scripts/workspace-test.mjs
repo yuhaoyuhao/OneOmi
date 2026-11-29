@@ -386,7 +386,8 @@ const emitMenu = async (action) => {
 
 try {
   ({ default: App } = await vite.ssrLoadModule(resolve(ROOT, "src/App.tsx")));
-  ({ api, store } = await vite.ssrLoadModule(resolve(ROOT, "src/lib/api.ts")));
+  ({ api } = await vite.ssrLoadModule(resolve(ROOT, "src/lib/api.ts")));
+  ({ store } = await vite.ssrLoadModule(resolve(ROOT, "src/lib/store.ts")));
   installApiStubs();
 
   // 1. openDialog 的多选结果按顺序打开，两个文件都会进入 recent 和 tabs。

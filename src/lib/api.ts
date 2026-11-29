@@ -7,7 +7,7 @@ import type { BackupInfo, DataExportResult, DataRestoreResult } from "./dataBack
 import type { DownloadedUpdate, UpdateCheck } from "./updates";
 import type { OfficePreview } from "./officeTypes";
 import type {
-  ChatMessage, ControlRequest, ControlSnapshot, DirEntry, FileProbe, SidebarState, TagsState,
+  ChatMessage, ControlRequest, ControlSnapshot, DirEntry, FileProbe,
 } from "./types";
 import type { ReadingAiResponse, ReadingAiStatus, ReadingAiTask } from "./readingAiTypes";
 import type { DataMigrationStatus, ModelSettings, ModelSettingsView, ModelTestResult } from "./modelSettings";
@@ -54,6 +54,12 @@ export interface AgentHostStatus {
   log: Array<{ at: string; stream: "out" | "err" | "app"; text: string }>;
   online: boolean;
   info: unknown;
+}
+
+export interface DeletedSession {
+  id: string;
+  stamp: string;
+  files: string[];
 }
 
 export const api = {
@@ -176,6 +182,9 @@ export const api = {
   listSessions: () => invoke<{ sessions: string[] }>("list_sessions"),
   readConversation: (id: string) => invoke<{ messages: ChatMessage[] }>("read_conversation", { id }),
   deleteSession: (id: string) => invoke<{ id: string; moved: string[] }>("delete_session", { id }),
+  listDeletedSessions: () => invoke<{ sessions: DeletedSession[] }>("list_deleted_sessions"),
+  restoreDeletedSession: (id: string, stamp: string) =>
+    invoke<{ id: string; stamp: string; restored: number }>("restore_deleted_session", { id, stamp }),
   userSay: (id: string | null, text: string, context?: any) =>
     invoke<{ id: string; message: ChatMessage }>("user_say", { id, text, context }),
   agentStatus: () => invoke<{ online: boolean; info: any }>("agent_status"),
@@ -315,134 +324,3 @@ export const api = {
   lookupText: (task: LookupTask) => invoke<LookupResponse>("lookup_text", { task }),
   translationCacheClear: () => invoke<number>("translation_cache_clear"),
 };
-
-type TagsMutation = (latest: TagsState) => TagsState | Promise<TagsState>;
-type TagsSnapshot = { value: TagsState; fingerprint: string };
-
-const readTags = async (): Promise<TagsState> => readIndex("tags.json", { version: 1, tags: [], files: {} });
-const readTagsSnapshot = async (): Promise<TagsSnapshot> => {
-  const snapshot = await readIndexSnapshot("tags.json", { version: 1, tags: [], files: {} });
-  // The CAS command uses an empty fingerprint to mean "the file must not
-  // exist"; this also detects a CLI creating tags.json between read and write.
-  return { value: snapshot.value, fingerprint: snapshot.fingerprint ?? "" };
-};
-const writeTags = (t: TagsState, expectedFingerprint?: string | null) =>
-  api.writeAppData("tags.json", JSON.stringify(t, null, 2), expectedFingerprint);
-let tagsMutationQueue: Promise<void> = Promise.resolve();
-
-/** Serialize every in-process tags read/modify/write operation. */
-const mutateTags = (mutate: TagsMutation): Promise<TagsState> => {
-  const work = tagsMutationQueue.then(async () => {
-    const snapshot = await readTagsSnapshot();
-    const next = await mutate(snapshot.value);
-    await writeTags(next, snapshot.fingerprint);
-    return next;
-  });
-  tagsMutationQueue = work.then(() => undefined, () => undefined);
-  return work;
-};
-
-let sidebarMutationQueue: Promise<void> = Promise.resolve();
-
-/** 侧边栏与标签的读写走 app_data（后端已做路径闸门）。 */
-export const store = {
-  // 🔴 「文件不存在」可以回退成空索引，「文件存在但读不出 / 不是合法 JSON」
-  //    不能：两者都回退默认值的话，下一次 writeSidebar 会把用户的真实索引
-  //    覆盖成空表，而且现场没有任何提示。解析失败必须显式抛出去。
-  readSidebarSnapshot: async (): Promise<{ value: SidebarState; fingerprint: string }> => {
-    const snapshot = await readIndexSnapshot<SidebarState>("sidebar.json", { folders: [], recent: [], pinned: [], sorts: {} });
-    const value = snapshot.value;
-    // 合法 JSON 不等于合法结构：{"folders":"x"} 会让侧栏在渲染时
-    // 调 .find/.filter 直接崩掉整个工作台。入口处明确报错，别让它进 UI。
-    if (!Array.isArray(value.folders) || !Array.isArray(value.recent)
-      || !Array.isArray(value.pinned) || !value.sorts || typeof value.sorts !== "object"
-      || Array.isArray(value.sorts)) {
-      throw new Error("sidebar.json 结构不合法（folders/recent/pinned 必须是数组，sorts 必须是对象）；为避免覆盖，已停止写入。");
-    }
-    // 空指纹表示「文件必须不存在」，CLI 在读写之间新建了文件也能被发现。
-    return { value, fingerprint: snapshot.fingerprint ?? "" };
-  },
-  readSidebar: async (): Promise<SidebarState> => (await store.readSidebarSnapshot()).value,
-  writeSidebar: (s: SidebarState, expectedFingerprint?: string | null) =>
-    api.writeAppData("sidebar.json", JSON.stringify(s, null, 2), expectedFingerprint),
-  /**
-   * 侧栏的唯一写入口：排队、每次重读、带指纹写入。
-   *
-   * `oneomi folder` / `oneomi pin` 在另一个进程里改同一个文件。读和写之间它改过
-   * 文件时，后端会拒绝这次写入；这里重读后把同一个 `mutate` 再应用一遍，而不是
-   * 用旧快照盖掉 CLI 的修改。`mutate` 因此必须只依赖传入的最新状态。
-   */
-  mutateSidebar: (mutate: (latest: SidebarState) => SidebarState | Promise<SidebarState>): Promise<SidebarState> => {
-    const work = sidebarMutationQueue.then(async () => {
-      for (let attempt = 0; ; attempt += 1) {
-        const snapshot = await store.readSidebarSnapshot();
-        const next = await mutate(snapshot.value);
-        try {
-          await store.writeSidebar(next, snapshot.fingerprint);
-          return next;
-        } catch (error) {
-          // 是不是冲突不看错误文案：重读一次，文件确实变了才重试。
-          const current = await store.readSidebarSnapshot().catch(() => null);
-          if (attempt >= 2 || !current || current.fingerprint === snapshot.fingerprint) throw error;
-        }
-      }
-    });
-    sidebarMutationQueue = work.then(() => undefined, () => undefined);
-    return work;
-  },
-
-  readTags,
-  writeTags,
-  mutateTags,
-};
-
-/** 读取一个索引文件：区分「还没有」和「已损坏」。 */
-async function readIndex<T extends object>(name: string, empty: T): Promise<T> {
-  return (await readIndexSnapshot(name, empty)).value;
-}
-
-async function readIndexSnapshot<T extends object>(name: string, empty: T): Promise<{ value: T; fingerprint?: string }> {
-  const r = await api.readAppData(name);
-  if (!r.exists) return { value: empty, fingerprint: undefined };
-  if (!r.content || !r.content.trim()) {
-    throw new Error(`${name} 存在但内容为空；为避免清空你的索引，已停止写入。请检查或删除该文件后重试。`);
-  }
-  try {
-    return { value: { ...empty, ...JSON.parse(r.content) } as T, fingerprint: r.fingerprint };
-  } catch {
-    throw new Error(`${name} 不是合法的 JSON；为避免用空索引覆盖它，已停止写入。旧内容仍在快照目录里可以找回。`);
-  }
-}
-
-/** 人类可读的体积。 */
-export function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let v = bytes / 1024;
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
-  return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
-}
-
-export function formatTime(ms: number): string {
-  if (!ms) return "";
-  const d = new Date(ms);
-  const now = new Date();
-  const sameDay = d.toDateString() === now.toDateString();
-  if (sameDay) return d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
-  return d.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" });
-}
-
-/** 按扩展名给图标。 */
-export function extIcon(ext: string): string {
-  const m: Record<string, string> = {
-    pdf: "PDF", docx: "DOC", pptx: "PPT", xlsx: "XLS", md: "MD",
-    png: "IMG", jpg: "IMG", jpeg: "IMG", gif: "IMG", webp: "IMG", svg: "IMG",
-    heic: "IMG", psd: "PSD", mp4: "VID", mov: "VID", webm: "VID",
-    step: "CAD", stp: "CAD", brep: "CAD", brp: "CAD",
-    ply: "3D",
-    zip: "ZIP", epub: "EPUB", xmind: "XM",
-    json: "{} ", yaml: "YML", toml: "TOML", csv: "CSV", html: "WEB",
-  };
-  return m[ext.toLowerCase()] || ext.toUpperCase().slice(0, 3) || "FILE";
-}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
-import { extIcon } from "../lib/api";
+import { extIcon } from "../lib/display";
 import { basename, dirname, separatorOf, stripVerbatimPrefix } from "../lib/paths";
 import { shortcutLabel } from "../lib/platform";
 

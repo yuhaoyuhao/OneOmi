@@ -305,18 +305,7 @@ async function run() {
   ok("退出菜单走前端守卫动作", /app\.quit/.test(m) && /case "app\.quit"/.test(stripComments(src("src/App.tsx"))));
 }
 
-// ── 6a. 标签写入共享全局读改写队列 ──
-{
-  const api = stripComments(src("src/lib/api.ts"));
-  const app = stripComments(src("src/App.tsx"));
-  const sidebar = stripComments(src("src/components/Sidebar.tsx"));
-  ok("tags 有全局 mutation queue", /tagsMutationQueue/.test(api) && /mutateTags/.test(api));
-  ok("App 的两条标签写路径都走全局队列", !/const currentTags = await store\.readTags/.test(app) && /store\.mutateTags/.test(app));
-  ok("Sidebar 不再维护私有 tags 队列", !/tagsQueue/.test(sidebar) && /store\.mutateTags/.test(sidebar));
-  ok("tags mutation 带 fingerprint 做 CAS", /expectedFingerprint/.test(api) && /readTagsSnapshot/.test(api) && /writeTags\(next, snapshot\.fingerprint\)/.test(api));
-}
-
-// ── 6b. 标注空文件与知识库暂停意图 ──
+// ── 6a. 标注空文件与知识库暂停意图 ──
 {
   const knowledge = stripComments(src("src/lib/knowledgeService.ts"));
   // 读写通道已移到 jsonStore，源码里不再有 result.exists；这里直接验证行为：

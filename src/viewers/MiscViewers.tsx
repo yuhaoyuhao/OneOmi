@@ -1,7 +1,8 @@
 /** 归档 / XMind / PSD 的查看器。 */
 
 import { useEffect, useState } from "react";
-import { api, formatSize } from "../lib/api";
+import { api } from "../lib/api";
+import { formatSize } from "../lib/display";
 import { decodeBase64 } from "../lib/documentExtraction";
 import { fflate } from "./fflate-shim";
 

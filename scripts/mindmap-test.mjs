@@ -25,7 +25,8 @@ const validators = loadTs("src/lib/storageValidators.ts");
 const mindmap = loadTs("src/lib/mindmap.ts", { "./jsonStore": jsonStore, "./storageValidators": validators });
 const fflateShim = loadTs("src/viewers/fflate-shim.ts");
 const misc = loadTs("src/viewers/MiscViewers.tsx", {
-  "../lib/api": { api: {}, formatSize: () => "" },
+  "../lib/api": { api: {} },
+  "../lib/display": { formatSize: () => "" },
   "../lib/documentExtraction": { decodeBase64: () => new Uint8Array() },
   "./fflate-shim": fflateShim,
 });

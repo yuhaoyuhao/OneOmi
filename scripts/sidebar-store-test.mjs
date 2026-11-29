@@ -5,34 +5,40 @@ import { createChecks, loadTs } from "./lib/harness.mjs";
 const { ok, finish } = createChecks();
 
 const EMPTY = { folders: [], recent: [], pinned: [], sorts: {} };
-const disk = { content: null, writes: [], onRead: null, failWrite: null };
+const disk = { content: null, tagsContent: null, writes: [], onRead: null, tagsOnRead: null, failWrite: null };
 const fingerprintOf = (content) => `fp:${content.length}:${content}`;
 
 async function invoke(command, args) {
   if (command === "read_app_data") {
-    const result = disk.content === null
+    const content = args.name === "tags.json" ? disk.tagsContent : disk.content;
+    const result = content === null
       ? { name: args.name, content: null, exists: false }
-      : { name: args.name, content: disk.content, exists: true, fingerprint: fingerprintOf(disk.content) };
+      : { name: args.name, content, exists: true, fingerprint: fingerprintOf(content) };
     // 模拟「读完之后、写入之前」另一个进程改了文件。
-    const hook = disk.onRead;
-    disk.onRead = null;
+    const hook = args.name === "tags.json" ? disk.tagsOnRead : disk.onRead;
+    if (args.name === "tags.json") disk.tagsOnRead = null;
+    else disk.onRead = null;
     hook?.();
     return result;
   }
   if (command === "write_app_data") {
     if (disk.failWrite) throw new Error(disk.failWrite);
-    const actual = disk.content === null ? "" : fingerprintOf(disk.content);
+    const current = args.name === "tags.json" ? disk.tagsContent : disk.content;
+    const actual = current === null ? "" : fingerprintOf(current);
     if ((args.expectedFingerprint ?? null) !== null && args.expectedFingerprint !== actual) {
       throw new Error("数据已被其他操作修改，请重新加载后重试");
     }
-    disk.content = args.content;
+    if (args.name === "tags.json") disk.tagsContent = args.content;
+    else disk.content = args.content;
     disk.writes.push(JSON.parse(args.content));
     return { name: args.name, bytes: args.content.length, fingerprint: fingerprintOf(args.content), snapshot: null };
   }
   throw new Error(`sidebar-store-test 没有模拟命令：${command}`);
 }
 
-const { store } = loadTs("src/lib/api.ts", { "@tauri-apps/api/core": { invoke } });
+const apiModule = loadTs("src/lib/api.ts", { "@tauri-apps/api/core": { invoke } });
+const jsonStore = loadTs("src/lib/jsonStore.ts", { "./api": apiModule });
+const { store } = loadTs("src/lib/store.ts", { "./api": apiModule, "./jsonStore": jsonStore });
 const pin = (path) => (latest) => ({ ...latest, pinned: [...latest.pinned, path] });
 const onDisk = () => JSON.parse(disk.content);
 
@@ -88,6 +94,28 @@ const onDisk = () => JSON.parse(disk.content);
   ok("结构不合法时拒绝修改", String(error).includes("结构不合法"), String(error));
   ok("结构不合法时不写入", disk.writes.length === writesBefore);
   disk.content = JSON.stringify(EMPTY);
+}
+
+// 7. 标签同样使用 CAS：并发进程改过文件时拒绝旧快照，随后可重新读取再写。
+{
+  disk.tagsContent = null;
+  const first = await store.mutateTags((latest) => ({ ...latest, tags: ["工作"] }));
+  ok("标签首次写入带版本状态", first.tags.join() === "工作" && JSON.parse(disk.tagsContent).tags.join() === "工作");
+
+  let mutateCalls = 0;
+  disk.tagsOnRead = () => {
+    disk.tagsContent = JSON.stringify({ version: 1, tags: ["来自 CLI"], files: {} });
+  };
+  const error = await store.mutateTags((latest) => {
+    mutateCalls += 1;
+    return { ...latest, tags: [...latest.tags, "本次修改"] };
+  }).then(() => null, (reason) => reason);
+  ok("标签 CAS 冲突原样抛出", String(error).includes("数据已被其他操作修改"), String(error));
+  ok("标签冲突不会覆盖外部修改", JSON.parse(disk.tagsContent).tags.join() === "来自 CLI");
+  ok("标签冲突不会重放变更", mutateCalls === 1, `mutate 调用 ${mutateCalls} 次`);
+
+  const recovered = await store.mutateTags((latest) => ({ ...latest, tags: [...latest.tags, "重新加载"] }));
+  ok("标签冲突后重新读取可以写入", recovered.tags.join() === "来自 CLI,重新加载" && JSON.parse(disk.tagsContent).tags.join() === "来自 CLI,重新加载");
 }
 
 finish();

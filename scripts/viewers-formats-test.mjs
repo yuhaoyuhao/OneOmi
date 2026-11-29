@@ -16,7 +16,8 @@ const api = {
 };
 function load(file, extra = {}) {
   return loadTs(file, {
-    "../lib/api": { api, formatSize: n => n + " B" },
+    "../lib/api": { api },
+    "../lib/display": { formatSize: n => n + " B" },
     "../lib/documentExtraction": { decodeBase64: value => new Uint8Array(Buffer.from(value, "base64")) },
     ...extra,
   });

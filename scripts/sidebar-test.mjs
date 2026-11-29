@@ -49,7 +49,7 @@ let persistedSidebar = clone(sidebarState);
 
 try {
   ({ Sidebar } = await vite.ssrLoadModule(resolve(ROOT, "src/components/Sidebar.tsx")));
-  ({ store } = await vite.ssrLoadModule(resolve(ROOT, "src/lib/api.ts")));
+  ({ store } = await vite.ssrLoadModule(resolve(ROOT, "src/lib/store.ts")));
 
   // 只替换持久化边界；Sidebar 仍然走真实的队列、搜索和 React 事件。
   store.readSidebarSnapshot = async () => ({ value: clone(persistedSidebar), fingerprint: "test" });
