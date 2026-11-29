@@ -36,3 +36,12 @@ export function useReaderCommand(enabled: boolean, onCommand: (command: ReaderCo
     return () => window.removeEventListener(READER_COMMAND_EVENT, handle);
   }, [enabled]);
 }
+
+/** 分页阅读器的查找控件常驻工具栏。 */
+export function useReaderSearchField(enabled: boolean) {
+  const field = useRef<HTMLInputElement>(null);
+  useReaderCommand(enabled, command => {
+    if (command === "search") field.current?.focus();
+  });
+  return field;
+}

@@ -1,3 +1,5 @@
+import { useReaderSearchField } from "../lib/readerCommands";
+import { useSecondaryViewer } from "../lib/viewerRole";
 import { api } from "../lib/api";
 import { PagedCache, pageKey } from "../lib/pagedCache";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -86,6 +88,7 @@ function searchSegments(text: string, positions: number[], length: number, curre
 
 /** 大文本只把当前字节页放进 DOM；搜索范围也明确限制在当前页。 */
 export function LargeTextViewer({ path }: LargeTextViewerProps) {
+  const searchField = useReaderSearchField(!useSecondaryViewer());
   const [offset, setOffset] = useState(0);
   const [offsetInput, setOffsetInput] = useState("0");
   const [query, setQuery] = useState("");
@@ -228,7 +231,7 @@ export function LargeTextViewer({ path }: LargeTextViewerProps) {
         <span>·</span>
         <label style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
           当前页搜索
-          <input aria-label="当前页搜索" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="只搜索当前页" style={{ width: 150 }} />
+          <input ref={searchField} aria-label="当前页搜索" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="只搜索当前页" style={{ width: 150 }} />
         </label>
         <button type="button" className="tool-btn" disabled={matches.length === 0} onClick={() => stepSearch(-1)}>上一个</button>
         <button type="button" className="tool-btn" disabled={matches.length === 0} onClick={() => stepSearch(1)}>下一个</button>

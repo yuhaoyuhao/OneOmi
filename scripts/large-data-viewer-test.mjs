@@ -38,6 +38,7 @@ function compile(relativePath) {
   return loadTs(relativePath, {
     "@tauri-apps/api/core": coreStub,
     "../lib/pagedCache": pagedCache,
+    "../lib/viewerRole": loadTs("src/lib/viewerRole.ts"),
   });
 }
 
@@ -143,6 +144,8 @@ ok("fingerprint 变化后旧页缓存已清空", state.calls.at(-1)?.command ===
   JSON.stringify(state.calls.at(-1)));
 
 const tableSearchInput = host.querySelector('input[aria-label="搜索当前工作表"]');
+window.dispatchEvent(new window.CustomEvent("oneomi:reader-command", { detail: "search" }));
+ok("分页视图响应查找命令并聚焦已有输入框", document.activeElement === tableSearchInput);
 if (tableSearchInput) {
   await act(async () => { setInput(tableSearchInput, "中文目标"); });
   await act(async () => { formButton("搜索")?.click(); });
@@ -238,6 +241,8 @@ await settle();
 ok("文本页请求 256 KiB 上限", state.calls[0]?.command === "text_page" && state.calls[0].args.maxBytes === 256 * 1024);
 ok("显示编码与文件大小提示", host.textContent?.includes("UTF-8") === true && host.textContent?.includes("文件大小") === true);
 const searchInput = host.querySelector('input[aria-label="当前页搜索"]');
+window.dispatchEvent(new window.CustomEvent("oneomi:reader-command", { detail: "search" }));
+ok("分页视图响应查找命令并聚焦已有输入框", document.activeElement === searchInput);
 if (searchInput) {
   await act(async () => { setInput(searchInput, "😀"); });
 }

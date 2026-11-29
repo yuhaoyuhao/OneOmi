@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ComponentProps } from "react";
+import { useReaderCommand } from "../lib/readerCommands";
+import { useSecondaryViewer } from "../lib/viewerRole";
 import { api } from "../lib/api";
 import { basename } from "../lib/paths";
 import type { OfficePreview } from "../lib/officeTypes";
@@ -20,6 +22,11 @@ export function OfficeViewer(props: PdfProps) {
   const [startedAt, setStartedAt] = useState(Date.now());
   const [elapsed, setElapsed] = useState(0);
   const requestIdRef = useRef<string>(crypto.randomUUID());
+  const activeSheetTab = useRef<HTMLButtonElement>(null);
+  const secondary = useSecondaryViewer();
+  useReaderCommand(!secondary && mode === "data", command => {
+    if (command === "outline") activeSheetTab.current?.focus();
+  });
   const fileName = basename(path) || path;
 
   useEffect(() => {
@@ -99,7 +106,7 @@ export function OfficeViewer(props: PdfProps) {
       )}
       {mode === "data" && current ? <>
         <div className="sheet-tabs" role="tablist" aria-label="工作表">
-          {preview.worksheets.map((item, index) => <button key={index} className="sheet-tab" role="tab" aria-selected={index === sheet} onClick={() => setSheet(index)}>{item.name}</button>)}
+          {preview.worksheets.map((item, index) => <button key={index} ref={index === sheet ? activeSheetTab : undefined} className="sheet-tab" role="tab" aria-selected={index === sheet} onClick={() => setSheet(index)}>{item.name}</button>)}
         </div>
         <PagedTableViewer key={current.valuesPath} path={current.valuesPath} formulaPath={current.formulasPath ?? undefined} />
       </> : <PdfViewer {...props} sourcePath={preview.pdfPath} />}

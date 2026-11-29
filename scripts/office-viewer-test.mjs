@@ -12,6 +12,7 @@ const api = {
 };
 const { OfficeViewer } = loadTs("src/viewers/OfficeViewer.tsx", {
   "../lib/api": { api },
+  "../lib/viewerRole": loadTs("src/lib/viewerRole.ts"),
   "../lib/paths": loadTs("src/lib/paths.ts"),
   "./PdfViewer": { PdfViewer: ({ path, sourcePath }) => React.createElement("div", { "data-original": path, "data-pdf": sourcePath }) },
   "./PagedTableViewer": { PagedTableViewer: ({ path, formulaPath }) => React.createElement("div", { "data-table": path, "data-formulas": formulaPath }) },
@@ -38,6 +39,8 @@ assert.equal(host.querySelector("[data-pdf]").dataset.pdf, "/private/cache/previ
 await click("全部数据与公式");
 assert.equal(host.querySelector("[data-table]").dataset.table, "/cache/a.csv");
 await click("汇总");
+window.dispatchEvent(new window.CustomEvent("oneomi:reader-command", { detail: "outline" }));
+assert.equal(document.activeElement?.textContent, "汇总", "数据模式的目录命令应定位到当前工作表");
 assert.equal(host.querySelector("[data-table]").dataset.formulas, "/cache/b-formulas.csv");
 await click("排版与图表");
 assert(host.querySelector("[data-pdf]"));

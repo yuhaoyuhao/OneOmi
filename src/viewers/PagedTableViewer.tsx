@@ -1,3 +1,5 @@
+import { useReaderSearchField } from "../lib/readerCommands";
+import { useSecondaryViewer } from "../lib/viewerRole";
 import { api } from "../lib/api";
 import { PagedCache, pageKey } from "../lib/pagedCache";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -118,6 +120,7 @@ function parseTableSearch(value: unknown): TableSearchResult {
  * 只有当前页进入 React 树，行列跳转不会创建整张表的 DOM。
  */
 export function PagedTableViewer({ path, formulaPath }: PagedTableViewerProps) {
+  const searchField = useReaderSearchField(!useSecondaryViewer());
   const hasFormulas = typeof formulaPath === "string" && formulaPath.length > 0;
   const [mode, setMode] = useState<TableMode>("values");
   const activePath = mode === "formulas" && formulaPath ? formulaPath : path;
@@ -358,7 +361,7 @@ export function PagedTableViewer({ path, formulaPath }: PagedTableViewerProps) {
         <label style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
           搜索当前工作表
           <input
-            aria-label="搜索当前工作表"
+            ref={searchField} aria-label="搜索当前工作表"
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
             placeholder={`搜索全部数据（${activeLabel}）`}
