@@ -21,6 +21,11 @@ export const RIGHT_PANE_TABS: { id: RightPaneTab; label: string }[] = [
 export const LEFT_WIDTH = { min: 180, max: 380, fallback: 230 } as const;
 export const RIGHT_WIDTH = { min: 320, max: 760, fallback: 440 } as const;
 
+/** 左栏拖动可以产生亚像素宽度；写入工作现场时才取整。 */
+export function limitLeftWidth(width: number): number {
+  return Math.max(LEFT_WIDTH.min, Math.min(LEFT_WIDTH.max, width));
+}
+
 export function clampWidth(value: unknown, range: { min: number; max: number; fallback: number }): number {
   const number = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(number)) return range.fallback;

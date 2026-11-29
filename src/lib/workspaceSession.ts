@@ -1,6 +1,6 @@
 import { api } from "./api";
 import type { ReadingKind, ReadingRecord } from "./readingProgress";
-import { isLeftPaneTab, isRightPaneTab, type LeftPaneTab, type RightPaneTab } from "./workspaceLayout";
+import { LEFT_WIDTH, RIGHT_WIDTH, clampWidth, isLeftPaneTab, isRightPaneTab, type LeftPaneTab, type RightPaneTab } from "./workspaceLayout";
 
 /** The durable state used to reopen the user's last reading workspace. */
 export const WORKSPACE_SESSION_FILE = "workspace-session.json";
@@ -83,11 +83,13 @@ export interface WorkspaceSessionStore {
   readonly writable: boolean;
 }
 
+const LEGACY_CHAT_WIDTH = { min: 280, max: 620, fallback: 360 };
+
 export const DEFAULT_WORKSPACE_LAYOUT: WorkspaceLayout = {
   sidebarVisible: true,
-  sidebarWidth: 230,
-  chatWidth: 360,
-  readingAiWidth: 440,
+  sidebarWidth: LEFT_WIDTH.fallback,
+  chatWidth: LEGACY_CHAT_WIDTH.fallback,
+  readingAiWidth: RIGHT_WIDTH.fallback,
   focusMode: false,
   showReaderNotes: false,
   readerPanelOpen: false,
@@ -115,10 +117,6 @@ function isObject(value: unknown): value is Record<string, unknown> {
 function finite(value: unknown, fallback: number): number {
   const number = Number(value);
   return Number.isFinite(number) ? number : fallback;
-}
-
-function clamp(value: unknown, min: number, max: number, fallback: number): number {
-  return Math.min(max, Math.max(min, Math.round(finite(value, fallback))));
 }
 
 function normalizeTab(value: unknown): WorkspaceTab | null {
@@ -182,9 +180,9 @@ export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayout {
     sidebarVisible: typeof source.sidebarVisible === "boolean"
       ? source.sidebarVisible
       : DEFAULT_WORKSPACE_LAYOUT.sidebarVisible,
-    sidebarWidth: clamp(source.sidebarWidth, 180, 380, DEFAULT_WORKSPACE_LAYOUT.sidebarWidth),
-    chatWidth: clamp(source.chatWidth, 280, 620, DEFAULT_WORKSPACE_LAYOUT.chatWidth),
-    readingAiWidth: clamp(source.readingAiWidth, 320, 760, DEFAULT_WORKSPACE_LAYOUT.readingAiWidth),
+    sidebarWidth: clampWidth(source.sidebarWidth, LEFT_WIDTH),
+    chatWidth: clampWidth(source.chatWidth, LEGACY_CHAT_WIDTH),
+    readingAiWidth: clampWidth(source.readingAiWidth, RIGHT_WIDTH),
     focusMode: source.focusMode === true,
     showReaderNotes: source.showReaderNotes === true,
     readerPanelOpen: source.readerPanelOpen === true,

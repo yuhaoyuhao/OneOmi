@@ -83,7 +83,7 @@ import { queueChatAttachment, type ChatAttachment } from "./lib/chatAttachments"
 import { DocumentOutline, PaneEmpty, RightPane } from "./components/WorkspacePanes";
 import { DocInfoPanel } from "./components/DocInfoPanel";
 import { useEmbeddedPdfMeta } from "./lib/pdfEmbeddedMeta";
-import { RIGHT_WIDTH, clampWidth, isLeftPaneTab, isRightPaneTab, rightPaneFromLayout, type LeftPaneTab, type RightPaneTab } from "./lib/workspaceLayout";
+import { LEFT_WIDTH, RIGHT_WIDTH, clampWidth, limitLeftWidth, isLeftPaneTab, isRightPaneTab, rightPaneFromLayout, type LeftPaneTab, type RightPaneTab } from "./lib/workspaceLayout";
 import {
   ArchiveViewer, XmindViewer, PsdViewer, BinaryViewer, UnsupportedByPath,
 } from "./viewers/MiscViewers";
@@ -144,13 +144,13 @@ export default function App() {
 
   const [dir, setDir] = useState<{ path: string; entries: DirEntry[]; folderId?: string } | null>(null);
   const [showSidebar, setShowSidebar] = useState(true);
-  const [sidebarWidth, setSidebarWidth] = useState(() => Math.max(180, Math.min(380, Number(readPreference("sidebarWidth", "230")) || 230)));
+  const [sidebarWidth, setSidebarWidth] = useState(() => limitLeftWidth(Number(readPreference("sidebarWidth", "")) || LEFT_WIDTH.fallback));
   // 三栏布局（2.0 H5）：左栏在资料与目录之间切换，右栏在笔记、对话、工作室之间切换。
   const [leftTab, setLeftTab] = useState<LeftPaneTab>(() => { const value = readPreference("leftPaneTab", "files"); return isLeftPaneTab(value) ? value : "files"; });
   const [rightOpen, setRightOpen] = useState(false);
   const [rightTab, setRightTab] = useState<RightPaneTab>(() => { const value = readPreference("rightPaneTab", "notes"); return isRightPaneTab(value) ? value : "notes"; });
   // 右栏宽度沿用原阅读 AI 面板的偏好键，升级后宽度不变。
-  const [rightWidth, setRightWidth] = useState(() => clampWidth(Number(readPreference("readingAiWidth", "440")) || RIGHT_WIDTH.fallback, RIGHT_WIDTH));
+  const [rightWidth, setRightWidth] = useState(() => clampWidth(Number(readPreference("readingAiWidth", "")) || RIGHT_WIDTH.fallback, RIGHT_WIDTH));
   /** 「对话」标签里有文档对话时，在它与 Agent 对话之间切换。 */
   const [chatTarget, setChatTarget] = useState<"agent" | "doc">("agent");
   const showChat = rightOpen && rightTab === "chat";

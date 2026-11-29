@@ -21,6 +21,7 @@ console.log("\n三栏布局\n");
 
 // ── 规则 ──
 ok("右栏三个标签：笔记、对话、工作室", JSON.stringify(layout.RIGHT_PANE_TABS.map((tab) => tab.label)) === JSON.stringify(["笔记", "对话", "工作室"]));
+ok("左栏拖动保留小数，工作现场恢复时取整", layout.limitLeftWidth(230.5) === 230.5 && layout.clampWidth(230.5, layout.LEFT_WIDTH) === 231);
 ok("栏宽限制在范围内，非数字用默认值",
   layout.clampWidth(100, layout.RIGHT_WIDTH) === 320 && layout.clampWidth(9999, layout.RIGHT_WIDTH) === 760
   && layout.clampWidth("abc", layout.RIGHT_WIDTH) === 440 && layout.clampWidth(500.4, layout.RIGHT_WIDTH) === 500);

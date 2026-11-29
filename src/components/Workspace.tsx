@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
+import { LEFT_WIDTH, limitLeftWidth } from "../lib/workspaceLayout";
 import { extIcon } from "../lib/display";
 import { basename, dirname, separatorOf, stripVerbatimPrefix } from "../lib/paths";
 import { shortcutLabel } from "../lib/platform";
@@ -143,10 +144,10 @@ export function Settings({ theme, onTheme, onClose, onVersions, onDataBackup, on
 export function ResizeHandle({ width, onChange }: { width: number; onChange: (width: number) => void }) {
   const [dragging, setDragging] = useState(false);
   const startRef = useRef({ x: 0, width });
-  return <div className={`sidebar-resizer${dragging ? " dragging" : ""}`} role="separator" aria-label="调整侧栏宽度" aria-orientation="vertical" aria-valuenow={width} aria-valuemin={180} aria-valuemax={380} tabIndex={0}
-    onKeyDown={e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); onChange(Math.max(180, Math.min(380, width + (e.key === "ArrowLeft" ? -10 : 10)))); } }}
+  return <div className={`sidebar-resizer${dragging ? " dragging" : ""}`} role="separator" aria-label="调整侧栏宽度" aria-orientation="vertical" aria-valuenow={width} aria-valuemin={LEFT_WIDTH.min} aria-valuemax={LEFT_WIDTH.max} tabIndex={0}
+    onKeyDown={e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); onChange(limitLeftWidth(width + (e.key === "ArrowLeft" ? -10 : 10))); } }}
     onPointerDown={e => { startRef.current = { x: e.clientX, width }; e.currentTarget.setPointerCapture(e.pointerId); setDragging(true); }}
-    onPointerMove={e => { if (dragging) onChange(Math.max(180, Math.min(380, startRef.current.width + e.clientX - startRef.current.x))); }}
+    onPointerMove={e => { if (dragging) onChange(limitLeftWidth(startRef.current.width + e.clientX - startRef.current.x)); }}
     onPointerUp={() => setDragging(false)} onLostPointerCapture={() => setDragging(false)} />;
 }
 
