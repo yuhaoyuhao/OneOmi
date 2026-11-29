@@ -20,6 +20,11 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+/// 可接入的 agent 名单。来源是 agent-contract.json，供接入向导和宿主共用。
+pub(crate) const AGENT_NAMES: [&str; 4] = ["claude", "codex", "minimax", "hermes"];
+/// 只受提示词约束的 agent，接入前必须经过用户确认。
+pub(crate) const PROMPT_ONLY_AGENTS: [&str; 2] = ["minimax", "hermes"];
+
 pub const USER_PREFIX: &str = "chat-user-";
 pub const AGENT_PREFIX: &str = "chat-agent-";
 pub const ONLINE_FILE: &str = "agent-online.json";

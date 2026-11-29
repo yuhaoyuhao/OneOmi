@@ -22,8 +22,6 @@ use std::thread;
 #[cfg(unix)]
 use std::time::{Duration, Instant};
 
-/// 可接入的 agent。名单的唯一出处是 `resources/agent-contract.json`，测试核对。
-pub(crate) const AGENT_NAMES: [&str; 4] = ["claude", "codex", "minimax", "hermes"];
 const MAX_LOG_LINES: usize = 400;
 const RETURNED_LOG_LINES: usize = 200;
 const MAX_LINE_CHARS: usize = 1_000;
@@ -248,16 +246,13 @@ fn launch(mut command: Command, agent_name: &str) -> Result<Value, String> {
     Ok(status())
 }
 
-/// 进程层面拦不住、两条红线只写在提示词里的 agent。出处同 `AGENT_NAMES`。
-pub(crate) const PROMPT_ONLY_AGENTS: [&str; 2] = ["minimax", "hermes"];
-
 /// 启动前的检查。只受提示词约束的 agent 必须带上用户的确认，
 /// 这条规则在后端执行：前端任何入口（向导、自动连接）漏了确认都启动不了。
 fn check_start(agent_name: &str, acknowledged_prompt_only: bool) -> Result<(), String> {
-    if !AGENT_NAMES.contains(&agent_name) {
+    if !agent::AGENT_NAMES.contains(&agent_name) {
         return Err("agentName 只支持 claude / codex / minimax / hermes".into());
     }
-    if PROMPT_ONLY_AGENTS.contains(&agent_name) && !acknowledged_prompt_only {
+    if agent::PROMPT_ONLY_AGENTS.contains(&agent_name) && !acknowledged_prompt_only {
         return Err(format!("{agent_name} 只受提示词约束，连接前必须在接入向导里确认"));
     }
     Ok(())
@@ -399,9 +394,9 @@ mod tests {
     fn agent_names_match_the_shared_contract() {
         let contract: Value = serde_json::from_str(include_str!("../resources/agent-contract.json")).unwrap();
         let names: Vec<&str> = contract["agents"]["all"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
-        assert_eq!(names, AGENT_NAMES);
+        assert_eq!(names, agent::AGENT_NAMES);
         let prompt_only: Vec<&str> = contract["agents"]["promptOnly"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
-        assert_eq!(prompt_only, PROMPT_ONLY_AGENTS);
+        assert_eq!(prompt_only, agent::PROMPT_ONLY_AGENTS);
     }
 
     #[test]
