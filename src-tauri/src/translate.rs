@@ -7,9 +7,10 @@
 //! - 划词查询（D4）：选区与一小段上下文交给同一个模型，返回释义与译文。
 //! - prompt 只带要翻译的文字，不带文件名、路径或前端的段落 id。
 
-use crate::codex_runner::{release_request, reserve_request, validate_request_id, RequestState};
+use crate::codex_runner::{release_request, reserve_request, RequestState};
 use crate::knowledge_ai::{usage_to_public, Usage};
 use crate::model::{ModelSession, ModelStatus, ModelTask, ProviderInfo};
+use crate::proc;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -181,7 +182,7 @@ pub async fn translation_cached(target: TargetLanguage, segments: Vec<Segment>) 
 /// 翻译一批段落。取消使用通用的 `cancel_reading_ai(requestId)`。
 #[tauri::command]
 pub async fn translate_segments(task: TranslateTask) -> Result<TranslateResponse, String> {
-    validate_request_id(&task.request_id)?;
+    proc::validate_request_id(&task.request_id)?;
     validate_segments(&task.segments, MAX_BATCH_CHARS)?;
     let request_id = task.request_id.clone();
     let state = reserve_request(&request_id)?;
@@ -205,7 +206,7 @@ pub async fn translate_segments(task: TranslateTask) -> Result<TranslateResponse
 /// 划词翻译与查词。结果不缓存：同一个词在不同上下文里意思不同。
 #[tauri::command]
 pub async fn lookup_text(task: LookupTask) -> Result<LookupResponse, String> {
-    validate_request_id(&task.request_id)?;
+    proc::validate_request_id(&task.request_id)?;
     validate_lookup(&task)?;
     let request_id = task.request_id.clone();
     let state = reserve_request(&request_id)?;

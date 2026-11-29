@@ -7,6 +7,7 @@
 use crate::codex_runner;
 use crate::model::{ModelSession, ModelTask};
 use crate::{knowledge, reading_ai};
+use crate::proc;
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 use serde_json::json;
@@ -831,7 +832,7 @@ fn validate_task(task: &CheckTask) -> Result<(), String> {
     if task.contract_version != 2 {
         return Err("不支持的理解检查 contractVersion".into());
     }
-    codex_runner::validate_request_id(&task.request_id)?;
+    proc::validate_request_id(&task.request_id)?;
     validate_source(&task.source, &task.mode)?;
     if let Some(focus_section_id) = &task.focus_section_id {
         knowledge::validate_text_allow_empty(focus_section_id, "focusSectionId", 256)?;

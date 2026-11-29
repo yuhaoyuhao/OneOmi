@@ -16,6 +16,7 @@ use crate::knowledge_ai::Usage;
 use crate::library_qa::{self, AnswerCitation, AnswerSentence, Material};
 use crate::model::{self, ModelSession, ModelTask, ProviderInfo};
 use parking_lot::Mutex;
+use crate::proc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -312,7 +313,7 @@ fn build_packet(request_id: String, output: StudioOutput, count: usize, source: 
 /// 第 1 步：只在本机准备材料。不调用任何模型。
 #[tauri::command]
 pub async fn studio_prepare(request_id: String, input: StudioPrepareRequest) -> Result<StudioPacket, String> {
-    codex_runner::validate_request_id(&request_id)?;
+    proc::validate_request_id(&request_id)?;
     let count = normalized_count(input.output, input.count)?;
     tauri::async_runtime::spawn_blocking(move || {
         let packet = build_packet(request_id, input.output, count, input.source)?;
@@ -327,7 +328,7 @@ pub async fn studio_prepare(request_id: String, input: StudioPrepareRequest) -> 
 /// 取消沿用 `cancel_reading_ai(requestId)`。
 #[tauri::command]
 pub async fn studio_generate(task: StudioGenerateTask) -> Result<StudioResult, String> {
-    codex_runner::validate_request_id(&task.request_id)?;
+    proc::validate_request_id(&task.request_id)?;
     let request_id = task.request_id.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let packet = cached_packet(&task.request_id)?;

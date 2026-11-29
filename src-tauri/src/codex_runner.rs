@@ -25,7 +25,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const CODEX_TIMEOUT: Duration = Duration::from_secs(240);
 const CODEX_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_ANSWER_BYTES: usize = 2 * 1024 * 1024;
-const MAX_REQUEST_ID_CHARS: usize = 128;
 const MAX_DRAIN_STDERR: usize = 256 * 1024;
 const MAX_JSONL_LINE_BYTES: usize = 256 * 1024;
 
@@ -175,19 +174,6 @@ fn sanitize_status_line(line: &str) -> String {
         .collect::<String>()
         .trim()
         .to_string()
-}
-
-pub(crate) fn validate_request_id(request_id: &str) -> Result<(), String> {
-    if request_id.is_empty() || request_id.chars().count() > MAX_REQUEST_ID_CHARS {
-        return Err("requestId 长度必须在 1..=128 个字符之间".into());
-    }
-    if !request_id
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
-    {
-        return Err("requestId 只能含字母、数字、点、下划线与连字符".into());
-    }
-    Ok(())
 }
 
 /// Conservative application-visible token estimate. ASCII runs approximate
@@ -882,14 +868,6 @@ printf '%s' '{"answer":"理解完成"}' > answer.json
         requests().forget_marker(id);
         assert!(reserve_request(id).is_ok());
         release_request(id);
-    }
-
-    #[test]
-    fn request_id_validation_rejects_empty_long_and_unsafe_ids() {
-        assert!(validate_request_id("ok-1.a_b").is_ok());
-        assert!(validate_request_id("").is_err());
-        assert!(validate_request_id(&"x".repeat(129)).is_err());
-        assert!(validate_request_id("a/b").is_err());
     }
 
     #[test]

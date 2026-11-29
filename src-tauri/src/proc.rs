@@ -16,6 +16,24 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const WAIT_POLL: Duration = Duration::from_millis(20);
+const MAX_REQUEST_ID_CHARS: usize = 128;
+
+/// 可取消后台请求共用的 requestId 校验。
+///
+/// requestId 是进程内登记表的键，也是异步命令之间的关联标识。把边界放在
+/// 进程基础设施里，避免每个 worker 各自复制一份长度和字符集规则。
+pub(crate) fn validate_request_id(request_id: &str) -> Result<(), String> {
+    if request_id.is_empty() || request_id.chars().count() > MAX_REQUEST_ID_CHARS {
+        return Err("requestId 长度必须在 1..=128 个字符之间".into());
+    }
+    if !request_id
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    {
+        return Err("requestId 只能含字母、数字、点、下划线与连字符".into());
+    }
+    Ok(())
+}
 
 /// 让子进程成为自己进程组的组长。
 ///
@@ -601,6 +619,24 @@ mod tests {
         registry.release("a");
         assert!(registry.active_states().is_empty());
         assert_eq!(*registry.reserve("a", || 3, "仍在运行").unwrap(), 3);
+    }
+
+    #[test]
+    fn request_id_validation_has_one_shared_contract() {
+        assert!(validate_request_id("ok-1.a_b").is_ok());
+        assert!(validate_request_id(&"x".repeat(128)).is_ok());
+        assert_eq!(
+            validate_request_id("").unwrap_err(),
+            "requestId 长度必须在 1..=128 个字符之间"
+        );
+        assert_eq!(
+            validate_request_id(&"x".repeat(129)).unwrap_err(),
+            "requestId 长度必须在 1..=128 个字符之间"
+        );
+        assert_eq!(
+            validate_request_id("a/b").unwrap_err(),
+            "requestId 只能含字母、数字、点、下划线与连字符"
+        );
     }
 
     #[test]

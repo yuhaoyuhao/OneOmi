@@ -22,6 +22,7 @@ use crate::knowledge::DocumentQuestionRequest;
 use crate::model::{self, ModelSession, ModelStatus, ModelTask, ProviderInfo};
 use crate::reading_ai::{self, ReadingSource};
 use parking_lot::Mutex;
+use crate::proc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
@@ -187,7 +188,7 @@ pub fn library_qa_status() -> ModelStatus {
 /// 第 1 步：只在本机检索证据。不调用任何模型。
 #[tauri::command]
 pub async fn library_qa_retrieve(request_id: String, input: QuestionRetrievalRequest) -> Result<LibraryQaPacket, String> {
-    codex_runner::validate_request_id(&request_id)?;
+    proc::validate_request_id(&request_id)?;
     knowledge::validate_question_request(&input)?;
     tauri::async_runtime::spawn_blocking(move || {
         let packet = knowledge::retrieve_for_question(input)?;
@@ -202,7 +203,7 @@ pub async fn library_qa_retrieve(request_id: String, input: QuestionRetrievalReq
 /// 取消沿用 `cancel_reading_ai(requestId)`。
 #[tauri::command]
 pub async fn library_qa_ask(task: LibraryAskTask) -> Result<LibraryAnswer, String> {
-    codex_runner::validate_request_id(&task.request_id)?;
+    proc::validate_request_id(&task.request_id)?;
     let request_id = task.request_id.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let packet = cached_packet(&task.request_id, PacketScope::Library)?;
@@ -244,7 +245,7 @@ fn select_evidence(packet: &QuestionRetrievalPacket, ids: &[String]) -> Result<V
 /// 前端必须先等这篇文档提取完成（`knowledge_ensure_document`）。
 #[tauri::command]
 pub async fn doc_chat_retrieve(request_id: String, input: DocumentQuestionRequest) -> Result<LibraryQaPacket, String> {
-    codex_runner::validate_request_id(&request_id)?;
+    proc::validate_request_id(&request_id)?;
     knowledge::validate_document_question_request(&input)?;
     tauri::async_runtime::spawn_blocking(move || {
         let packet = knowledge::retrieve_for_document_question(input)?;
@@ -259,7 +260,7 @@ pub async fn doc_chat_retrieve(request_id: String, input: DocumentQuestionReques
 /// 材料是确认过的检索片段，或用户选中的原文。取消沿用 `cancel_reading_ai(requestId)`。
 #[tauri::command]
 pub async fn doc_chat_ask(task: DocChatTask) -> Result<LibraryAnswer, String> {
-    codex_runner::validate_request_id(&task.request_id)?;
+    proc::validate_request_id(&task.request_id)?;
     validate_chat_task(&task)?;
     let request_id = task.request_id.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {

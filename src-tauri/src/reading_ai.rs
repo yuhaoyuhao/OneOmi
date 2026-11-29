@@ -11,9 +11,10 @@
 //! 的请求，前端通过 Tauri command 直接调用，结果不会写入用户文件。
 
 use crate::codex_runner::{
-    self, release_request, reserve_request, validate_request_id, RequestState,
+    self, release_request, reserve_request, RequestState,
 };
 use crate::model::{ModelSession, ModelStatus, ModelTask, ProviderInfo};
+use crate::proc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
@@ -206,7 +207,7 @@ pub async fn run_reading_ai(task: ReadingAiTask) -> Result<ReadingAiResponse, St
 /// 真实取消：设置取消标记，kill 子进程并 wait，随后让 worker 回收 drain 线程。
 #[tauri::command]
 pub async fn cancel_reading_ai(request_id: String) -> Result<ReadingAiCancellation, String> {
-    validate_request_id(&request_id)?;
+    proc::validate_request_id(&request_id)?;
     tauri::async_runtime::spawn_blocking(move || ReadingAiCancellation {
         cancelled: codex_runner::cancel_request(&request_id),
     })
@@ -215,7 +216,7 @@ pub async fn cancel_reading_ai(request_id: String) -> Result<ReadingAiCancellati
 }
 
 fn validate_task(task: &ReadingAiTask) -> Result<(), String> {
-    validate_request_id(task.request_id())?;
+    proc::validate_request_id(task.request_id())?;
     validate_source(task.source())?;
     let (_, instruction) = task.instruction();
     if instruction.trim().is_empty() {

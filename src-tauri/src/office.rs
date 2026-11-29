@@ -26,7 +26,6 @@ const OFFICE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const ENGINE_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_STDOUT_BYTES: usize = 1024 * 1024;
 const MAX_STDERR_BYTES: usize = 256 * 1024;
-const MAX_REQUEST_ID_CHARS: usize = 128;
 const MAX_WORKBOOK_XML_BYTES: usize = 16 * 1024 * 1024;
 const MAX_OFFICE_CACHE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_OFFICE_CACHE_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -131,19 +130,6 @@ fn cache_lock(key: &str) -> Arc<Mutex<()>> {
     lock
 }
 
-fn validate_request_id(request_id: &str) -> Result<(), String> {
-    if request_id.is_empty() || request_id.chars().count() > MAX_REQUEST_ID_CHARS {
-        return Err("requestId 长度必须在 1..=128 个字符之间".into());
-    }
-    if !request_id
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
-    {
-        return Err("requestId 只能含字母、数字、点、下划线与连字符".into());
-    }
-    Ok(())
-}
-
 /// Prepare the complete preview without blocking Tauri's command executor.
 #[tauri::command]
 pub async fn office_prepare(
@@ -151,7 +137,7 @@ pub async fn office_prepare(
     path: String,
     request_id: String,
 ) -> Result<OfficePreview, String> {
-    validate_request_id(&request_id)?;
+    proc::validate_request_id(&request_id)?;
     let state = reserve_request(&request_id)?;
     let worker_request_id = request_id.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
@@ -176,7 +162,7 @@ pub async fn office_prepare(
 /// Cancel a conversion, kill its process group, and wait for the child.
 #[tauri::command(async)]
 pub fn office_cancel(request_id: String) -> Result<(), String> {
-    validate_request_id(&request_id)?;
+    proc::validate_request_id(&request_id)?;
     cancel_request(&request_id);
     Ok(())
 }
