@@ -180,7 +180,7 @@ const componentModule = loadTs("src/components/ThoughtCards.tsx", {
   },
   "../lib/checkExport": checkExportModule,
   "../lib/api": { api },
-  "../lib/chatAttachments": loadTs("src/lib/chatAttachments.ts", {}, { resolve: () => ({}) }),
+  "../lib/chatAttachments": loadTs("src/lib/chatAttachments.ts"),
   "@tauri-apps/plugin-dialog": dialog,
   "../lib/noteFilters": loadTs("src/lib/noteFilters.ts"),
   "../lib/annotationExport": loadTs("src/lib/annotationExport.ts", { "./reviewSchedule": loadTs("src/lib/reviewSchedule.ts") }),

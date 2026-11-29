@@ -4,7 +4,7 @@
 
 import { createChecks, loadTs } from "./lib/harness.mjs";
 
-const lib = loadTs("src/lib/chatAttachments.ts", {}, { resolve: () => ({}) });
+const lib = loadTs("src/lib/chatAttachments.ts");
 const { ok, finish } = createChecks();
 
 console.log("\n对话附件规则\n");

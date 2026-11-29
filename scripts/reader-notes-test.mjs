@@ -30,7 +30,7 @@ const annotations = {
     Object.assign(item, patch); changed(); return clone(item);
   },
 };
-const chatAttachments = loadTs("src/lib/chatAttachments.ts", {}, { resolve: () => ({}) });
+const chatAttachments = loadTs("src/lib/chatAttachments.ts");
 const source = readSource("src/components/ReaderNotes.tsx").replace(/^import "\.\/reader-notes.css";$/m, "");
 const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
 const module = { exports: {} };
