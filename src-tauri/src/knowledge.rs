@@ -1426,7 +1426,10 @@ fn fingerprint_is_settled(fingerprint: &ScopeFileFingerprint) -> bool {
         now_secs - fingerprint.ctime >= HASH_CACHE_SETTLE.as_secs() as i64
     };
     #[cfg(not(unix))]
-    let changed_settled = true;
+    // Windows has no portable ctime equivalent. A file can be rewritten with
+    // its size and mtime restored, so caching a settled fingerprint there can
+    // return stale content. Correctness wins over this optional optimization.
+    let changed_settled = false;
     modified_settled && changed_settled
 }
 

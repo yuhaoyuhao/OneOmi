@@ -135,7 +135,11 @@ export function scanTree(root) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
-      else if (entry.name.endsWith(".tsx")) issues.push(...scanSource(path.relative(process.cwd(), full), fs.readFileSync(full, "utf8")));
+      else if (entry.name.endsWith(".tsx")) {
+        // Keep exception paths stable across POSIX and Windows runners.
+        const relative = path.relative(process.cwd(), full).replaceAll("\\\\", "/");
+        issues.push(...scanSource(relative, fs.readFileSync(full, "utf8")));
+      }
     }
   };
   walk(root);

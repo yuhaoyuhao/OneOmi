@@ -365,7 +365,8 @@ mod tests {
     fn studio_scope_validation() {
         assert!(validate_studio_paths(&[]).is_err());
         assert!(validate_studio_paths(&vec!["/tmp/a.md".to_owned(); STUDIO_MAX_DOCUMENTS + 1]).is_err());
-        assert!(validate_studio_paths(&["/tmp/a.md".to_owned()]).is_ok());
+        let valid_path = std::env::temp_dir().join("a.md").to_string_lossy().into_owned();
+        assert!(validate_studio_paths(&[valid_path]).is_ok());
         assert!(validate_studio_libraries(&[]).is_err());
         assert!(validate_studio_libraries(&vec!["lib".to_owned(); STUDIO_MAX_LIBRARIES + 1]).is_err());
         assert!(validate_studio_libraries(&["lib".to_owned()]).is_ok());

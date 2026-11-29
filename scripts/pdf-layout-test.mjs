@@ -53,7 +53,7 @@ ok("左右列由 JS 标注 data-col 决定",
 
 // 连续布局的分支必须走同一个判断函数：漏一处就会让新布局退回单页行为。
 // 允许按钮高亮里出现字面量（那是 UI 状态），但逻辑分支不许再各写各的。
-const withoutHelper = viewer.replace(/const isContinuousLayout[\s\S]*?;\n/, "");
+const withoutHelper = viewer.replace(/const isContinuousLayout[\s\S]*?;\r?\n/, "");
 const literalScrollLines = withoutHelper.split("\n").filter((line) => line.includes('layout === "scroll"'));
 ok("连续布局判断只有一处（没有残留的 layout === \"scroll\" 逻辑分支）",
   literalScrollLines.every((line) => line.includes("className")),

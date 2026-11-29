@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// 可接入的 agent 名单。来源是 agent-contract.json，供接入向导和宿主共用。
 pub(crate) const AGENT_NAMES: [&str; 4] = ["claude", "codex", "minimax", "hermes"];
@@ -45,6 +46,7 @@ pub const APP_RESULT: &str = "app-result.json";
 pub const APP_REQUEST_PREFIX: &str = "app-request-";
 pub const APP_RESULT_PREFIX: &str = "app-result-";
 const REQUEST_MAX_AGE_MS: u64 = 5 * 60 * 1000;
+static CLAIM_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 pub const SIDEBAR_FILE: &str = "sidebar.json";
 pub const TAGS_FILE: &str = "tags.json";
 
@@ -207,7 +209,8 @@ fn claim_json_request(path: &Path, recreate_empty: bool) -> Result<Option<Value>
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
-    let claim = parent.join(format!(".claim-{}-{stamp}.json", std::process::id()));
+    let sequence = CLAIM_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let claim = parent.join(format!(".claim-{}-{stamp}-{sequence}.json", std::process::id()));
     match fs::rename(path, &claim) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),

@@ -373,8 +373,8 @@ const emitMenu = async (action) => {
 };
 
 try {
-  ({ default: App } = await vite.ssrLoadModule(resolve(ROOT, "src/App.tsx")));
-  ({ api } = await vite.ssrLoadModule(resolve(ROOT, "src/lib/api.ts")));
+  ({ default: App } = await vite.ssrLoadModule("/src/App.tsx"));
+  ({ api } = await vite.ssrLoadModule("/src/lib/api.ts"));
   installApiStubs();
 
   // 1. openDialog 的多选结果按顺序打开，两个文件都会进入 recent 和 tabs。
@@ -400,12 +400,12 @@ try {
     await settle();
     assert.equal(host.querySelector(".app-nav-item[aria-current='page']").textContent, label);
     const screen = host.querySelector(".app-page");
-    if (view === "files") assert.equal(screen, null);
+    if (view === "files") assert.ok(screen === null, "文件页没有整页遮罩");
     else {
       assert.equal(screen.dataset.view, view);
       assert.equal(screen.dataset.dir, direction);
     }
-    assert.equal(host.querySelector(".document-tabs"), tabStrip);
+    assert.ok(host.querySelector(".document-tabs") === tabStrip, "切换整页保留原标签栏");
     assert.equal(host.querySelector(".document-tab [aria-selected='true']").title, "/tmp/two.md");
   }
 
@@ -545,7 +545,7 @@ try {
   await settle(12);
   const readerEntry = host.querySelector("button[aria-label='外观']");
   assert.ok(readerEntry, "阅读设置入口在工具栏上");
-  assert.equal(buttonByText(".markdown-reader-toolbar button", "Aa 字体与字号"), undefined, "正文区不再重复放阅读设置入口");
+  assert.ok(!buttonByText(".markdown-reader-toolbar button", "Aa 字体与字号"), "正文区不再重复放阅读设置入口");
   await act(async () => readerEntry.click());
   await settle();
   const settingsPopover = host.querySelector(".reader-settings-popover");
@@ -578,7 +578,7 @@ try {
     dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   });
   await settle();
-  assert.equal(host.querySelector(".app.is-fullscreen"), null, "Esc 退出全屏");
+  assert.ok(!host.querySelector(".app.is-fullscreen"), "Esc 退出全屏");
 
   // 11. 全屏时再进设置→版本历史，弹窗正常渲染，页面不空。
   await act(async () => host.querySelector("button[aria-label='设置']").click());
@@ -617,7 +617,7 @@ try {
   assert.equal(host.querySelector(".document-tab [aria-selected='true']").title, "/tmp/second.md");
   assert.ok(host.querySelector(".right-pane:not([hidden]) .reader-notes"), "旧工作现场的笔记侧栏恢复为右栏「笔记」");
   assert.equal(host.querySelector(".right-pane [role='tab'][aria-selected='true']").textContent, "笔记");
-  assert.equal(host.querySelector(".body > .sidebar"), null, "恢复左栏隐藏状态");
+  assert.ok(!host.querySelector(".body > .sidebar"), "恢复左栏隐藏状态");
   assert.match(host.querySelector(".app-notice").textContent, /1 个文件无法访问/);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 550)); });
   assert.equal(workspaceWrites.at(-1).activePath, "/tmp/second.md");
@@ -630,16 +630,16 @@ try {
   await act(async () => buttonByText(".right-pane [role='tab']", "对话").click());
   assert.ok(host.querySelector("#right-pane-panel-notes").hidden, "切到对话后笔记隐藏");
   assert.equal(host.querySelector(".right-pane [data-test-chat]").hidden, false, "Agent 对话显示在右栏里");
-  assert.equal(host.querySelector(".agent-fab"), null, "右栏展开时没有窄边和 AI 按钮");
+  assert.ok(!host.querySelector(".agent-fab"), "右栏展开时没有窄边和 AI 按钮");
   await act(async () => buttonByText(".right-pane [role='tab']", "笔记").click());
-  assert.equal(host.querySelector(".reader-notes"), notesNode, "切回笔记是同一个组件实例");
+  assert.ok(host.querySelector(".reader-notes") === notesNode, "切回笔记是同一个组件实例");
   await act(async () => buttonByText(".right-pane [role='tab']", "工作室").click());
   assert.match(host.querySelector("#right-pane-panel-studio").textContent, /全库问答/, "工作室空着时给出入口");
   await act(async () => host.querySelector(".titlebar button[aria-label='隐藏右栏']").click());
   assert.ok(host.querySelector(".right-pane").hidden, "用标题栏的开关收起右栏");
   assert.equal(host.querySelectorAll(".right-rail .right-rail-tab").length, 3, "收起后留三个图标入口");
   assert.ok(host.querySelector(".right-rail .agent-fab"), "AI 按钮在窄边里");
-  assert.equal(host.querySelector(".reader-notes"), notesNode, "收起右栏不卸载笔记");
+  assert.ok(host.querySelector(".reader-notes") === notesNode, "收起右栏不卸载笔记");
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 550)); });
   assert.equal(workspaceWrites.at(-1).layout.rightPaneOpen, false);
   assert.equal(workspaceWrites.at(-1).layout.rightPaneTab, "studio");
@@ -666,7 +666,7 @@ try {
   await act(async () => buttonByText(".titlebar button", "打开").click());
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
   assert.equal(host.querySelector(".document-tab [aria-selected='true']").title, "/tmp/user.md");
-  assert.equal(host.querySelector(".document-tab [title='/tmp/old.md']"), null);
+  assert.ok(!host.querySelector(".document-tab [title='/tmp/old.md']"), "恢复时不应打开旧标签");
 
   // 16. 右侧 PDF 的草稿可挡翻页，尝试打开失败的文件不会解除保护。
   resetData();
@@ -692,7 +692,7 @@ try {
   assert.equal(confirmCalls.length, 1, "失败的打开不要求先放弃草稿");
 
   await act(async () => window.__oneomiOpen("/tmp/split-left.md", window.__oneomiToken));
-  assert.equal(host.querySelector(".split-pane textarea"), splitDraft, "主视图换文档期间保留副视图实例");
+  assert.ok(host.querySelector(".split-pane textarea") === splitDraft, "主视图换文档期间保留副视图实例");
   assert.equal(splitDraft.value, "副视图草稿");
   await act(async () => nextPage.click());
   assert.equal(confirmCalls.length, 2, "导入失败和主视图切换后仍保护原草稿");

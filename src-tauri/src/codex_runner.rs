@@ -736,7 +736,7 @@ wait
             .parse::<libc::pid_t>()
             .unwrap();
         assert!(!process_alive(parent_pid));
-        assert!(!process_alive(child_pid));
+        wait_until_reaped(child_pid);
         let _ = fs::remove_file(executable);
     }
 
@@ -744,6 +744,16 @@ wait
     fn process_alive(pid: libc::pid_t) -> bool {
         // SAFETY: kill(pid, 0) only probes liveness and sends no signal.
         unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    #[cfg(unix)]
+    fn wait_until_reaped(pid: libc::pid_t) {
+        // The orphan's exit status is collected by the OS after the group is killed.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while process_alive(pid) {
+            assert!(Instant::now() < deadline, "孙进程 {pid} 没被回收");
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     // 假 CLI 是 /bin/sh 脚本。
@@ -840,11 +850,7 @@ printf '%s' '{"answer":"理解完成"}' > answer.json
             .unwrap();
         // 🔴 不只是「这一轮没被拖住」：CLI 正常退出后，孙进程必须被回收，
         //    否则它们会一直挂在进程表里并持有管道。
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while process_alive(grandchild) {
-            assert!(Instant::now() < deadline, "孙进程 {grandchild} 没被回收");
-            thread::sleep(Duration::from_millis(20));
-        }
+        wait_until_reaped(grandchild);
         let _ = fs::remove_file(executable);
     }
 

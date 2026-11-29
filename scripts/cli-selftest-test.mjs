@@ -596,7 +596,7 @@ console.log("\n通道协议自检\n");
   rmSync(join(HOME, 'agent-control-request.json'), { force: true });
   rmSync(CONTROL_LOCK, { recursive: true, force: true });
 
-  // e) 信号到来必须还锁 —— 靠 finally 是不够的（信号不走 finally）
+  // e) 终止真正持锁的子进程，检查信号清理或死 owner 回收。
   const holderSrc = `
     const ch = await import(${JSON.stringify(pathToFileURL(join(HERE, 'channel.mjs')).href)});
     await ch.acquireControlLock({ timeout: 2000 });
@@ -610,10 +610,18 @@ console.log("\n通道协议自检\n");
   const deadline = Date.now() + 5000;
   while (!held.includes('locked') && Date.now() < deadline) await sleep(20);
   ok('子进程确实拿到了锁', held.includes('locked') && existsSync(CONTROL_LOCK));
+  const closed = new Promise(resolve => holder.once('close', resolve));
   holder.kill('SIGTERM');
-  await new Promise((r) => holder.on('close', r));
-  await sleep(50);
-  ok('🔴 SIGTERM 后锁被还回去了', !existsSync(CONTROL_LOCK));
+  await closed;
+  if (process.platform === "win32") {
+    ok("Windows 强制终止后能辨认死 owner", isStaleLock());
+    await acquireControlLock({ timeout: 2000 });
+    const current = JSON.parse(readFileSync(join(CONTROL_LOCK, LOCK_OWNER), "utf8"));
+    ok("后续进程回收控制锁", current.pid === process.pid);
+    rmSync(CONTROL_LOCK, { recursive: true, force: true });
+  } else {
+    ok('🔴 SIGTERM 后锁被还回去了', !existsSync(CONTROL_LOCK));
+  }
 }
 
 // ── 18. 应用请求：超时作废 + 返回值而不是 exit ──

@@ -6,7 +6,7 @@
 import { execFile } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createChecks, ROOT } from "./lib/harness.mjs";
 
 const { ok, finish } = createChecks();
@@ -31,7 +31,10 @@ const timer = setInterval(() => {
   if (request?.id && !handled.has(request.id)) {
     handled.add(request.id);
     if (request.op === "open") {
-      const doc = DOCS[request.path.split("/").pop()];
+      // Windows control requests carry drive-letter paths with backslashes.
+      // `split("/")` works on POSIX but returns the whole path on Windows.
+      const doc = DOCS[basename(request.path)];
+      if (!doc) return;
       // PDF 打开后头两次快照还在加载，总页数要等加载完才有。
       Object.assign(app, { path: request.path, kind: doc.kind, page: doc.pageCount ? 1 : 0, pageCount: 0, loadingSnapshots: 2, pending: doc.pageCount });
     } else if (app.loadingSnapshots > 0) {

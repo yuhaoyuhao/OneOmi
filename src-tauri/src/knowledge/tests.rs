@@ -1316,20 +1316,22 @@ fn file_hash_cache_reuses_settled_files_and_never_serves_stale_content() {
         !FILE_HASH_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock().contains_key(&path),
         "刚修改的文件不得进入缓存"
     );
-
+    let old = SystemTime::now() - Duration::from_secs(3600);
     // 把 mtime 拨回一小时前模拟「静置」。ctime 是刚才 utimes 的时间，
     // 所以还要等它也越过静置窗口，缓存才生效。
-    let old = SystemTime::now() - Duration::from_secs(3600);
     File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
     std::thread::sleep(HASH_CACHE_SETTLE + Duration::from_millis(300));
     assert_eq!(sha256_file(&path).unwrap(), expected);
-    let hits_before = FILE_HASH_CACHE_HITS.load(Ordering::Relaxed);
-    assert_eq!(sha256_file(&path).unwrap(), expected);
-    assert_eq!(sha256_regular_file(&path).unwrap(), expected);
-    assert!(
-        FILE_HASH_CACHE_HITS.load(Ordering::Relaxed) >= hits_before + 2,
-        "静置文件的第二、三次哈希应命中缓存"
-    );
+    #[cfg(unix)]
+    {
+        let hits_before = FILE_HASH_CACHE_HITS.load(Ordering::Relaxed);
+        assert_eq!(sha256_file(&path).unwrap(), expected);
+        assert_eq!(sha256_regular_file(&path).unwrap(), expected);
+        assert!(
+            FILE_HASH_CACHE_HITS.load(Ordering::Relaxed) >= hits_before + 2,
+            "静置文件的第二、三次哈希应命中缓存"
+        );
+    }
 
     // 同字节数改写，再把 mtime 拨回与缓存时完全相同的值：ctime 仍然变了，必须重算。
     write_file(&path, "内容乙");

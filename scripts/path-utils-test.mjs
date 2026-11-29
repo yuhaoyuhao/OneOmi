@@ -4,7 +4,7 @@
 // 覆盖 Windows 盘符 / 扩展前缀 / UNC / 混用分隔符 / POSIX，
 // 并验证 Markdown 相对图片在 Windows 路径下拼出的绝对路径保持原分隔符。
 
-import { join as nodeJoin } from "node:path";
+import { join as nodeJoin } from "node:path/posix";
 import { createChecks, loadTs } from "./lib/harness.mjs";
 
 const { ok, finish } = createChecks();
