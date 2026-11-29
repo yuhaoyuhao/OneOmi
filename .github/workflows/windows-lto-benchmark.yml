@@ -1,0 +1,42 @@
+name: Windows LTO benchmark
+
+on:
+  push:
+    branches: [codex/windows-lto-benchmark]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 100
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - name: Install Rust and record the runner
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "Rust setup failed" }
+          rustc -vV
+          node --version
+          Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors | Format-List
+      - name: Warm and measure both release profiles on this runner
+        shell: pwsh
+        run: ./scripts/benchmark-windows-lto.ps1
+      - name: Upload measurements and installers
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-LTO-benchmark
+          path: ${{ runner.temp }}/oneomi-lto-results/
+          if-no-files-found: error
+          retention-days: 7
