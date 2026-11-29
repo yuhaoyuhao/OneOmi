@@ -325,6 +325,8 @@ claude mcp add oneomi -- node /Applications/OneOmi.app/Contents/Resources/cli/mc
 
 ## 架构
 
+模块入口、数据所有权和并行开发边界见[工程地图](docs/architecture.md)。重构批次、兼容取舍与待确认事项见[治理记录](docs/architecture-progress.md)。
+
 ```
 OneOmi.app
 ├── Rust 后端 (Tauri 2)          文件 IO · 文档解包 · 路径安全 · agent 通道
