@@ -402,6 +402,25 @@ try {
   assert.deepEqual(persistedSidebar.recent, ["/tmp/two.md", "/tmp/one.md"], "multi-open keeps both recent paths");
   assert.equal(host.querySelectorAll(".document-tabs [role='tab']").length, 2, "multi-open creates two document tabs");
 
+  // 切换整页时保留文件页的挂载实例、活动文档和导航方向。
+  const tabStrip = host.querySelector(".document-tabs");
+  for (const [label, view, direction] of [
+    ["我的笔记", "notes", "forward"], ["复习", "review", "forward"],
+    ["知识库", "knowledge", "back"], ["文件", "files", "back"],
+  ]) {
+    await act(async () => buttonByText(".app-nav-item", label).click());
+    await settle();
+    assert.equal(host.querySelector(".app-nav-item[aria-current='page']").textContent, label);
+    const screen = host.querySelector(".app-page");
+    if (view === "files") assert.equal(screen, null);
+    else {
+      assert.equal(screen.dataset.view, view);
+      assert.equal(screen.dataset.dir, direction);
+    }
+    assert.equal(host.querySelector(".document-tabs"), tabStrip);
+    assert.equal(host.querySelector(".document-tab [aria-selected='true']").title, "/tmp/two.md");
+  }
+
   // 2. 慢请求与快请求同时进入时，openQueue 保证最终状态与持久化 recent 一致。
   resetData();
   fileTexts["/tmp/slow.md"] = "slow";

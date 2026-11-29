@@ -89,6 +89,10 @@ import {
 const EMPTY_SIDEBAR: SidebarState = { folders: [], recent: [], pinned: [], sorts: {} };
 const EMPTY_TAGS: TagsState = { version: 1, tags: [], files: {} };
 
+function blocksFileShortcuts(view: AppView): boolean {
+  return view === "notes" || view === "review";
+}
+
 function readPreference(key: string, fallback: string): string {
   try { return localStorage.getItem(`oneomi.${key}`) ?? fallback; } catch { return fallback; }
 }
@@ -161,14 +165,11 @@ export default function App() {
   const viewerStageRef = useRef<HTMLDivElement>(null);
   const [theme, setTheme] = useState<Theme>(readTheme);
   const [showSettings, setShowSettings] = useState(false);
-  const [showCards, setShowCards] = useState(false);
-  const [showReview, setShowReview] = useState(false);
   /** 文档导图（2.0 B3）打开的文档。 */
   const [mindmapPath, setMindmapPath] = useState<string | null>(null);
   const reviewSummary = useReviewSummary();
   const [notesQuery, setNotesQuery] = useState("");
   const [notesFileFilter, setNotesFileFilter] = useState("all");
-  const [showKnowledge, setShowKnowledge] = useState(false);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showAgentSetup, setShowAgentSetup] = useState(false);
   const [showModelSettings, setShowModelSettings] = useState(false);
@@ -195,15 +196,14 @@ export default function App() {
   const studioBusy = (readingAi !== null && !docChatOpen) || libraryQaKey !== null || studio !== null;
   const [focusSource, setFocusSource] = useState<ReadingSource>();
   const [focusExpectedHash, setFocusExpectedHash] = useState<string>();
-  const showCardsRef = useRef(false);
-  showCardsRef.current = showCards || showReview;
-  /**
-   * 标题栏四个标签对应的整页。知识库、我的笔记、复习盖住文件页显示；
-   * 文件页不卸载，切回来时滚动位置、选区和草稿都还在。
-   */
-  const view: AppView = showKnowledge ? "knowledge" : showCards ? "notes" : showReview ? "review" : "files";
-  const [viewShown, setViewShown] = useState<{ view: AppView; dir: "forward" | "back" }>({ view, dir: "forward" });
-  if (viewShown.view !== view) setViewShown({ view, dir: viewDirection(viewShown.view, view) });
+  const [navigation, setNavigation] = useState<{ view: AppView; dir: "forward" | "back" }>({ view: "files", dir: "forward" });
+  const { view } = navigation;
+  const showPage = useCallback((next: AppView, from?: AppView) => {
+    // 打开出处可能在另一个页面已经显示后才完成，只关闭发起操作的页面。
+    setNavigation(current => current.view === next || (from !== undefined && current.view !== from)
+      ? current
+      : { view: next, dir: viewDirection(current.view, next) });
+  }, []);
   const viewRef = useRef(view);
   viewRef.current = view;
   /** 笔记页登记的离开检查：保存中不让走，有草稿先确认。没开笔记页时为 null。 */
@@ -353,17 +353,6 @@ export default function App() {
     setPage(clamped);
   }, []);
 
-  /**
-   * 回到文件页：右栏只在文件页显示，打开右栏面板的入口都必须先回到这里。
-   * 🔴 整页视图由三个布尔值推出（见 `view`），以前各入口各清各的：
-   *    `openLibraryQa` 不清 showReview，在复习页点「全库问答」时面板开在被隐藏的右栏里。
-   */
-  const showFilesPage = useCallback(() => {
-    setShowCards(false);
-    setShowKnowledge(false);
-    setShowReview(false);
-  }, []);
-
   const dismissReadingAi = useCallback(async () => {
     if (!readingAiOpenRef.current) return true;
     if (!await resolveLeave(guard.evaluateReadingAiDismiss())) return false;
@@ -375,7 +364,7 @@ export default function App() {
     void (async () => {
       if (!await leaveNotes()) return;
       if (!await dismissReadingAi()) return;
-      showFilesPage();
+      showPage("files");
       setAiMenuOpen(false);
       setLibraryQaKey(null);
       if (!isDocChatLaunch(launch)) setStudio(null);
@@ -387,47 +376,45 @@ export default function App() {
         showRight("studio");
       }
     })();
-  }, [leaveNotes, dismissReadingAi, showRight, showFilesPage]);
+  }, [leaveNotes, dismissReadingAi, showRight, showPage]);
 
   const openLibraryQa = useCallback(() => {
     void (async () => {
       if (!await leaveNotes()) return;
       if (!await dismissReadingAi()) return;
-      showFilesPage();
+      showPage("files");
       setAiMenuOpen(false);
       setReadingAi(null);
       setStudio(null);
       setLibraryQaKey(Date.now());
       showRight("studio");
     })();
-  }, [leaveNotes, dismissReadingAi, showRight, showFilesPage]);
+  }, [leaveNotes, dismissReadingAi, showRight, showPage]);
 
   /** 工作室：生成摘要、测验与闪卡；给了产物 id 时直接打开那份产物。 */
   const openStudio = useCallback((artifactId?: string) => {
     void (async () => {
       if (!await leaveNotes()) return;
       if (!await dismissReadingAi()) return;
-      showFilesPage();
+      showPage("files");
       setAiMenuOpen(false);
       setReadingAi(null);
       setLibraryQaKey(null);
       setStudio({ key: Date.now(), ...(artifactId ? { artifactId } : {}) });
       showRight("studio");
     })();
-  }, [leaveNotes, dismissReadingAi, showRight, showFilesPage]);
+  }, [leaveNotes, dismissReadingAi, showRight, showPage]);
 
   const openKnowledge = useCallback(() => {
     void (async () => {
       if (!await leaveNotes()) return;
       if (!await dismissReadingAi()) return;
-      setShowCards(false);
-      setShowReview(false);
       setAiMenuOpen(false);
       setReadingAi(null);
       setLibraryQaKey(null);
-      setShowKnowledge(true);
+      showPage("knowledge");
     })();
-  }, [dismissReadingAi, leaveNotes]);
+  }, [dismissReadingAi, leaveNotes, showPage]);
 
   const openCards = useCallback((query = "", fileFilter = "all") => {
     void (async () => {
@@ -435,43 +422,36 @@ export default function App() {
       setReadingAi(null);
       setLibraryQaKey(null);
       setAiMenuOpen(false);
-      setShowKnowledge(false);
-      setShowReview(false);
       setNotesQuery(query);
       setNotesFileFilter(fileFilter);
-      setShowCards(true);
+      showPage("notes");
     })();
-  }, [dismissReadingAi]);
+  }, [dismissReadingAi, showPage]);
 
   const openReview = useCallback(() => {
     void (async () => {
       if (!await leaveNotes()) return;
-      setShowCards(false);
-      setShowKnowledge(false);
       setShowCommandPalette(false);
-      setShowReview(true);
+      showPage("review");
     })();
-  }, [leaveNotes]);
+  }, [leaveNotes, showPage]);
 
   /** 回到文件页：只收起整页，不关文档。 */
   const showFiles = useCallback(async () => {
     if (!await leaveNotes()) return false;
-    setShowCards(false);
-    setShowKnowledge(false);
-    setShowReview(false);
+    showPage("files");
     return true;
-  }, [leaveNotes]);
+  }, [leaveNotes, showPage]);
 
   const openChat = useCallback((sessionId?: string, attachment?: ChatAttachment) => {
     // Agent 对话在右栏「对话」标签里，与工作室的阅读 AI 并存，切过去不关掉它们。
     setAiMenuOpen(false);
-    setShowCards(false);
-    setShowKnowledge(false);
+    if (viewRef.current !== "review") showPage("files");
     if (sessionId) setChatRequest({ id: sessionId, nonce: Date.now() });
     if (attachment) queueChatAttachment(attachment);
     setChatTarget("agent");
     showRight("chat");
-  }, [showRight]);
+  }, [showRight, showPage]);
   /** 笔记、卡片、搜索结果交给 Agent 对话作为附件（2.0 E7）。 */
   const attachToChat = useCallback((attachment: ChatAttachment | null) => {
     if (attachment) openChat(undefined, attachment);
@@ -674,7 +654,7 @@ export default function App() {
     (async () => {
       const dispose = await listen<{ action: string }>("menu://action", (e) => {
         const a = e.payload.action;
-        if (a !== "app.quit" && showCardsRef.current) return;
+        if (a !== "app.quit" && blocksFileShortcuts(viewRef.current)) return;
         switch (a) {
           case "file.open": void pickFileRef.current?.(); break;
           case "file.close": void closeDocRef.current?.(); break;
@@ -748,7 +728,7 @@ export default function App() {
   const commitSidebarAsync = useCallback(async (
     mutate: (latest: SidebarState) => SidebarState | Promise<SidebarState>,
   ): Promise<SidebarState> => {
-    const next = await store.mutateSidebar(async (latest) => ({ ...EMPTY_SIDEBAR, ...latest, ...await mutate(latest) }));
+    const next = await store.mutateSidebar(async (latest) => ({ ...emptySidebar(), ...latest, ...await mutate(latest) }));
     applySidebar(next);
     return next;
   }, [applySidebar]);
@@ -949,7 +929,7 @@ export default function App() {
         // EPUB 阅读器按这个新对象定位；同一条标注再点一次也会重新定位。
         setFocusSource(sourceFromAnnotation(annotation));
       }
-      setShowCards(false);
+      showPage("files", "notes");
     }
     return opened;
   };
@@ -976,7 +956,7 @@ export default function App() {
         setFocusExpectedHash(undefined);
         setNotice("当前文件版本已变化；已打开文件，但拒绝按旧证据定位。历史摘录仍保留。 ");
       }
-      setShowCards(false);
+      showPage("files", "notes");
     }
     return opened;
   };
@@ -1285,7 +1265,7 @@ export default function App() {
       if (key === "k") {
         event.preventDefault();
         // 笔记和图片灯箱层级高于命令面板，开着时先让用户关掉，避免焦点跑进看不见的输入框。
-        if (showCardsRef.current || document.querySelector(".omi-lightbox")) return;
+        if (blocksFileShortcuts(viewRef.current) || document.querySelector(".omi-lightbox")) return;
         setShowCommandPalette((value) => !value);
         return;
       }
@@ -1300,7 +1280,7 @@ export default function App() {
       }
       // 整页或模态层还开着时，文档级快捷键不能在背后生效：
       // 否则在知识库/接入向导/快捷键表上按 ⌘N、⌘W 会悄悄改掉身后的文档。
-      const blockingModalOpen = showCardsRef.current || Array.from(document.querySelectorAll<HTMLElement>(
+      const blockingModalOpen = blocksFileShortcuts(viewRef.current) || Array.from(document.querySelectorAll<HTMLElement>(
         ".omi-thought-backdrop, .omi-review-backdrop, .omi-knowledge-backdrop, .omi-lightbox, .agent-setup-mask, .shortcuts-mask, .command-mask",
       )).some((element) => element.getClientRects().length > 0);
       if (blockingModalOpen) return;
@@ -1623,16 +1603,16 @@ export default function App() {
       <div className={`body${rightOpen ? " has-right-pane" : ""}${view !== "files" ? " has-page" : ""}${filesEnter ? " is-entering" : ""}`}>
         {/* 知识库、我的笔记、复习：盖住文件页的整页。文件页只隐藏不卸载。 */}
         {view !== "files" && (
-          <div className="app-page" key={view} data-view={view} data-dir={viewShown.dir}>
-            {view === "knowledge" && <KnowledgeManager onClose={() => setShowKnowledge(false)} />}
-            {view === "notes" && <ThoughtCards initialQuery={notesQuery} initialTab={notesFileFilter === "all" && !notesQuery ? "cards" : "all"} initialFileFilter={notesFileFilter} leaveRef={notesLeaveRef} onClose={() => setShowCards(false)} onOpenSource={openAnnotationSource} onOpenReadingSource={openReadingSource} onDraftChange={onCardDraftChange} onBusyChange={onCardBusyChange} onReadingAi={launchReadingAi} onAttachToChat={attachToChat} onStartReview={openReview} onOpenCardSource={async (source) => {
+          <div className="app-page" key={view} data-view={view} data-dir={navigation.dir}>
+            {view === "knowledge" && <KnowledgeManager onClose={() => showPage("files", "knowledge")} />}
+            {view === "notes" && <ThoughtCards initialQuery={notesQuery} initialTab={notesFileFilter === "all" && !notesQuery ? "cards" : "all"} initialFileFilter={notesFileFilter} leaveRef={notesLeaveRef} onClose={() => showPage("files", "notes")} onOpenSource={openAnnotationSource} onOpenReadingSource={openReadingSource} onDraftChange={onCardDraftChange} onBusyChange={onCardBusyChange} onReadingAi={launchReadingAi} onAttachToChat={attachToChat} onStartReview={openReview} onOpenCardSource={async (source) => {
               const opened = await openReadingSource(source);
-              if (opened) setShowCards(false);
+              if (opened) showPage("files", "notes");
               return opened;
             }} />}
-            {view === "review" && <ReviewSession onClose={() => setShowReview(false)} onOpenSource={async (source) => {
+            {view === "review" && <ReviewSession onClose={() => showPage("files", "review")} onOpenSource={async (source) => {
               const opened = await openReadingSource(source);
-              if (opened) setShowReview(false);
+              if (opened) showPage("files", "review");
               return opened;
             }} />}
           </div>

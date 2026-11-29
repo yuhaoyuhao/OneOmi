@@ -48,7 +48,7 @@ for (const [file, label] of [["ThoughtCards", "我的笔记"], ["ReviewSession",
 // ── App：一个内容区里换页，文件页不卸载 ──
 const app = readSource("src/App.tsx");
 const css = readSource("src/workspace.css");
-ok("三个页面渲染在内容区里的同一个整页容器中", /<div className="app-page" key=\{view\} data-view=\{view\} data-dir=\{viewShown\.dir\}>/.test(app)
+ok("三个页面渲染在内容区里的同一个整页容器中", /<div className="app-page" key=\{view\} data-view=\{view\} data-dir=\{navigation\.dir\}>/.test(app)
   && /view === "knowledge" && <KnowledgeManager/.test(app) && /view === "notes" && <ThoughtCards/.test(app) && /view === "review" && <ReviewSession/.test(app));
 ok("整页显示时文件页只隐藏，不卸载", /\$\{view !== "files" \? " has-page" : ""\}/.test(app) && /\.body\.has-page > :not\(\.app-page\) \{ visibility: hidden; \}/.test(css));
 ok("离开笔记页前先问页面（草稿与保存中）", /leaveRef=\{notesLeaveRef\}/.test(app) && /const showFiles = useCallback\(async \(\) => \{\s*if \(!await leaveNotes\(\)\) return false;/.test(app));

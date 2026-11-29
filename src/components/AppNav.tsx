@@ -5,9 +5,8 @@ import "./pages.css";
  * 标题栏的四个页面标签：文件、知识库、我的笔记、复习。
  * 四个都是同一个窗口里的整页，不是弹窗；选中标记是一块在标签之间滑动的底。
  */
-export type AppView = "files" | "knowledge" | "notes" | "review";
-
-export const APP_VIEWS: readonly AppView[] = ["files", "knowledge", "notes", "review"];
+export const APP_VIEWS = ["files", "knowledge", "notes", "review"] as const;
+export type AppView = (typeof APP_VIEWS)[number];
 
 const LABELS: Record<AppView, string> = { files: "文件", knowledge: "知识库", notes: "我的笔记", review: "复习" };
 
