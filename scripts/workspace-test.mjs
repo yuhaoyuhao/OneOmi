@@ -227,7 +227,6 @@ const vite = await createServer({
 let root;
 let App;
 let api;
-let store;
 const host = document.getElementById("root");
 assert.ok(host, "jsdom root exists");
 
@@ -280,24 +279,6 @@ const probeFor = (path) => ({
 });
 
 function installApiStubs() {
-  store.readSidebarSnapshot = async () => ({ value: clone(persistedSidebar), fingerprint: "test" });
-  store.writeSidebar = async (next) => {
-    persistedSidebar = clone(next);
-    sidebarWrites.push(clone(next));
-    return { name: "sidebar.json", bytes: 0, fingerprint: "test", snapshot: null };
-  };
-  store.readTags = async () => clone(persistedTags);
-  store.writeTags = async (next) => {
-    persistedTags = clone(next);
-    tagsWrites.push(clone(next));
-    return { name: "tags.json", bytes: 0, fingerprint: "test", snapshot: null };
-  };
-  store.mutateTags = async (update) => {
-    const next = await update(await store.readTags());
-    await store.writeTags(next);
-    return next;
-  };
-
   api.probeFile = async (path) => {
     probeCalls.push(path);
     const delay = probeDelays[path] ?? 0;
@@ -336,12 +317,19 @@ function installApiStubs() {
 
   // 阅读设置走通用 app-data 通道，测试里不给它就会一直停在"读取失败"，
   // 面板再正常也调不动字号。
-  api.readAppData = async (name) => (name === "workspace-session.json" && workspaceData
-    ? { name, content: JSON.stringify(workspaceData), fingerprint: "test", exists: true }
-    : name === "reader-settings.json"
-    ? { name, content: null, fingerprint: "test", exists: false }
-    : { name, content: null, fingerprint: "test", exists: false });
+  api.readAppData = async (name) => {
+    const value = { "workspace-session.json": workspaceData, "sidebar.json": persistedSidebar, "tags.json": persistedTags }[name];
+    return { name, content: value == null ? null : JSON.stringify(value), exists: value != null, fingerprint: "test" };
+  };
   api.writeAppData = async (name, content) => {
+    if (name === "sidebar.json") {
+      persistedSidebar = JSON.parse(content);
+      sidebarWrites.push(clone(persistedSidebar));
+    }
+    if (name === "tags.json") {
+      persistedTags = JSON.parse(content);
+      tagsWrites.push(clone(persistedTags));
+    }
     if (captureWorkspace && name === "workspace-session.json") {
       workspaceData = JSON.parse(content); workspaceWrites.push(clone(workspaceData));
     }
@@ -387,7 +375,6 @@ const emitMenu = async (action) => {
 try {
   ({ default: App } = await vite.ssrLoadModule(resolve(ROOT, "src/App.tsx")));
   ({ api } = await vite.ssrLoadModule(resolve(ROOT, "src/lib/api.ts")));
-  ({ store } = await vite.ssrLoadModule(resolve(ROOT, "src/lib/store.ts")));
   installApiStubs();
 
   // 1. openDialog 的多选结果按顺序打开，两个文件都会进入 recent 和 tabs。

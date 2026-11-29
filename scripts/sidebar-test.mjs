@@ -1,7 +1,7 @@
 // Sidebar 行为回归测试。
 //
 // 这个脚本通过 Vite 的 TSX 转换加载真实 Sidebar，使用 jsdom 挂载真实 React
-// 组件；Tauri app_data 只在 store 层 stub，避免把测试变成静态字符串检查。
+// 组件；Tauri app_data 只在 app-data 边界 stub，避免把测试变成静态字符串检查。
 
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
@@ -33,7 +33,6 @@ const vite = await createServer({
 
 let root;
 let Sidebar;
-let store;
 let persistedTags;
 let tagsWrites;
 let sidebarWrites;
@@ -49,25 +48,21 @@ let persistedSidebar = clone(sidebarState);
 
 try {
   ({ Sidebar } = await vite.ssrLoadModule(resolve(ROOT, "src/components/Sidebar.tsx")));
-  ({ store } = await vite.ssrLoadModule(resolve(ROOT, "src/lib/store.ts")));
-
-  // 只替换持久化边界；Sidebar 仍然走真实的队列、搜索和 React 事件。
-  store.readSidebarSnapshot = async () => ({ value: clone(persistedSidebar), fingerprint: "test" });
-  store.writeSidebar = async (next) => {
-    const snapshot = clone(next);
-    sidebarWrites.push(snapshot);
-    persistedSidebar = snapshot;
+  const { api } = await vite.ssrLoadModule(resolve(ROOT, "src/lib/api.ts"));
+  api.readAppData = async (name) => {
+    const value = name === "sidebar.json" ? persistedSidebar : name === "tags.json" ? persistedTags : null;
+    return { name, content: JSON.stringify(value), exists: value != null, fingerprint: "test" };
   };
-  store.readTags = async () => clone(persistedTags);
-  store.writeTags = async (next) => {
-    persistedTags = clone(next);
-    tagsWrites.push(clone(next));
-    return { name: "tags.json", bytes: 0, fingerprint: "test", snapshot: null };
-  };
-  store.mutateTags = async (update) => {
-    const next = await update(await store.readTags());
-    await store.writeTags(next);
-    return next;
+  api.writeAppData = async (name, content) => {
+    if (name === "sidebar.json") {
+      persistedSidebar = JSON.parse(content);
+      sidebarWrites.push(clone(persistedSidebar));
+    }
+    if (name === "tags.json") {
+      persistedTags = JSON.parse(content);
+      tagsWrites.push(clone(persistedTags));
+    }
+    return { name, bytes: content.length, fingerprint: "test", snapshot: null };
   };
 
   const host = document.getElementById("root");

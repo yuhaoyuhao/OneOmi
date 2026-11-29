@@ -33,8 +33,8 @@ async function readIndexSnapshot<T extends object>(name: string, empty: T): Prom
   return { value: { ...empty, ...parsed } as T, fingerprint: result.fingerprint };
 }
 
-async function readIndex<T extends object>(name: string, empty: T): Promise<T> {
-  return (await readIndexSnapshot(name, empty)).value;
+function writeIndex(name: string, value: SidebarState | TagsState, fingerprint: string) {
+  return api.writeAppData(name, JSON.stringify(value, null, 2), fingerprint);
 }
 
 function validateSidebar(value: SidebarState): SidebarState {
@@ -58,16 +58,13 @@ export const store = {
 
   readSidebar: async (): Promise<SidebarState> => (await store.readSidebarSnapshot()).value,
 
-  writeSidebar: (value: SidebarState, expectedFingerprint?: string | null) =>
-    api.writeAppData("sidebar.json", JSON.stringify(value, null, 2), expectedFingerprint),
-
   mutateSidebar: (mutate: (latest: SidebarState) => SidebarState | Promise<SidebarState>): Promise<SidebarState> =>
     sidebarQueue(async () => {
       for (let attempt = 0; ; attempt += 1) {
         const snapshot = await store.readSidebarSnapshot();
         const next = await mutate(snapshot.value);
         try {
-          await store.writeSidebar(next, snapshot.fingerprint);
+          await writeIndex("sidebar.json", next, snapshot.fingerprint);
           return next;
         } catch (error) {
           // Retry only when a fresh read proves that another writer changed the file.
@@ -77,16 +74,13 @@ export const store = {
       }
     }),
 
-  readTags: async (): Promise<TagsState> => readIndex("tags.json", emptyTags()),
-
-  writeTags: (value: TagsState, expectedFingerprint?: string | null) =>
-    api.writeAppData("tags.json", JSON.stringify(value, null, 2), expectedFingerprint),
+  readTags: async (): Promise<TagsState> => (await readIndexSnapshot("tags.json", emptyTags())).value,
 
   mutateTags: (mutate: TagsMutation): Promise<TagsState> =>
     tagsQueue(async () => {
       const snapshot = await readIndexSnapshot("tags.json", emptyTags());
       const next = await mutate(snapshot.value);
-      await store.writeTags(next, snapshot.fingerprint ?? "");
+      await writeIndex("tags.json", next, snapshot.fingerprint ?? "");
       return next;
     }),
 };
