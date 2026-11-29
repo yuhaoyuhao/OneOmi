@@ -72,8 +72,10 @@ const MOTION_SPECIFIER = /^\.\.?\/(?:lib\/)?motion$/;
 let storageValidatorsModule = null;
 const STORAGE_VALIDATORS_SPECIFIER = /^\.\.?\/(?:lib\/)?storageValidators$/;
 let citationModule = null;
+let readerCommandsModule = null;
 /** 共用的出处按钮：面板测试用真身，保证三个面板的出处行为被一起测到。 */
 const CITATION_SPECIFIER = /^\.\.?\/(?:components\/)?CitationButton$/;
+const READER_COMMANDS_SPECIFIER = /^\.\.?\/(?:lib\/)?readerCommands$/;
 /**
  * 组件经 `api.ts` 调后端。测试只桩了 `@tauri-apps/api/core` 时，用真身 api.ts 并把同一个
  * invoke 桩传进去：测试照旧按命令名断言，组件也不必为了好测而绕过 api.ts 直接 invoke。
@@ -119,6 +121,9 @@ export function loadTs(path, stubs = {}, options = {}) {
     if (resolved === undefined && STORAGE_VALIDATORS_SPECIFIER.test(specifier)) return (storageValidatorsModule ??= loadTs("src/lib/storageValidators.ts"));
     if (resolved === undefined && MOTION_SPECIFIER.test(specifier)) return (motionModule ??= loadTs("src/lib/motion.ts"));
     if (resolved === undefined && CITATION_SPECIFIER.test(specifier)) return (citationModule ??= loadTs("src/components/CitationButton.tsx"));
+    if (resolved === undefined && READER_COMMANDS_SPECIFIER.test(specifier)) {
+      return (readerCommandsModule ??= loadTs("src/lib/readerCommands.ts", { react: nativeRequire("react") }));
+    }
     if (resolved === undefined && API_SPECIFIER.test(specifier) && Object.hasOwn(stubs, "@tauri-apps/api/core")) {
       return (apiModule ??= loadTs("src/lib/api.ts", { "@tauri-apps/api/core": stubs["@tauri-apps/api/core"] }));
     }

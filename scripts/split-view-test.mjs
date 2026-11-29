@@ -77,6 +77,7 @@ unlinkSame();
 
 console.log("\n分屏面板\n");
 const role = loadTs("src/lib/viewerRole.ts");
+const readerCommands = loadTs("src/lib/readerCommands.ts", { react: nativeRequire("react") });
 const split = loadTs("src/components/SplitPane.tsx", {
   "../lib/viewerRole": role,
   "./PageNavigation": loadTs("src/components/PageNavigation.tsx"),
@@ -181,7 +182,9 @@ const scrollReader = async () => {
 await showDoc(false);
 ok("主视图：上报阅读位置，把双语路径交给正文", positions.includes("/notes/a.md") && annotatedProps.at(-1)?.bilingualPath === "/notes/a.md");
 ok("主视图：滚动时写续读进度", await scrollReader() && records.some((item) => item.path === "/notes/a.md"));
-await act(async () => { dom.window.dispatchEvent(new dom.window.CustomEvent("oneomi:reader-command", { detail: "search" })); });
+await act(async () => { dom.window.dispatchEvent(new dom.window.CustomEvent("oneomi:reader-command", { detail: "unknown" })); });
+ok("未知命令不打开查找栏", !findOpen());
+await act(async () => { readerCommands.dispatchReaderCommand("search"); });
 ok("主视图：响应工具栏的查找命令", findOpen());
 await act(async () => { root.render(null); });
 positions.length = 0;

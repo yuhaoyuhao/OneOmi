@@ -54,6 +54,7 @@ import { fontById, profileFor, useReaderPreferences, useReaderSettings } from ".
 import { setBilingualPreferences } from "./lib/bilingual";
 import { MODE_LABELS } from "./lib/translationTypes";
 import { BilingualPanel } from "./components/BilingualPanel";
+import { dispatchReaderCommand } from "./lib/readerCommands";
 import { immersiveLabel, useReadingPosition } from "./lib/readingPosition";
 
 /** 沉浸模式下，鼠标离窗口上下边缘不超过这个距离时显示位置浮条。 */
@@ -1311,7 +1312,7 @@ export default function App() {
       if (key === "f" && !event.shiftKey) {
         if (probe && (["pdf", "docx", "pptx", "xlsx", "epub", "markdown"] as ViewerKind[]).includes(probe.kind)) {
           event.preventDefault();
-          window.dispatchEvent(new CustomEvent("oneomi:reader-command", { detail: "search" }));
+          dispatchReaderCommand("search");
         }
         return;
       }
@@ -1667,7 +1668,7 @@ export default function App() {
             kind={editor ? "markdown" : probe?.kind ?? null}
             active={leftTab === "outline"}
             getRoot={() => viewerStageRef.current}
-            onOpenViewerOutline={() => { window.dispatchEvent(new CustomEvent("oneomi:reader-command", { detail: "outline" })); }}
+            onOpenViewerOutline={() => { dispatchReaderCommand("outline"); }}
           />}
         /><ResizeHandle width={sidebarWidth} onChange={setSidebarWidth} /></>}
 
@@ -1714,10 +1715,10 @@ export default function App() {
                 {/* PDF 与 EPUB 各自有常驻的查找/目录条；外层再放一份只会让同一次操作
                     出现两个入口。Office 分页预览仍由外层转发。 */}
                 {(["docx", "pptx", "xlsx"] as ViewerKind[]).includes(probe.kind) && (
-                  <button type="button" className="tool-btn" title={`在当前文档中查找 (${shortcutLabel("⌘F")})`} onClick={() => { window.dispatchEvent(new CustomEvent("oneomi:reader-command", { detail: "search" })); }}>查找</button>
+                  <button type="button" className="tool-btn" title={`在当前文档中查找 (${shortcutLabel("⌘F")})`} onClick={() => { dispatchReaderCommand("search"); }}>查找</button>
                 )}
                 {(["docx", "pptx", "xlsx"] as ViewerKind[]).includes(probe.kind) && (
-                  <button type="button" className="tool-btn" title="打开目录或大纲" onClick={() => { window.dispatchEvent(new CustomEvent("oneomi:reader-command", { detail: "outline" })); }}>目录</button>
+                  <button type="button" className="tool-btn" title="打开目录或大纲" onClick={() => { dispatchReaderCommand("outline"); }}>目录</button>
                 )}
                 {supportsReaderSettings && <button type="button" className={`tool-btn${readerPanelOpen ? " on" : ""}`}
                   title="外观：阅读主题、字体、字号、行距与栏宽" aria-label="外观" aria-expanded={readerPanelOpen}

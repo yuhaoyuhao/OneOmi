@@ -8,6 +8,7 @@ import { fileNameOf, useReadingProgress } from "../lib/readingProgress";
 import { registerBilingualSurface } from "../lib/bilingual";
 import bilingualDomUrl from "../lib/bilingual-dom.js?url";
 import { useSecondaryViewer } from "../lib/viewerRole";
+import { useReaderCommand } from "../lib/readerCommands";
 import { EpubAnnotationLayer } from "./EpubAnnotationLayer";
 
 type EpubChapter = { id: string; title: string; href: string };
@@ -315,16 +316,10 @@ export function EpubViewer({
   const readingRecordsRef = useRef(reading.records);
   readingRecordsRef.current = reading.records;
 
-  useEffect(() => {
-    if (secondary) return;
-    const onReaderCommand = (event: Event) => {
-      const command = (event as CustomEvent<string>).detail;
-      if (command === "search") setShowSearch(true);
-      if (command === "outline") setShowToc(true);
-    };
-    window.addEventListener("oneomi:reader-command", onReaderCommand);
-    return () => window.removeEventListener("oneomi:reader-command", onReaderCommand);
-  }, [secondary]);
+  useReaderCommand(!secondary, (command) => {
+    if (command === "search") setShowSearch(true);
+    if (command === "outline") setShowToc(true);
+  });
 
   const choosePage = useCallback(async (nextPage: number, fragment = "") => {
     if (!meta) return;

@@ -16,6 +16,7 @@ import { reportReadingPosition } from "../lib/readingPosition";
 import { registerBilingualSurface } from "../lib/bilingual";
 import bilingualDomSource from "../lib/bilingual-dom.js?raw";
 import { useSecondaryViewer } from "../lib/viewerRole";
+import { useReaderCommand } from "../lib/readerCommands";
 import type { ReaderSettingsApi } from "../lib/readerSettings";
 import { fileNameOf, useReadingProgress } from "../lib/readingProgress";
 import "./markdown-reader.css";
@@ -330,16 +331,10 @@ function MarkdownView({ path, resume, reader, focusAnnotationId, focusSource, fo
 
   useEffect(() => () => clearFindHighlights(), []);
 
-  useEffect(() => {
-    if (secondary) return;
-    const onReaderCommand = (event: Event) => {
-      const command = (event as CustomEvent<string>).detail;
-      if (command === "outline") setOutlineOpen(true);
-      if (command === "search") setFindOpen(true);
-    };
-    window.addEventListener("oneomi:reader-command", onReaderCommand);
-    return () => window.removeEventListener("oneomi:reader-command", onReaderCommand);
-  }, [secondary]);
+  useReaderCommand(!secondary, (command) => {
+    if (command === "outline") setOutlineOpen(true);
+    if (command === "search") setFindOpen(true);
+  });
 
   useEffect(() => {
     const viewport = viewportRef.current;

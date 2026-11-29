@@ -29,6 +29,7 @@ import { bilingualSurfaceChanged, registerBilingualSurface, useBilingualMode } f
 import { groupPdfParagraphs, lineFromRect, paragraphAt, pdfLinesFromItems, translatableTexts, type PdfParagraph } from "../lib/pdfParagraphs";
 import { PdfBilingualPane, type PdfParagraphPage } from "./PdfBilingualPane";
 import { useSecondaryViewer } from "../lib/viewerRole";
+import { useReaderCommand } from "../lib/readerCommands";
 import { scrollMotion } from "../lib/motion";
 import "./pdf.css";
 
@@ -629,17 +630,11 @@ export function PdfViewer({
   /** 搜索轮次号，用于让过期的扫描提前收手。 */
   const searchRunRef = useRef(0);
 
-  useEffect(() => {
-    if (secondary) return;
-    const onReaderCommand = (event: Event) => {
-      const command = (event as CustomEvent<string>).detail;
-      if (command === "search") setSidebar("search");
-      if (command === "outline") setSidebar("outline");
-      if (command === "thumbs") setSidebar("thumbs");
-    };
-    window.addEventListener("oneomi:reader-command", onReaderCommand);
-    return () => window.removeEventListener("oneomi:reader-command", onReaderCommand);
-  }, [secondary]);
+  useReaderCommand(!secondary, (command) => {
+    if (command === "search") setSidebar("search");
+    if (command === "outline") setSidebar("outline");
+    if (command === "thumbs") setSidebar("thumbs");
+  });
   /** 渲染轮次号：每次 effect 重跑或卸载都会让它失效。 */
   const cycleRef = useRef(0);
   /**
