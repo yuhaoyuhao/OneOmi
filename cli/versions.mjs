@@ -7,23 +7,11 @@
 //
 // 🔴 红线：rm 只删历史副本。当前内容永远不受影响。
 
+import "./errors.mjs";
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, renameSync, readdirSync, statSync } from "node:fs";
 import { basename, join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { appDataDir, acquireDataFileLock, checkDataName, checkVersionId, fnv1a as fp, replaceFile, snapshotDirOf, SNAPSHOT_CAP_PER_FILE, withinDir } from "./common.mjs";
-
-// 🔴 stdout 只出 JSON —— 任何未捕获异常都往 stderr 走。
-//    Node 默认会把未捕获异常连堆栈一起打进 stderr，那对 agent 是噪音；
-//    更糟的是某些路径会打到 stdout，让 JSON.parse 直接失败。
-process.on("uncaughtException", (e) => {
-  process.stderr.write(`oneomi: ${e?.message ?? e}\n`);
-  process.exit(1);
-});
-process.on("unhandledRejection", (e) => {
-  process.stderr.write(`oneomi: ${e?.message ?? e}\n`);
-  process.exit(1);
-});
-
 
 // 🔴 常量必须在 main() 调用之前声明 —— 函数声明会提升，const 不会。
 //    这个坑看起来像"路径有中文"，实际是执行顺序问题，容易跑偏。

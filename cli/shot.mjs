@@ -6,24 +6,12 @@
 // 🔴 贵。需要判断「排版崩没崩」「图压扁没有」时才开 —— 颜色、字号、
 //    对比度这类问题，用户消息里的 styles 字段给的是**精确值**，用不着看图。
 
+import "./errors.mjs";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { submitControlRequest } from "./channel.mjs";
-
-// 🔴 stdout 只出 JSON —— 任何未捕获异常都往 stderr 走。
-//    Node 默认会把未捕获异常连堆栈一起打进 stderr，那对 agent 是噪音；
-//    更糟的是某些路径会打到 stdout，让 JSON.parse 直接失败。
-process.on("uncaughtException", (e) => {
-  process.stderr.write(`oneomi: ${e?.message ?? e}\n`);
-  process.exit(1);
-});
-process.on("unhandledRejection", (e) => {
-  process.stderr.write(`oneomi: ${e?.message ?? e}\n`);
-  process.exit(1);
-});
-
 
 const selfName = (basename(fileURLToPath(import.meta.url)) ?? "").replace(/\.mjs$/, "");
 if (selfName !== "shot") {

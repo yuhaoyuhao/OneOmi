@@ -9,9 +9,8 @@
 import { mkdtempSync, mkdirSync, chmodSync, readFileSync, readdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { COMMANDS } from "../cli/oneomi.mjs";
 import { createChecks } from "./lib/harness.mjs";
 
 const HOME = mkdtempSync(join(tmpdir(), "oneomi-dispatch-"));
@@ -19,6 +18,15 @@ process.env.ONEOMI_HOME = HOME;
 const HERE = fileURLToPath(new URL("../cli/", import.meta.url));
 
 const { ok, finish } = createChecks();
+
+const fatalEvents = ["uncaughtException", "unhandledRejection"];
+const beforeImport = fatalEvents.map(name => process.listenerCount(name));
+const { COMMANDS } = await import("../cli/oneomi.mjs");
+ok("读取命令表不会给宿主安装退出处理器", fatalEvents.every((name, i) => process.listenerCount(name) === beforeImport[i]));
+for (const expression of ['throw Error("test")', 'Promise.reject("test")']) {
+  const result = spawnSync(process.execPath, ["--import", new URL("../cli/errors.mjs", import.meta.url).href, "-e", expression], { encoding: "utf8" });
+  ok(`未捕获错误只写一行 stderr：${expression}`, result.status === 1 && result.stdout === "" && result.stderr === "oneomi: test\n");
+}
 
 // ── 假 App：只做通道协议要求的最小应答 ──
 const seen = { app: [], control: [] };

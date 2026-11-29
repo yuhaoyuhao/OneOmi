@@ -7,24 +7,12 @@
 //
 //   oneomi ls [--untagged] [--limit N] [--json]
 
+import "./errors.mjs";
 import { appDataDir } from "./common.mjs";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { basename, join } from "node:path";
 import { homedir } from "node:os";
-
-// 🔴 stdout 只出 JSON —— 任何未捕获异常都往 stderr 走。
-//    Node 默认会把未捕获异常连堆栈一起打进 stderr，那对 agent 是噪音；
-//    更糟的是某些路径会打到 stdout，让 JSON.parse 直接失败。
-process.on("uncaughtException", (e) => {
-  process.stderr.write(`oneomi: ${e?.message ?? e}\n`);
-  process.exit(1);
-});
-process.on("unhandledRejection", (e) => {
-  process.stderr.write(`oneomi: ${e?.message ?? e}\n`);
-  process.exit(1);
-});
-
 
 const HOME = appDataDir();
 

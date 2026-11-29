@@ -8,22 +8,10 @@
 //    先 scan 看清现有标签体系再定，能复用就别造新词（整体控制在 20 个以内）。
 // 🔴 只处理还没打标签的条目 —— 用户手打的最准，不覆盖。
 
+import "./errors.mjs";
 import { statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { appDataDir, acquireDataFileLock, fieldArray, readDataJson, writeIndexFile } from "./common.mjs";
-
-// 🔴 stdout 只出 JSON —— 任何未捕获异常都往 stderr 走。
-//    Node 默认会把未捕获异常连堆栈一起打进 stderr，那对 agent 是噪音；
-//    更糟的是某些路径会打到 stdout，让 JSON.parse 直接失败。
-process.on("uncaughtException", (e) => {
-  process.stderr.write(`oneomi: ${e?.message ?? e}\n`);
-  process.exit(1);
-});
-process.on("unhandledRejection", (e) => {
-  process.stderr.write(`oneomi: ${e?.message ?? e}\n`);
-  process.exit(1);
-});
-
 
 const HOME = appDataDir();
 const TAGS_FILE = join(HOME, "tags.json");

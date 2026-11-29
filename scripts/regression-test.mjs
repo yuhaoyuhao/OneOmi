@@ -377,7 +377,7 @@ async function run() {
                    "tag.mjs", "write.mjs", "folder.mjs", "versions.mjs", "see.mjs"]) {
     const t = src(`cli/${f}`);
     ok(`${f} 有全局异常兜底`,
-      t.includes("uncaughtException") || f === "see.mjs",
+      t.includes('"./errors.mjs"'),
       "未捕获异常会把 Node 堆栈打进 stdout");
   }
 }

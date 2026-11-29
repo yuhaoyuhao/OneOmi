@@ -7,21 +7,9 @@
 // 🔴 长内容一律走 stdin —— 几万字的翻译放不进命令行参数，
 //    而且拼进 argv 会撞上引号与长度限制。
 
+import "./errors.mjs";
 import { basename, resolve } from "node:path";
 import { mdToHtml, writeOutFile } from "./common.mjs";
-
-// 🔴 stdout 只出 JSON —— 任何未捕获异常都往 stderr 走。
-//    Node 默认会把未捕获异常连堆栈一起打进 stderr，那对 agent 是噪音；
-//    更糟的是某些路径会打到 stdout，让 JSON.parse 直接失败。
-process.on("uncaughtException", (e) => {
-  process.stderr.write(`oneomi: ${e?.message ?? e}\n`);
-  process.exit(1);
-});
-process.on("unhandledRejection", (e) => {
-  process.stderr.write(`oneomi: ${e?.message ?? e}\n`);
-  process.exit(1);
-});
-
 
 /** 读 stdin 直到 EOF。管道与文件重定向都能正常收尾。 */
 async function readStdin() {

@@ -17,23 +17,11 @@
 // 🔴 rm 只解散分组，磁盘文件一个都不删 —— 这是 app 必须守住的红线。
 //    agent 整理文件时最容易出的错就是"顺手删了"，所以这里连 rm 文件的入口都不给。
 
+import "./errors.mjs";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { appDataDir, acquireDataFileLock, fieldArray, readDataJson, writeIndexFile } from "./common.mjs";
-
-// 🔴 stdout 只出 JSON —— 任何未捕获异常都往 stderr 走。
-//    Node 默认会把未捕获异常连堆栈一起打进 stderr，那对 agent 是噪音；
-//    更糟的是某些路径会打到 stdout，让 JSON.parse 直接失败。
-process.on("uncaughtException", (e) => {
-  process.stderr.write(`oneomi: ${e?.message ?? e}\n`);
-  process.exit(1);
-});
-process.on("unhandledRejection", (e) => {
-  process.stderr.write(`oneomi: ${e?.message ?? e}\n`);
-  process.exit(1);
-});
-
 
 // 🔴 常量必须在 main() 调用之前声明 —— 否则是 TDZ ReferenceError。
 //    （函数声明会提升，const 不会。这个坑看起来像"路径有中文"，

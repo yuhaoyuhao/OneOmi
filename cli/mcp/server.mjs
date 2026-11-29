@@ -11,6 +11,7 @@
 // 不用 @modelcontextprotocol/sdk —— 协议面只有 initialize/tools/list/tools.call
 // 这几个方法，手写零依赖。
 
+import "../errors.mjs";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { dirname, join, resolve } from "node:path";

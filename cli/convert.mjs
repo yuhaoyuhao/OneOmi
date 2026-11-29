@@ -7,25 +7,13 @@
 //    命令行里没有那份结构，硬做等于重新实现一套解析器 —— 那是另一件事，
 //    而且会与 App 的排版结果不一致（用户看到的和转换出来的会对不上）。
 
+import "./errors.mjs";
 import { mkdirSync, existsSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, extname, dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { submitAppRequest, submitControlRequest } from "./channel.mjs";
 import { csvRows, htmlToText, mdToHtml, writeOutFile } from "./common.mjs";
-
-// 🔴 stdout 只出 JSON —— 任何未捕获异常都往 stderr 走。
-//    Node 默认会把未捕获异常连堆栈一起打进 stderr，那对 agent 是噪音；
-//    更糟的是某些路径会打到 stdout，让 JSON.parse 直接失败。
-process.on("uncaughtException", (e) => {
-  process.stderr.write(`oneomi: ${e?.message ?? e}\n`);
-  process.exit(1);
-});
-process.on("unhandledRejection", (e) => {
-  process.stderr.write(`oneomi: ${e?.message ?? e}\n`);
-  process.exit(1);
-});
-
 
 const selfName = (basename(fileURLToPath(import.meta.url)) ?? "").replace(/\.mjs$/, "");
 if (selfName !== "convert") {

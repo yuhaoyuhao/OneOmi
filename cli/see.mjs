@@ -4,6 +4,7 @@
 // 🔴 这些动作**必须由 App 执行**：只有 App 才有已解析的文档内容、
 //    已打开的窗口和原生渲染。CLI 只是通道的对面。
 
+import "./errors.mjs";
 import { writeFileSync, mkdirSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, dirname, resolve } from "node:path";
@@ -250,19 +251,6 @@ async function main() {
   e.code = 1;
   throw e;
 }
-
-// 🔴 stdout 只出 JSON，一个字节杂音都不许有 —— agent 直接 JSON.parse。
-//    这里兜住**所有**逃逸路径：未捕获异常、Promise 拒绝、退出前未处理。
-//    只在 main().catch 里兜是不够的 —— 被 import 的模块在顶层抛错时
-//    根本走不到那里，Node 会把整段堆栈打进 stderr 甚至 stdout。
-process.on("uncaughtException", (e) => {
-  process.stderr.write(`oneomi: ${e?.message ?? e}\n`);
-  process.exit(1);
-});
-process.on("unhandledRejection", (e) => {
-  process.stderr.write(`oneomi: ${e?.message ?? e}\n`);
-  process.exit(1);
-});
 
 await main().catch((e) => {
   process.stderr.write(`oneomi: ${e.message}\n`);
